@@ -7,7 +7,7 @@ export class Input {
   mouse = { x: 0, y: 0, down: false, active: false };
   sticks: Record<'move' | 'aim', null | { id: number; ox: number; oy: number; x: number; y: number }> = { move: null, aim: null };
   bases = { move: { x: 80, y: 0 }, aim: { x: 0, y: 0 } };
-  latch = { reload: false, swap: false, use: false };
+  latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false };
   useHeld = false; touchUse = false;
   lastAim = -Math.PI / 2;
   usingTouch: boolean; usingPad = false;
@@ -23,7 +23,7 @@ export class Input {
     addEventListener('keydown', e => {
       const k = e.key.toLowerCase();
       if (k === 'escape' || k === 'p') { this.pauseRequested = true; return; }
-      if (!this.keys.has(k)) { if (k === 'r') this.latch.reload = true; if (k === 'q' || k === 'tab') this.latch.swap = true; if (k === 'e' || k === 'f') this.latch.use = true; }
+      if (!this.keys.has(k)) { if (k === 'r') this.latch.reload = true; if (k === 'q' || k === 'tab') this.latch.swap = true; if (k === 'e' || k === 'f') this.latch.use = true; if (k === 'g') this.latch.nade = true; if (k === 't') this.latch.sticky = true; if (k === 'c') this.latch.clay = true; }
       this.keys.add(k); this.usingPad = false;
       if (k === ' ' || k === 'tab' || k.startsWith('arrow')) e.preventDefault();
     });
@@ -54,6 +54,9 @@ export class Input {
     this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; }, () => { this.touchUse = false; });
     this.hold('t-reload', () => { this.latch.reload = true; });
     this.hold('t-swap', () => { this.latch.swap = true; });
+    this.hold('t-nade', () => { this.latch.nade = true; });
+    this.hold('t-cling', () => { this.latch.sticky = true; });
+    this.hold('t-clay', () => { this.latch.clay = true; });
   }
   /** Resting thumb positions: lower left and lower right, clear of the centred action buttons. */
   layoutBases() {
@@ -69,12 +72,13 @@ export class Input {
     }
   }
   private hold(id: string, down: () => void, up?: () => void) {
-    const el = document.getElementById(id)!;
+    const el = document.getElementById(id);
+    if (!el) return;
     el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('down'); down(); });
     const u = () => { el.classList.remove('down'); up && up(); };
     el.addEventListener('pointerup', u); el.addEventListener('pointercancel', u); el.addEventListener('pointerleave', u);
   }
-  reset() { this.keys.clear(); this.mouse.down = false; this.sticks.move = this.sticks.aim = null; this.latch = { reload: false, swap: false, use: false }; this.touchUse = false; this.autoR = AUTO_R_STILL; }
+  reset() { this.keys.clear(); this.mouse.down = false; this.sticks.move = this.sticks.aim = null; this.latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false }; this.touchUse = false; this.autoR = AUTO_R_STILL; }
   tickAutoR(moving: boolean, dt: number) { this.autoR = autoRadius(this.autoR, moving, dt); }
 
   /** Build this tick's command. playerScreen = player position on screen (for mouse aim). */
@@ -116,14 +120,21 @@ export class Input {
       break;
     }
     if (aimed && assisted && assist) aim = assist(aim);
-    if (this.autoShoot && world) {
-      const aiming = stickAiming || padAiming || (this.mouse.active && !this.usingTouch && !this.usingPad);
-      const r = pickAuto(world, pid, aim, aiming, this.autoR, los);
+    const armed = !!(world && world.players[pid] && world.players[pid].nadeArmed);
+    if (this.autoShoot && world && !armed) {
+      const autoAiming = stickAiming || padAiming || (this.mouse.active && !this.usingTouch && !this.usingPad);
+      const r = pickAuto(world, pid, aim, autoAiming, this.autoR, los);
       if (r.fire) { aim = r.aim; aimed = true; fire = true; }
     }
     if (aimed) this.lastAim = aim;
-    const cmd = makeCmd(mx, my, aim, fire, use || this.latch.use, this.latch.reload, this.latch.swap);
-    this.latch = { reload: false, swap: false, use: false };
+    const cookAim = this.mouse.down || stickAiming || padAiming;
+    let power = 70;
+    if (a) {
+      const l = Math.hypot(a.x - a.ox, a.y - a.oy);
+      power = Math.max(30, Math.min(100, (l / R) * 100));
+    }
+    const cmd = makeCmd(mx, my, aim, fire && !armed, use || this.latch.use, this.latch.reload, this.latch.swap, this.latch.nade, cookAim, power, this.latch.sticky, this.latch.clay);
+    this.latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false };
     return cmd;
   }
 }

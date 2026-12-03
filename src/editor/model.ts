@@ -5,6 +5,7 @@ import { CELL as C, WEAPONS, PERKS, UPGRADE_COST, WeaponDef, parseGun, blankGun,
 import { BoxSettings, defaultBox, parseBox } from '../sim/box';
 import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps } from '../sim/props';
 import { EggSettings, defaultEgg, parseEgg } from '../sim/egg';
+import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
 import { PowerSettings, defaultPower, parsePower, PowerConsequence } from '../sim/power';
 import { TRAP_COST } from '../sim/traps';
 import { STARTER_TEXTURES } from '../sim/starter';
@@ -14,8 +15,8 @@ export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn
 export const PAINT_CODES: PaintCode[] = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
 export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn'] as const;
 export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn' };
-export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn' | 'egg' | 'trap' | 'pad' | 'tel';
-export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['power', 'Power switch'], ['crate', 'Mystery Box spot'], ['bench', 'Pack-a-Lunch'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start'], ['egg', 'Easter egg (Meteor-wright)'], ['trap', 'Electric trap'], ['pad', 'Teleporter pad (lobby)'], ['tel', 'Stage teleporter']];
+export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn' | 'egg' | 'feel' | 'trap' | 'pad' | 'tel' | 'nade' | 'clay' | 'sticky' | 'pit' | 'side';
+export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['power', 'Power switch'], ['crate', 'Mystery Box spot'], ['bench', 'Pack-a-Lunch'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start'], ['egg', 'Easter egg (Meteor-wright)'], ['feel', 'Film Feel (reel)'], ['trap', 'Electric trap'], ['pad', 'Teleporter pad (lobby)'], ['tel', 'Stage teleporter'], ['nade', 'Frag grenade wall-buy'], ['clay', 'Claymore wall-buy'], ['sticky', 'Cling-tex wall-buy'], ['pit', 'PaP zombie pit'], ['side', 'Teleporter side room']];
 export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs' | 'prop'; i: number } | null;
 export interface ImageDataLike { width: number; height: number; data: ArrayLike<number> }
 export interface DoorExtra extends MapDoor { links?: string[] }
@@ -59,7 +60,7 @@ const overlap = (a: [number, number][], b: [number, number][]) => { const s = ne
 const rectsOverlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
 export function blankFloor(cols: number, rows: number, name: string): MapFloor { return { name, cols, rows, bg: null, bgStyle: null, cells: new Uint8Array(cols * rows), windows: [], doors: [], stairs: [], objects: [], props: [] }; }
-export function newMap(cols = 30, rows = 22): GMap { return { format: 'groanyard-map', version: 1, name: 'My map', cellPx: 32, legend: legendOf(null), floors: [blankFloor(cols, rows, 'Ground floor')], textures: STARTER_TEXTURES.map(t => ({ ...t })), box: defaultBox(), egg: defaultEgg(), power: defaultPower() }; }
+export function newMap(cols = 30, rows = 22): GMap { return { format: 'groanyard-map', version: 1, name: 'My map', cellPx: 32, legend: legendOf(null), floors: [blankFloor(cols, rows, 'Ground floor')], textures: STARTER_TEXTURES.map(t => ({ ...t })), box: defaultBox(), egg: defaultEgg(), feel: defaultFeel(), power: defaultPower() }; }
 
 export function defaults(t: ObjType): MapObject {
   if (t === 'gun') return { t, x: 0, y: 0, weapon: 'longtom', cost: WEAPONS.longtom.cost, ammo: Math.ceil((WEAPONS.longtom.cost || 1000) / 2) };
@@ -70,7 +71,7 @@ export function defaults(t: ObjType): MapObject {
   return { t, x: 0, y: 0 };
 }
 
-interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[]; textures?: MapTexture[]; guns?: Record<string, WeaponDef>; box?: BoxSettings; egg?: EggSettings; power?: PowerSettings }
+interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[]; textures?: MapTexture[]; guns?: Record<string, WeaponDef>; box?: BoxSettings; egg?: EggSettings; feel?: FeelSettings; power?: PowerSettings }
 const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), logicSub: f.logicSub ? f.logicSub.slice() : undefined, paintSub: f.paintSub ? f.paintSub.slice() : undefined, windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)), props: JSON.parse(JSON.stringify(f.props || [])) });
 
 export class EditorModel {
@@ -86,8 +87,8 @@ export class EditorModel {
   floor(): MapFloor { return this.map.floors[this.fi]; }
 
   // ---------- undo / redo ----------
-  private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor), textures: JSON.parse(JSON.stringify(this.map.textures || [])), guns: JSON.parse(JSON.stringify(this.map.guns || {})), box: this.map.box ? { ...this.map.box, weights: { ...this.map.box.weights } } : undefined, egg: this.map.egg ? { ...this.map.egg } : undefined, power: this.map.power ? { ...this.map.power } : undefined }; }
-  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.map.textures = s.textures ? JSON.parse(JSON.stringify(s.textures)) : []; this.map.guns = s.guns ? JSON.parse(JSON.stringify(s.guns)) : {}; this.map.box = s.box ? { ...s.box, weights: { ...s.box.weights } } : defaultBox(); this.map.egg = s.egg ? { ...s.egg } : defaultEgg(); this.map.power = s.power ? { ...s.power } : defaultPower(); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
+  private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor), textures: JSON.parse(JSON.stringify(this.map.textures || [])), guns: JSON.parse(JSON.stringify(this.map.guns || {})), box: this.map.box ? { ...this.map.box, weights: { ...this.map.box.weights } } : undefined, egg: this.map.egg ? { ...this.map.egg } : undefined, feel: this.map.feel ? { ...this.map.feel } : undefined, power: this.map.power ? { ...this.map.power } : undefined }; }
+  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.map.textures = s.textures ? JSON.parse(JSON.stringify(s.textures)) : []; this.map.guns = s.guns ? JSON.parse(JSON.stringify(s.guns)) : {}; this.map.box = s.box ? { ...s.box, weights: { ...s.box.weights } } : defaultBox(); this.map.egg = s.egg ? { ...s.egg } : defaultEgg(); this.map.feel = s.feel ? { ...s.feel } : defaultFeel(); this.map.power = s.power ? { ...s.power } : defaultPower(); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
   push() { this.undoStack.push(this.snap()); if (this.undoStack.length > 80) this.undoStack.shift(); this.redoStack.length = 0; }
   undo() { const s = this.undoStack.pop(); if (!s) return false; this.redoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
   redo() { const s = this.redoStack.pop(); if (!s) return false; this.undoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
@@ -208,6 +209,12 @@ export class EditorModel {
     f.stairs = f.stairs.filter(s => !rectsOverlap(s, { x, y, w, h }));
     for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) f.cells[yy * f.cols + xx] = CODE.stairs;
     f.stairs.push({ x, y, w, h, dir: dir || (h >= w ? 'n' : 'e'), to: target, manual: true });
+    const dest = this.map.floors[target];
+    if (dest) {
+      for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) {
+        if (xx >= 0 && yy >= 0 && xx < dest.cols && yy < dest.rows) dest.cells[yy * dest.cols + xx] = CODE.stairs;
+      }
+    }
     this.sel = { kind: 'stairs', i: f.stairs.length - 1 };
     return f.stairs.length - 1;
   }
@@ -417,6 +424,7 @@ export class EditorModel {
   }
   removeProp(i: number) { const list = this.props(); if (i >= 0 && i < list.length) list.splice(i, 1); this.sel = null; }
   setEgg(partial: Partial<EggSettings>) { this.map.egg = { ...(this.map.egg || defaultEgg()), ...partial }; }
+  setFeel(partial: Partial<FeelSettings>) { this.map.feel = { ...(this.map.feel || defaultFeel()), ...partial }; }
   setPower(partial: Partial<PowerSettings>) { this.map.power = { ...(this.map.power || defaultPower()), ...partial }; }
   addTexture(t: MapTexture) { const list = this.textures(); const i = list.findIndex(x => x.id === t.id); if (i >= 0) list[i] = t; else list.push(t); }
   removeTexture(id: number) {

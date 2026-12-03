@@ -1,7 +1,7 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
@@ -31,6 +31,7 @@ export class GameScene extends Phaser.Scene {
   parts: Part[] = []; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number; life?: number; max?: number }[] = [];
   propImgs: { im: Phaser.GameObjects.Image; f: number }[] = [];
   eggImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
+  feelImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
   gore = true;
   lighting = new Lighting(); lightImg!: Phaser.GameObjects.Image; lightKey = 'lightmap';
   camX = 0; camY = 0; shake = 0; paused = false; over = false; viewFloor = 0;
@@ -65,6 +66,7 @@ export class GameScene extends Phaser.Scene {
     this.ensurePropTex(); ensureHoldTextures(this, this.sim.level.guns).then(() => this.applyGunArt());
     this.spawnProps();
     this.spawnEggs();
+    this.spawnFeels();
     this.spawnLogicFX();
     this.dyn = this.add.graphics().setDepth(3);
     this.fxg = this.add.graphics().setDepth(5);
@@ -120,6 +122,9 @@ export class GameScene extends Phaser.Scene {
     if (s.kind === 'perk') return PERKS[s.ref].name + ' · ' + s.cost;
     if (s.kind === 'power') return 'Power' + (s.cost ? ' · ' + s.cost : '');
     if (s.kind === 'bench') return 'Pack-a-Lunch · ' + s.cost;
+    if (s.kind === 'nade') return 'Frag grenades · ' + s.cost;
+    if (s.kind === 'clay') return 'Claymores · ' + s.cost;
+    if (s.kind === 'sticky') return 'Cling-tex · ' + s.cost;
     return 'Mystery Box · ' + (this.sim.level.box?.cost || 950);
   }
 
@@ -196,7 +201,17 @@ export class GameScene extends Phaser.Scene {
         case 'eggSong': AU.play('eggSong'); AU.playEggSong(this.level.egg?.song, this.level.egg?.volume ?? 0.6); break;
         case 'swipe': AU.play('swipe'); break;
         case 'trap': AU.play('trap', e.s); if (e.s === 'start' || e.s === 'zap' || e.s === 'zap_player') this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 160, power: 0.7, life: 0.12, max: 0.12 }); break;
-        case 'tele': AU.play('tele', e.s); break;
+        case 'tele': AU.play('tele', e.s); if (e.s === 'short' || e.s === 'intrude') this.burst(e.x || 0, e.y || 0, f, 14, 0xc8e8ff, 180, 3); break;
+        case 'nade':
+          AU.play('nade', e.s);
+          if (e.s === 'explode' || e.s === 'cooked') { this.burst(e.x || 0, e.y || 0, f, 18, 0xff9a5c, 220, 4); this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 280, power: 1, life: 0.28, max: 0.28 }); this.shake = Math.max(this.shake, 6); }
+          break;
+        case 'clay':
+          AU.play('clay', e.s);
+          if (e.s === 'explode') { this.burst(e.x || 0, e.y || 0, f, 16, 0xffb060, 200, 4); this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 260, power: 1, life: 0.25, max: 0.25 }); this.shake = Math.max(this.shake, 5); }
+          break;
+        case 'feel': AU.play('feel', e.s); break;
+        case 'crawler': this.burst(e.x || 0, e.y || 0, f, 8, 0x7a2020, 90, 3); break;
         case 'gas': AU.play('gas'); break;
         case 'gameover': AU.play('gameover'); this.over = true; { const p = this.sim.world.players[0]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
       }
@@ -267,6 +282,24 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+
+  spawnFeels() {
+    for (const e of this.feelImgs) { e.im.destroy(); e.glow.destroy(); }
+    this.feelImgs = [];
+    if (!this.textures.exists('feel_reel')) {
+      const g = this.make.graphics({}, false);
+      g.fillStyle(0xe8c44a, 1).fillCircle(12, 12, 11);
+      g.fillStyle(0x3a2a10, 1).fillCircle(12, 12, 4);
+      g.lineStyle(2, 0xfff0a0, 0.9).strokeCircle(12, 12, 11);
+      g.generateTexture('feel_reel', 24, 24); g.destroy();
+    }
+    for (const e of this.level.feels) {
+      const glow = this.add.image(e.x, e.y, 'feel_reel').setDepth(2.3).setDisplaySize(32, 32).setAlpha(0.4).setTint(0xffe07a);
+      const im = this.add.image(e.x, e.y, 'feel_reel').setDepth(2.4).setDisplaySize(18, 18);
+      this.feelImgs.push({ im, glow, id: e.id, f: e.f });
+    }
+  }
+
   // ---------- drawing ----------
   draw(dt: number) {
     const w = this.sim.world, lv = this.level, p = w.players[0], pf = p.f;
@@ -325,16 +358,30 @@ export class GameScene extends Phaser.Scene {
       im.setVisible(d.f === pf && !(d.t < 5 && Math.floor(d.t * 6) % 2 === 0)).setPosition(d.x, d.y + Math.sin(w.time * 4 + d.id) * 3);
     }
     for (const [id, im] of this.dropSprites) if (!seenDrops.has(id)) { im.destroy(); this.dropSprites.delete(id); }
-    // zombies
+    // zombies — cull off-screen, cap fully animated sprites for phones
     const seen = new Set<number>();
+    const view = this.cameras.main.worldView, margin = 90;
+    const ranked: { z: Zombie; d: number }[] = [];
+    for (const z of w.zombies) {
+      if (z.f !== pf) continue;
+      if (z.x < view.x - margin || z.x > view.x + view.width + margin || z.y < view.y - margin || z.y > view.y + view.height + margin) continue;
+      ranked.push({ z, d: (z.x - p.x) * (z.x - p.x) + (z.y - p.y) * (z.y - p.y) });
+    }
+    ranked.sort((a, b) => a.d - b.d);
+    const ANIM_CAP = 28;
+    const live = new Set(ranked.slice(0, ANIM_CAP).map(r => r.z.id));
     for (const z of w.zombies) {
       seen.add(z.id);
       let sp = this.zSprites.get(z.id);
-      const key = 'zombie_' + z.type;
-      if (!sp) { sp = this.add.sprite(z.x, z.y, key).setDepth(4); sp.setScale(spriteScale(key)); this.zSprites.set(z.id, sp); }
+      const key = zombieSheetKey(z);
+      if (!sp) { sp = this.add.sprite(z.x, z.y, key).setDepth(4); this.zSprites.set(z.id, sp); }
+      if (sp.texture.key !== key && this.textures.exists(key)) sp.setTexture(key);
+      sp.setScale(spriteScale(key));
       const q = this.lerpPos(z.id, z.x, z.y);
-      sp.setVisible(z.f === pf).setPosition(q.x, q.y).setRotation(z.ang);
-      this.animate(sp, key, z.swipe > 0 ? 'attack' : z.state === 'tear' ? 'tear' : 'walk', z);
+      const show = z.f === pf && z.x > view.x - margin && z.x < view.x + view.width + margin && z.y > view.y - margin && z.y < view.y + view.height + margin;
+      sp.setVisible(show).setPosition(q.x, q.y).setRotation(z.ang);
+      const action = z.dieT > 0 ? 'death' : z.hitT > 0 ? 'hit' : z.swipe > 0 ? 'attack' : z.state === 'tear' ? 'tear' : (z.tier === 'run' || z.tier === 'sprint') ? 'run' : 'walk';
+      if (show && (live.has(z.id) || z.dieT > 0)) this.animate(sp, key, action, z);
       if (z.hitT > 0) { if (this.gore) sp.setTint(0xff3a3a); else sp.setTintFill(0xffffff); } else sp.clearTint();
     }
     for (const [id, sp] of this.zSprites) if (!seen.has(id)) { sp.destroy(); this.zSprites.delete(id); this.prev.delete(id); }
@@ -365,9 +412,40 @@ export class GameScene extends Phaser.Scene {
       e.im.setVisible(vis).setAlpha(st && st.on ? 1 : 0.9);
       e.glow.setVisible(vis).setAlpha(st && st.on ? 0.7 : pulse).setScale(st && st.hold ? 1.2 + st.hold : (st && st.on ? 1.3 : 1));
     }
+    for (const e of this.feelImgs) {
+      const st = w.feels.find(q => q.id === e.id);
+      const vis = e.f === pf && !(st && st.on);
+      const pulse = 0.4 + 0.3 * Math.sin(w.time * 5);
+      e.im.setVisible(vis);
+      e.glow.setVisible(vis).setAlpha(pulse).setScale(st && st.hold ? 1.2 + st.hold : 1);
+    }
     // bullets, muzzle flashes, particles
     const fx = this.fxg; fx.clear();
     for (const b of w.bullets) if (b.f === pf) { fx.lineStyle(b.up ? 3 : 2, b.up ? 0xc58bff : 0xffe27a, 1); fx.lineBetween(b.x, b.y, b.x - b.vx * 0.018, b.y - b.vy * 0.018); }
+    for (const n of w.nades) if (n.f === pf) {
+      const col = n.kind === 'sticky' ? 0xff6a3d : 0xc9a14a;
+      fx.fillStyle(col, 1).fillCircle(n.x, n.y, 5);
+      fx.lineStyle(1, 0x222222, 0.8).strokeCircle(n.x, n.y, 5);
+    }
+    for (const m of w.mines) if (m.f === pf) {
+      const a = m.ang, c = m.beep && Math.floor(w.time * 16) % 2 === 0 ? 0xff4040 : 0x6a8a4a;
+      fx.fillStyle(c, 0.95);
+      fx.fillTriangle(m.x + Math.cos(a) * 10, m.y + Math.sin(a) * 10, m.x + Math.cos(a + 2.4) * 7, m.y + Math.sin(a + 2.4) * 7, m.x + Math.cos(a - 2.4) * 7, m.y + Math.sin(a - 2.4) * 7);
+    }
+    if (p.nadeArmed && p.f === pf) {
+      const dummy = { mx: 0, my: 0, aim: Math.round(p.ang * 1000), fire: false, use: false, reload: false, swap: false, nade: false, aiming: true, power: 70, sticky: false, clay: false } as any;
+      const land = this.sim.nadeLanding(p, dummy);
+      if (land && land.f === pf) {
+        const pulse = 0.45 + 0.35 * Math.sin(w.time * 10);
+        fx.lineStyle(2, 0xffe07a, pulse); fx.strokeCircle(land.x, land.y, 12);
+        fx.fillStyle(0xffe07a, 0.15 * pulse).fillCircle(land.x, land.y, 12);
+      }
+      if (p.cookT > 0) {
+        const frac = Math.min(1, p.cookT / NADE.fuse);
+        fx.lineStyle(3, frac > 0.75 ? 0xff4040 : 0xffe07a, 0.9);
+        fx.beginPath(); fx.arc(pp.x, pp.y - 22, 10, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2, false); fx.strokePath();
+      }
+    }
     w.players.forEach((pl, i) => {
       if (pl.firedT <= 0 || pl.f !== pf || pl.out) return;
       const ws = pl.weapons[pl.cur], id = ws && ws.id, def = id && (this.sim.level.guns[id] || WEAPONS[id]);
@@ -440,7 +518,24 @@ export class GameScene extends Phaser.Scene {
       fx.fillStyle(color, on ? 0.2 : 0.08).fillCircle(s.x, s.y, 16);
     };
     drawSpot(lv.telePad, 0x6aa0c8, w.tele && (w.tele.phase === 'await_pad' || w.tele.phase === 'ready' || w.inPap));
-    drawSpot(lv.teleStage, 0xc8a0e8, w.tele && (w.tele.phase === 'ready' || w.tele.phase === 'idle') && w.power);
+    drawSpot(lv.teleStage, 0xc8a0e8, w.tele && (w.tele.phase === 'ready' || w.tele.phase === 'idle' || w.tele.phase === 'windup') && w.power);
+    if (w.feelDone) {
+      for (const s of [lv.telePad, lv.teleStage]) {
+        if (!s || s.f !== pf) continue;
+        const flick = 0.35 + 0.65 * Math.abs(Math.sin(t * 22 + s.x));
+        fx.lineStyle(2, 0xfff2a0, flick); fx.strokeCircle(s.x, s.y, TELE_RADIUS * 0.5);
+        for (let i = 0; i < 5; i++) {
+          const a = t * 14 + i * 1.3, len = 18 + 16 * Math.abs(Math.sin(t * 30 + i));
+          const x2 = s.x + Math.cos(a) * len, y2 = s.y + Math.sin(a) * len;
+          const mx2 = s.x + (x2 - s.x) * 0.5 + Math.sin(t * 50 + i) * 6;
+          const my2 = s.y + (y2 - s.y) * 0.5 + Math.cos(t * 47 + i) * 6;
+          fx.lineStyle(1.5, i % 2 ? 0xffffff : 0x9fdfff, flick);
+          fx.lineBetween(s.x, s.y, mx2, my2);
+          fx.lineBetween(mx2, my2, x2, y2);
+          fx.fillStyle(0xfff8d0, flick).fillCircle(x2, y2, 2);
+        }
+      }
+    }
   }
 
   animate(sp: Phaser.GameObjects.Sprite, key: string, action: string, z: Zombie | null) {
@@ -495,3 +590,9 @@ export function weaponName(p: Player, guns?: Record<string, { name: string } & a
   return ws.up ? upgradedDef(d).name : d.name;
 }
 export { POWERS };
+
+function zombieSheetKey(z: Zombie): string {
+  if (z.crawling || !z.hasLegs) return 'zombie_crawler';
+  if (z.type === 'walker') return (['zombie_walker', 'zombie_walker_b', 'zombie_walker_c'] as const)[Math.abs(z.variant | 0) % 3];
+  return 'zombie_' + z.type;
+}

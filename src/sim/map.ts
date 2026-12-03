@@ -7,6 +7,7 @@ import { parseGun } from './weapons';
 import { parseBox } from './box';
 import { MapProp, parseProps } from './props';
 import { EggSettings, parseEgg } from './egg';
+import { FeelSettings, parseFeel } from './feels';
 import { PowerSettings, parsePower } from './power';
 import { MapTrap, parseTraps } from './traps';
 import { subLen, expandCells, subUniform } from './subgrid';
@@ -38,6 +39,7 @@ export interface GMap {
   guns?: Record<string, import('./data').WeaponDef>;
   box?: import('./box').BoxSettings;
   egg?: EggSettings;
+  feel?: FeelSettings;
   power?: PowerSettings;
 }
 
@@ -116,6 +118,7 @@ export function parseMap(text: string | object): GMap {
   }
   if (j.box) map.box = parseBox(j.box);
   if (j.egg) map.egg = parseEgg(j.egg);
+  if (j.feel) map.feel = parseFeel(j.feel);
   if (j.power) map.power = parsePower(j.power);
   return map;
 }
@@ -134,6 +137,7 @@ export function serializeMap(map: GMap): string {
   if (map.guns && Object.keys(map.guns).length) out.guns = map.guns;
   if (map.box) out.box = map.box;
   if (map.egg) out.egg = map.egg;
+  if (map.feel) out.feel = map.feel;
   if (map.power) out.power = map.power;
   return JSON.stringify(out);
 }

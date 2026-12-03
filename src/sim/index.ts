@@ -20,3 +20,7 @@ export * from './egg';
 export * from './power';
 export * from './traps';
 export * from './tele';
+export * from './speed';
+export * from './gib';
+export * from './nades';
+export * from './feels';

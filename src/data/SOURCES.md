@@ -109,10 +109,68 @@ Sources: community Kino der Toten walkthroughs and map guides (Pack-a-Punch tele
 ## Known deviations from Black Ops 1 / Kino der Toten
 
 - No fire-pit trap in the lower hall, and no wall-mounted turrets (1500). Only the electric doorway traps are in.
-- The ride back from Pack-a-Lunch always returns to the lobby pad. Kino sometimes shows a short random “scream room” first; that is not simulated.
+- The ride back from Pack-a-Lunch now follows the scripted 75% “eeroom” detour (4 seconds, ~30% power-up chance). See Teleporter (Keno) below.
 - Fire Sale uses one box state, moved to the spot you buy from, rather than every location spinning independently at once.
 - First dog-round window is rounds 5–8 (the design brief), not the source-read 5–7.
 - Gas Gremlins crawl and leave a damage cloud; they do not use a full-screen gas blur or a unique “crawler-only” round.
 - The teleporter is a radius around the booth/pad, not a tight booth collision volume.
 - Traps are placed on the map (and in the editor) rather than being a countable “9 placeable traps” kit.
 - Quick Re-Vive is in the starting room and does not need power (as in Kino solo); other Keno perks that need power are marked on the machines.
+
+
+## Speed tiers (T5 `set_run_speed`)
+
+From plutoniummod/t5-scripts `ZM/Common/maps/_zombiemode.gsc` and `_zombiemode_spawner.gsc`.
+
+- `level.zombie_move_speed` starts at 1. After round N ends (before the increment) it is set to `N * 8`. So round 1 uses base 1, and round R≥2 uses `(R-1)*8`.
+- `set_run_speed` rolls `randomintrange(base, base+35)` (Treyarch `[min, max)`). Then: roll ≤ 35 walk, ≤ 70 run, else sprint. The comment in that function says “0–40 walk”; the implemented ladder is 35/70 and is what we use.
+- There are only three script tiers (walk, run, sprint). No separate jog. Numeric walk/run/sprint speeds in `difficulty.json` are presentation bands, not chance tables.
+- Exact walk/run/sprint chances over the 35 rolls: r1 100% walk; r2 80/20/0; r5 ~11.4/88.6/0; r6 0/88.6/11.4; r10+ all sprint.
+- `zombie_speed_up` (rounds 4–9): the last standing walker with legs is forced to sprint. Implemented.
+- `zombie_new_runner_interval = 10` is defined in these files but no implementation was found. Not invented here.
+- Community “damage bumps a zombie to a faster tier” is not in these scripts and is not implemented.
+
+## Explosive gibs and crawlers (T5 `get_gib_ref` / `zombie_should_gib`)
+
+From `animscripts/zombie_death.gsc` (`get_gib_ref`) and related spawner damage, plus community notes (Duckcall00 CoDz 2011; r/CODZombies u/LackingAGoodName 2017).
+
+- `zombie_should_gib` is `amount / (amount + healthAfter) * 100 >= 10` — 10% of **pre-hit** health, not of max HP. The “10% of total HP” shorthand is a simplification.
+- Living crawler conversion is explosives-only (`damageLocation` none + `derive_damage_refs` from the closest tag). We use a 2D stand-in (zombie faces +x locally; legs are backward).
+- If the closest tag is a leg, refs are `[that_leg, no_legs]` equally, and both convert; a surviving walker becomes a crawler. A killing blast does not leave a crawler. Bullet leg refs only apply if already dead.
+- A later `health * 0.1` after crawler conversion is unused dead code in the dump; we do not reduce HP.
+- Brutes, dogs, Gas Gremlins, and already-crawling zombies are skipped.
+- Explosion → crawler is **not** a flat per-blast roll.
+
+## Frag grenades
+
+From `_zombiemode.gsc` `award_grenades_for_survivors` (start of every round, including 1): 0→2, 1→3, else→4 (init clip is 0, then the award). Cap 4.
+
+- `get_gib_ref` comment: grenade damage usually 160–250; we use 225 mid.
+- Extra scripted `DoDamage(round + randomintrange(100, 200))` (max exclusive).
+- Fuse ~3s is not in the leaked GSC (weapon GDT). Design / community: 3 seconds, cookable.
+- Controls: pin (G or NADE) arms, it does not cook. Cooking starts when aim is held (mouse button / aim stick). Release throws. Overcook while aiming explodes in hand. G / NADE again while armed and not aiming cancels without spending one.
+- Self-damage is intended (`DisableGrenadeSuicide` exists in T5 but downing yourself with your own nade is still allowed here).
+- Falloff: 100% at centre, 50% at splash edge. Splash radius 100 game units (not a 1:1 Treyarch unit).
+
+## Cling-tex and claymores
+
+- Cling-tex is a spoof of BO1 Semtex. It is **not** a Kino der Toten zombie-mode wall weapon; sticky scripts exist on later maps / MP. Values: max 2, 2s fuse after cook or stick, 225 damage, splash 90. No per-round refill. Wall-buy in Keno’s lounge (750) is a design addition so the weapon can be found in play, not a Kino recreation.
+- Claymores from `_zombiemode_claymore.gsc`: wall cost 1000, first buy gives 2, `between_round_over` refills clip to 2 if owned (we refill at `startRound`). Trigger radius 96, minDist 20, cone cos(70°), 0.4s beep, owner does not trigger. Damage is not in that GSC; we use 500 plus the grenade extra, splash 110.
+
+## Teleporter (Keno / Kino der Toten)
+
+From `zombie_theater_teleporter.gsc` (plutoniummod/t5-scripts).
+
+- `level.teleport_cost = 0`. The often-quoted **1500** is Der Riese, not Kino. We implement 0 and keep the link sequence (power on → link core at the stage → link the lobby pad → use the stage to ride).
+- `teleport_delay = 1.8` seconds. Visit `wait(30)`. Return: `randomint(100) > 24` → 75% “eeroom”, then `wait(4)` (this dump uses 4, not 2.5), then ~30% eeroom power-up (`RandomInt(100) > 65`). After the trip, `wait(90)` cooldown, then clear `teleporter_linked` and `core_linked` (must re-link). Community often says a 60s cooldown; the script is 90.
+- `teleport_nuke(..., 300)` is lethal in the script. Design deviation: nearby non-dog, non-brute walkers are sent to the Pack-a-Lunch **pit** so they can be shot through the window during the visit, instead of being killed outright.
+- Fly Trap is irrelevant and is not implemented.
+- The Pack-a-Lunch is a separate floor reached only by the teleporter: projector room, window over a pit, grenade wall-buy, and a side room for the eeroom detour. Windows block bodies; bullets and grenades pass (bullet collision is walls and closed doors only).
+
+## Film Feels (Keno’s film-reel equivalent)
+
+Original collectibles, not a 1:1 script port of Kino’s film reels. Default 3, placed in LOGIC, hold USE (0.85s, same as Meteor-wright rocks), hidden separately from those rocks.
+
+Collecting all of them: the teleporter stays free and skips the 90s cooldown / relink for the rest of the game, and every teleport restocks all guns plus grenades / equipment. HUD toast on unlock.
+
+Tradeoff (design, not Kino): the pads visibly short (sparks, flicker, electric arcs) with a unique short-circuit sound, and from then on walkers can be pulled or later appear in the Pack-a-Lunch room (chance on arrival `0.35 + 0.03 * round`, cap 0.85, plus a periodic roll while you are in the room). It is no longer a safe room.

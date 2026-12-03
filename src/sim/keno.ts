@@ -8,6 +8,7 @@ import { STARTER_TEXTURES, TEX } from './starter';
 import { defaultBox } from './box';
 import { MapProp, cellProp } from './props';
 import { defaultEgg } from './egg';
+import { defaultFeel } from './feels';
 import { PERKS, UPGRADE_COST, CRATE_COST, WEAPONS } from './data';
 
 interface Room { x0: number; y0: number; x1: number; y1: number; floor?: number; wall?: string }
@@ -76,6 +77,8 @@ export function kenoMap(): GMap {
   const landing: Room = { x0: 54, y0: 22, x1: 60, y1: 28 };
 
   const stairs: MapStairs = { x: 56, y: 24, w: 3, h: 3, dir: 'n', to: 1, manual: true };
+  // Foyer balcony stairs: after the curtain opens, this is on the main path up to Keno hall.
+  const foyerStairs: MapStairs = { x: 47, y: 30, w: 3, h: 3, dir: 'n', to: 1, manual: true };
 
   // fountain / training island in the courtyard
   const fountain: [number, number][] = [];
@@ -127,7 +130,7 @@ export function kenoMap(): GMap {
       { name: 'Backstage debris', cost: 1500, tiles: [[66, 27], [67, 27], [68, 27], [66, 28], [67, 28], [68, 28]] },
       { name: 'Service passage', cost: 1750, tiles: [[62, 16], [62, 17], [62, 18]] }
     ],
-    stairs: [stairs],
+    stairs: [stairs, foyerStairs],
     objects: [
       { t: 'pspawn', x: 40, y: 46 },
       gun(32, 46, 'm14'),
@@ -162,10 +165,11 @@ export function kenoMap(): GMap {
   });
 
   const upStairs: MapStairs = { ...stairs, to: 0, dir: 's', manual: true };
+  const upFoyerStairs: MapStairs = { ...foyerStairs, to: 0, dir: 's', manual: true };
   const upper = buildFloor({
     name: 'Keno hall',
     fillOutside: 'wall',
-    rooms: [hall, pap, landing],
+    rooms: [hall, landing],
     obstacles: [
       // keno tables / pillars, leaving a training loop around the hall
       [30, 20], [31, 20], [32, 20], [30, 21], [31, 21],
@@ -180,16 +184,14 @@ export function kenoMap(): GMap {
       { x: 74, y: 20, dir: 'e' }, { x: 74, y: 28, dir: 'e' }
     ],
     doors: [],
-    stairs: [upStairs],
+    stairs: [upStairs, upFoyerStairs],
     objects: [
       { t: 'crate', x: 40, y: 16 },
-      { t: 'bench', x: 68, y: 22, cost: UPGRADE_COST, power: true },
       gun(24, 12, 'commando'),
       { t: 'trap', x: 38, y: 32, dir: 'e', span: 4, cost: 1000 }
     ],
     paint: [
       { room: hall, tex: 'carpet_red' },
-      { room: pap, tex: 'metal' },
       { room: landing, tex: 'stage' }
     ]
   });
@@ -206,14 +208,43 @@ export function kenoMap(): GMap {
   upper.props = dressUpper();
   // Meteor-wright rocks: fountain secret, boiler nook, upper hall behind a keno table
   ground.objects.push({ t: 'egg', x: 42, y: 17 }, { t: 'egg', x: 8, y: 12 });
-  upper.objects.push({ t: 'egg', x: 34, y: 22 });
+  ground.objects.push({ t: 'clay', x: 16, y: 48, cost: 1000 }, { t: 'sticky', x: 68, y: 46, cost: 750 });
+  // Film Feels — hidden, away from the Meteor-wright rocks
+  ground.objects.push({ t: 'feel', x: 49, y: 50 }, { t: 'feel', x: 71, y: 50 });
+  upper.objects.push({ t: 'egg', x: 34, y: 22 }, { t: 'feel', x: 22, y: 38 });
+
+
+  const projRoom: Room = { x0: 10, y0: 8, x1: 36, y1: 22 };
+  const projPit: Room = { x0: 10, y0: 26, x1: 36, y1: 44 };
+  const sideRoom: Room = { x0: 50, y0: 8, x1: 64, y1: 20 };
+  const projector = buildFloor({
+    name: 'Projector room',
+    fillOutside: 'wall',
+    rooms: [projRoom, projPit, sideRoom],
+    objects: [
+      { t: 'bench', x: 18, y: 12, cost: UPGRADE_COST, power: true },
+      { t: 'nade', x: 30, y: 12, cost: 500 },
+      { t: 'pit', x: 23, y: 34 },
+      { t: 'side', x: 57, y: 14 }
+    ],
+    paint: [
+      { room: projRoom, tex: 'metal' },
+      { room: projPit, tex: 'concrete' },
+      { room: sideRoom, tex: 'stage' }
+    ]
+  });
+  // a second row of window cells so the opening reads as a long viewing slit
+  const setP = (x: number, y: number, v: number) => { if (x > 0 && y > 0 && x < COLS - 1 && y < ROWS - 1) projector.cells[y * COLS + x] = v; };
+  // glass slit: window cells block bodies, bullets/nades pass, and they are NOT registered as climb/board windows
+  for (let x = 16; x <= 30; x++) { setP(x, 23, CODE.window); setP(x, 24, CODE.window); setP(x, 25, CODE.window); }
 
   return {
     format: 'groanyard-map', version: 1, name: 'Keno der Toten', cellPx: 40, legend: { ...DEFAULT_LEGEND },
-    floors: [ground, upper], builtin: true,
+    floors: [ground, upper, projector], builtin: true,
     textures: STARTER_TEXTURES,
     box: { ...defaultBox(), cost: CRATE_COST },
     egg: { ...defaultEgg(), need: 3 },
+    feel: { ...defaultFeel(), need: 3 },
     power: { consequence: 'gremlin' }
   };
 }
@@ -235,7 +266,7 @@ function dressGround(): MapProp[] {
   many('rug', [[40, 34]]);
   many('piano', [[32, 31]]);
   many('chair', [[33, 33], [47, 36, 0.4]]);
-  many('lamp', [[31, 38], [49, 31]]);
+  many('lamp', [[31, 38], [49, 38]]);
   many('crack', [[35, 36], [44, 32]]);
   // courtyard / training loop — decorate edges, leave the ring around the fountain open
   many('bush', [[18, 10], [20, 24], [58, 10], [59, 24], [26, 9], [52, 9]]);

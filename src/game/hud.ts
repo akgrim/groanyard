@@ -16,6 +16,13 @@ export class Hud {
     if (this.cache.hp !== hpPct) { this.cache.hp = hpPct; ($('h-hpfill') as HTMLElement).style.width = hpPct + '%'; }
     this.set('h-wname', d.name + (ws.upT > 0 ? ' (overclocking...)' : p.reloadT > 0 ? ' (reloading)' : ''));
     this.set('h-ammo', ws.mag + ' / ' + ws.res);
+    const eq = ['Frags ' + p.nades];
+    if (p.stickies > 0 || p.nadeKind === 'sticky') eq.push('Cling-tex ' + p.stickies);
+    if (p.clayOwned || p.claymores > 0) eq.push('Clay ' + p.claymores);
+    if (p.nadeArmed) eq.push(p.cookT > 0 ? 'COOKING' : 'PIN PULLED');
+    const found = w.feels.filter(f => f.on).length;
+    if (w.feels && w.feels.length) eq.push(w.feelDone ? 'Film Feels done' : 'Film Feels ' + found + '/' + w.feels.length);
+    this.set('h-eq', eq.join('  ·  '));
     const fx: string[] = [];
     if (w.fx.twice > 0) fx.push(POWERS.twicenice.name + ' ' + Math.ceil(w.fx.twice) + 's');
     if (w.fx.onetap > 0) fx.push(POWERS.onetap.name + ' ' + Math.ceil(w.fx.onetap) + 's');

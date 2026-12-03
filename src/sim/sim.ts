@@ -8,12 +8,16 @@ import { Floor, Level, Station, cellAt, cellOf, navAt, navGrid } from './level';
 import { rollBox, pickOtherBox, TEDDY_NAME } from './box';
 import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
 import { rand, randRange, randInt, pick } from './rng';
-import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, SimEvent } from './types';
+import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, Nade, Mine, SimEvent, SpeedTier } from './types';
 import { EGG_HOLD, EGG_NAME, allEggsFound, eggsNeeded } from './egg';
+import { FEEL_HOLD, FEEL_NAME, allFeelsFound, feelsNeeded } from './feels';
 import { resolveCircle, rayHit } from './collide';
 import { GREMLIN_CHANCE, GREMLIN_NAME, GAS_SECONDS, GAS_RADIUS, GAS_DPS } from './power';
 import { TRAP_COST, TRAP_ON, TRAP_CD, TRAP_PLAYER_DMG, TRAP_NAME, inTrap, freshTrap, trapCenter } from './traps';
-import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot } from './tele';
+import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
+import { rollSpeedTier, lastZombieSprintRound } from './speed';
+import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
+import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale } from './nades';
 
 const BOARDS = D.windows.boards;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -36,12 +40,13 @@ export class Sim {
       version: 1, seed: seed | 0, rng: seed | 0, tick: 0, time: 0, mode: 'play',
       round: 0, roundState: 'break', breakT: D.firstBreakSeconds, special: false, toSpawn: 0, spawned: 0, brutesLeft: 0, dropsRound: 0, dropCredit: 0, dropThresh: D.drops.pointsBase, nextDogRound: 0, dogRounds: 0,
       dir: { phase: 'build', phaseT: 0, spawnCd: 0, pressure: 0, budget: 0 },
-      players: [], zombies: [], bullets: [], drops: [],
+      players: [], zombies: [], bullets: [], nades: [], mines: [], drops: [],
       doorsOpen: level.doors.map(() => false), boards: level.windows.map(() => BOARDS), winActive: level.windows.map(() => false),
       power: !level.hasPower,
       crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1, uses: 0, hintF: 0, hintX: 0, hintY: 0 },
       fx: { twice: 0, onetap: 0, firesale: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: [],
       eggs: level.eggs.map(e => ({ ...e, on: false, hold: 0 })), eggDone: false,
+      feels: level.feels.map(e => ({ ...e, on: false, hold: 0 })), feelDone: false, papThreatT: 0,
       traps: level.traps.map(() => freshTrap()), gases: [], lastDrop: '', boxMoved: false,
       tele: freshTele(), inPap: false
     };
@@ -149,6 +154,8 @@ export class Sim {
     this.updateRound();
     this.updateZombies();
     this.updateBullets();
+    this.updateNades();
+    this.updateMines();
     this.updateDrops();
     this.updateCrate();
     this.updateTraps();
@@ -202,7 +209,7 @@ export class Sim {
       w.toSpawn = this.roundCount(r, n);
     }
     w.spawned = 0; w.dropsRound = 0; w.dropCredit = 0; w.dropThresh = Math.round((D.drops.pointsBase || 2000) * Math.pow(D.drops.pointsGrowth || 1.14, r - 1));
-    for (const p of w.players) p.repairPts = 0;
+    for (const p of w.players) { p.repairPts = 0; if (!p.out) { p.nades = awardGrenades(p.nades); if (p.clayOwned) p.claymores = CLAY.ammo; } }
     w.brutesLeft = 0;
     w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0; w.dir.spawnCd = this.spawnDelay(r);
     if (w.special) this.banner('ROUND ' + r, 'Dog round! They come in packs — last one drops Max Ammo.', '#d58cff');
@@ -218,7 +225,7 @@ export class Sim {
     const w = this.world, d = D.director, dir = w.dir;
     if (w.roundState === 'break') { w.breakT -= DT; if (w.breakT <= 0) this.startRound(w.round + 1); return; }
     let alive = 0, pressure = 0;
-    for (const z of w.zombies) { alive++; pressure += z.pressure; }
+    for (const z of w.zombies) if (z.hp > 0) { alive++; pressure += z.pressure; }
     dir.pressure = pressure;
     // director phases: build up -> hold a peak -> short breather
     let budget = this.budget(w.round);
@@ -249,6 +256,20 @@ export class Sim {
         if (!made) dir.spawnCd = 0.3;
       }
     } else if (alive === 0) this.endRound();
+    this.maybeLastZombieSprint();
+  }
+
+  /** zombie_speed_up(): rounds 4–9, after spawning finishes, the last standing (has_legs) zombie is forced to a sprint anim. */
+  maybeLastZombieSprint() {
+    const w = this.world;
+    if (w.special || w.spawned < w.toSpawn || !lastZombieSprintRound(w.round)) return;
+    const standing = w.zombies.filter(z => z.hp > 0 && z.hasLegs && !z.crawling);
+    if (standing.length !== 1) return;
+    const z = standing[0];
+    if (z.spedUp || z.tier === 'sprint') return;
+    z.tier = 'sprint'; z.spedUp = true;
+    const S = D.speed as any;
+    if (z.speed < S.sprint[0]) z.speed = randRange(w, S.sprint[0], S.sprint[1]);
   }
 
   /** Pick a window: nearer is likelier, busy windows less likely (spread), flankers prefer windows behind a player. */
@@ -294,14 +315,21 @@ export class Sim {
     if (type === 'skitter') { const s = D.types.skitter as any; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.35))); speed = randRange(w, s.speed[0], s.speed[1]); }
     else if (type === 'gremlin') { const s = (D.types as any).gremlin || { hpMult: 0.45, speed: [55, 75] }; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.45))); speed = Array.isArray(s.speed) ? randRange(w, s.speed[0], s.speed[1]) : (s.speed || 65); }
     else if (type === 'brute') { hp *= D.types.brute.hpMult; speed = D.types.brute.speed; }
-    else {
-      const S = D.speed, run = clamp((r - S.runChance.fromRound + 1) * S.runChance.perRound, 0, S.runChance.max), jog = clamp((r - S.jogChance.fromRound + 1) * S.jogChance.perRound, 0, S.jogChance.max), roll = rand(w);
-      speed = roll < run ? randRange(w, S.run[0], S.run[1]) : roll < jog ? randRange(w, S.jog[0], S.jog[1]) : randRange(w, S.walk[0], S.walk[1]);
-    }
+    else speed = 46;
+    let _tier: SpeedTier = 'walk';
+    if (type === 'walker') {
+      _tier = rollSpeedTier(r, n => randInt(w, n));
+      const S = D.speed as any, band = S[_tier] || S.walk;
+      speed = randRange(w, band[0], band[1]);
+    } else if (type === 'skitter') _tier = 'sprint';
+    else if (type === 'gremlin') _tier = 'walk';
+    else _tier = 'walk';
     hp = Math.round(hp * (1 + 0.25 * (w.players.length - 1)));
+    const crawling = type === 'gremlin';
     const z: Zombie = {
       id: w.nextId++, type, x, y, f, r: T.radius, ang: 0, vx: 0, vy: 0, hp, maxhp: hp, speed, dmg: T.damage, pts: T.points, pressure: T.pressure,
-      state, win: wi, tear: T.tearSeconds, tearT: 0, attackT: 0, swipe: 0, hitT: 0, flank, stuckT: 0, jitterT: 0, jx: 0, jy: 0, kx: 0, ky: 0, lastX: x, lastY: y
+      state, win: wi, tear: T.tearSeconds, tearT: 0, attackT: 0, swipe: 0, hitT: 0, flank, stuckT: 0, jitterT: 0, jx: 0, jy: 0, kx: 0, ky: 0, lastX: x, lastY: y,
+      tier: _tier, hasLegs: !crawling, crawling, dieT: 0, variant: type === 'walker' ? randInt(w, 3) : 0, spedUp: false
     };
     w.zombies.push(z);
     this.ev({ type: 'spawn', x, y, f, s: type });
@@ -344,7 +372,9 @@ export class Sim {
     const nf = this.stairCross(p.x, p.y, p.f);
     if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.banner(this.level.floors[nf].name, '', '#9fd0e8'); this.ev({ type: 'floor', a: nf, p: p.id }); }
     p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
-    // weapon
+    this.updatePlayerNade(p, cmd);
+    // weapon (cooking or aiming a live pin suppresses gunfire)
+    const cooking = !!p.nadeArmed;
     const ws = p.weapons[p.cur], d = this.wdef(ws);
     if (p.fireCd > 0) p.fireCd -= DT;
     if (p.firedT > 0) p.firedT -= DT;
@@ -362,8 +392,8 @@ export class Sim {
       else if (edge) { p.burstLeft = Math.max(1, cd.burst || 3); want = true; }
     } else want = !!cmd.fire;
     if (!cmd.fire && mode !== 'burst') p.burstLeft = 0;
-    const knifed = want && edge && p.reloadT <= 0 && cw.upT <= 0 && this.tryKnife(p);
-    if (!knifed && want && p.fireCd <= 0 && p.reloadT <= 0 && cw.upT <= 0) {
+    const knifed = !cooking && want && edge && p.reloadT <= 0 && cw.upT <= 0 && this.tryKnife(p);
+    if (!cooking && !knifed && want && p.fireCd <= 0 && p.reloadT <= 0 && cw.upT <= 0) {
       if (cw.mag > 0) {
         this.fire(p, cw, cd); p.fireCd = 1 / (cd.rate * (p.perks.rapidpulse ? 1.3 : 1));
         if (mode === 'burst' && p.burstLeft > 0) p.burstLeft--;
@@ -379,7 +409,7 @@ export class Sim {
     const pressed = cmd.use && !p.prevUse;
     const pr = this.prompt(p);
     if (pr && pr.hold && cmd.use) this.holdAction(p, pr);
-    else { p.repT = 0; for (const e of w.eggs) if (!e.on) e.hold = 0; }
+    else { p.repT = 0; for (const e of w.eggs) if (!e.on) e.hold = 0; for (const e of w.feels) if (!e.on) e.hold = 0; }
     if (pr && !pr.hold && pressed) this.doAction(p, pr);
     p.prevUse = cmd.use;
     // pick up drops
@@ -501,6 +531,13 @@ export class Sim {
       const got = w.eggs.filter(q => q.on).length, need = eggsNeeded(this.level.egg, w.eggs.length);
       offer(d, 48, { kind: 'egg', ref: e.id, cost: 0, text: 'Hold USE — ' + name + ' (' + got + '/' + need + ')', can: true, hold: true });
     }
+    for (const e of w.feels) {
+      if (e.f !== p.f || e.on) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      const name = this.level.feel?.name || FEEL_NAME;
+      const got = w.feels.filter(q => q.on).length, need = feelsNeeded(this.level.feel, w.feels.length);
+      offer(d, 48, { kind: 'feel', ref: e.id, cost: 0, text: 'Hold USE — ' + name + ' (' + got + '/' + need + ')', can: true, hold: true });
+    }
     return best;
   }
   stationPrompt(p: Player, s: Station): Prompt {
@@ -532,6 +569,15 @@ export class Sim {
       else if (ws.upT > 0) { pr.text = 'Packing a lunch...'; pr.can = false; }
       else if (ws.up) { pr.text = 'Already overclocked'; pr.can = false; }
       else { pr.cost = s.cost; pr.text = PAP_NAME + ' your ' + (this.guns()[ws.id]?.name || ws.id); }
+    } else if (s.kind === 'nade') {
+      if (p.nades >= NADE.max) { pr.text = 'Frag satchel is full'; pr.can = false; }
+      else { pr.cost = s.cost; pr.text = 'Frag satchel (fill grenades)'; }
+    } else if (s.kind === 'clay') {
+      if (p.clayOwned) { pr.text = 'You have ' + CLAY.name + 's'; pr.can = false; }
+      else { pr.cost = s.cost || CLAY.cost; pr.text = 'Buy ' + CLAY.name + 's (2, refill each round)'; }
+    } else if (s.kind === 'sticky') {
+      if (p.stickies >= STICKY.max) { pr.text = STICKY.name + ' satchel is full'; pr.can = false; }
+      else { pr.cost = s.cost || STICKY.cost; pr.text = 'Buy ' + STICKY.name + ' (fill to ' + STICKY.max + ')'; }
     }
     return pr;
   }
@@ -577,6 +623,18 @@ export class Sim {
       this.ev({ type: 'trap', s: 'start', x: c.x, y: c.y, f: tr.f, p: pr.ref });
     } else if (pr.kind === 'tele') {
       this.useTele(p, pr);
+    } else if (pr.kind === 'nade') {
+      if (!this.pay(p, pr.cost)) return;
+      p.nades = NADE.max;
+      this.ev({ type: 'buy', p: p.id, s: 'nade' });
+    } else if (pr.kind === 'clay') {
+      if (!this.pay(p, pr.cost)) return;
+      p.clayOwned = true; p.claymores = CLAY.ammo;
+      this.ev({ type: 'buy', p: p.id, s: 'clay' });
+    } else if (pr.kind === 'sticky') {
+      if (!this.pay(p, pr.cost)) return;
+      p.stickies = STICKY.max;
+      this.ev({ type: 'buy', p: p.id, s: 'sticky' });
     }
   }
   holdAction(p: Player, pr: Prompt) {
@@ -611,6 +669,20 @@ export class Sim {
       }
     } else if (pr.kind === 'tele') {
       this.holdTele(p, pr);
+    } else if (pr.kind === 'feel') {
+      const e = w.feels.find(q => q.id === pr.ref); if (!e || e.on) return;
+      e.hold += DT;
+      if (e.hold >= FEEL_HOLD) {
+        e.on = true; e.hold = 0;
+        const got = w.feels.filter(q => q.on).length, need = feelsNeeded(this.level.feel, w.feels.length);
+        this.ev({ type: 'feel', x: e.x, y: e.y, f: e.f, a: got, s: 'on' });
+        if (!w.feelDone && allFeelsFound(got, this.level.feel, w.feels.length)) {
+          w.feelDone = true;
+          this.banner('FILM FEELS!', 'Teleporter is free, no cooldown. Every trip restocks ammo — but it shorts out, and the Pack-a-Lunch room is no longer safe.', '#ffe07a');
+          this.ev({ type: 'feel', s: 'done' });
+          this.ev({ type: 'tele', s: 'short' });
+        }
+      }
     }
   }
   finishUpgrade(p: Player, ws: WeaponSlot) {
@@ -815,31 +887,61 @@ export class Sim {
       b.life -= DT;
       if (dead || b.life <= 0) w.bullets.splice(bi, 1);
     }
-    for (let i = w.zombies.length - 1; i >= 0; i--) if (w.zombies[i].hp <= 0) w.zombies.splice(i, 1);
-  }
-  explode(b: Bullet, x: number, y: number) {
-    this.ev({ type: 'boom', x, y, f: b.f, a: b.splash });
-    for (const z of this.world.zombies) {
-      if (z.f !== b.f || z.hp <= 0) continue;
-      const d = Math.hypot(z.x - x, z.y - y);
-      if (d < b.splash + z.r) { const k = 1 - 0.5 * d / (b.splash + z.r); this.damageZombie(z, b.dmg * k, b.owner, (z.x - x) / (d || 1), (z.y - y) / (d || 1)); }
+    for (let i = w.zombies.length - 1; i >= 0; i--) {
+      const z = w.zombies[i];
+      if (z.hp > 0) continue;
+      z.dieT -= DT;
+      if (z.dieT <= 0) w.zombies.splice(i, 1);
     }
   }
-  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number, kind: 'torso' | 'head' | 'knife' | 'limb' = 'torso') {
+  explode(b: Bullet, x: number, y: number) {
+    this.explodeAt(b.f, x, y, b.splash, b.dmg, b.owner, true);
+  }
+  explodeAt(f: number, x: number, y: number, radius: number, dmg: number, owner: number, explosive: boolean, selfHurt = true) {
+    this.ev({ type: 'boom', x, y, f, a: radius });
+    const w = this.world;
+    for (const z of w.zombies) {
+      if (z.f !== f || z.hp <= 0) continue;
+      const d = Math.hypot(z.x - x, z.y - y);
+      const k = splashScale(d, radius, z.r);
+      if (k > 0) this.damageZombie(z, dmg * k, owner, (z.x - x) / (d || 1), (z.y - y) / (d || 1), 'torso', explosive ? { x, y } : undefined);
+    }
+    if (selfHurt) {
+      for (const p of w.players) {
+        if (p.out || p.f !== f) continue;
+        const d = Math.hypot(p.x - x, p.y - y);
+        const k = splashScale(d, radius, p.r);
+        if (k > 0) this.hurtPlayer(p, dmg * k, x, y);
+      }
+    }
+  }
+  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number, kind: 'torso' | 'head' | 'knife' | 'limb' = 'torso', blast?: { x: number; y: number }) {
     const w = this.world, p = w.players.find(q => q.id === owner);
     if (w.fx.onetap > 0) dmg = z.hp + 1;
     z.hp -= dmg; z.hitT = 0.08; z.kx += nx * (z.type === 'brute' ? 4 : 18); z.ky += ny * (z.type === 'brute' ? 4 : 18);
-    this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type, a: Math.atan2(ny, nx), p: (kind === 'head' ? 1 : 0) + (z.hp <= 0 ? 2 : 0) });
+    if (blast && z.hp > 0) {
+      const ref = explosiveCrawlerRef(z, dmg, z.hp, blast.x, blast.y, n => randInt(w, n));
+      if (ref) this.makeCrawler(z);
+    }
+    this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type, a: Math.atan2(ny, nx), p: (kind === 'head' ? 1 : 0) + (z.hp <= 0 ? 2 : 0) + (z.crawling ? 4 : 0) });
     const P = (D as any).points || { hit: 10, torso: 60, head: 100, knife: 130, limb: 50 };
     if (z.hp > 0) { if (p) this.addPoints(p, P.hit); }
     else this.killZombie(z, p || null, kind);
+  }
+  makeCrawler(z: Zombie) {
+    if (z.crawling || !z.hasLegs) return;
+    z.hasLegs = false; z.crawling = true; z.tier = 'walk'; z.spedUp = true;
+    z.r = Math.min(z.r, CRAWL_RADIUS);
+    const S = D.speed as any, band = S.crawl || [22, 30];
+    z.speed = band[0] + (band[1] - band[0]) * 0.5;
+    this.ev({ type: 'crawler', x: z.x, y: z.y, f: z.f, s: z.type });
   }
   killPoints(kind: string) {
     const P = (D as any).points || { torso: 60, head: 100, knife: 130, limb: 50, neck: 70 };
     if (kind === 'head') return P.head; if (kind === 'knife') return P.knife; if (kind === 'limb') return P.limb; if (kind === 'neck') return P.neck; return P.torso;
   }
   killZombie(z: Zombie, by: Player | null, kind: string = 'torso') {
-    const w = this.world; z.hp = 0;
+    const w = this.world; z.hp = 0; if (z.dieT <= 0) z.dieT = 0.5;
     this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type, p: kind === 'head' ? 1 : 0 });
     if (!by) return;
     by.kills++; this.addPoints(by, this.killPoints(kind));
@@ -934,16 +1036,17 @@ export class Sim {
   telePrompt(p: Player, kind: 'stage' | 'pad'): Prompt | null {
     const w = this.world, lv = this.level, tel = w.tele;
     if (!lv.teleStage || !lv.telePad || !lv.papSpot) return null;
-    const pr: Prompt = { kind: 'tele', ref: kind === 'stage' ? 0 : 1, cost: 0, text: '', can: false, hold: false };
+    const pr: Prompt = { kind: 'tele', ref: kind === 'stage' ? 0 : 1, cost: w.feelDone ? 0 : TELE_COST, text: '', can: false, hold: false };
     if (!w.power) { pr.text = 'The teleporter needs the power on'; return pr; }
     if (kind === 'stage') {
       if (tel.phase === 'idle') { pr.text = 'Hold USE to start linking the teleporter'; pr.can = true; pr.hold = true; }
       else if (tel.phase === 'await_pad') { pr.text = 'Now link the lobby pad'; pr.can = false; }
-      else if (tel.phase === 'ready') { pr.text = 'Use the teleporter — Pack-a-Lunch (30s)'; pr.can = true; }
-      else if (tel.phase === 'away') { pr.text = 'Teleporter in use'; }
+      else if (tel.phase === 'ready') { pr.text = w.feelDone ? 'Use the shorted teleporter — Pack-a-Lunch (30s, no cooldown)' : 'Use the teleporter — Pack-a-Lunch (30s)'; pr.can = true; }
+      else if (tel.phase === 'windup') { pr.text = 'Teleporting...'; }
+      else if (tel.phase === 'away' || tel.phase === 'eeroom') { pr.text = 'Teleporter in use'; }
       else { pr.text = 'Teleporter cooling down (' + Math.ceil(tel.t) + 's)'; }
     } else {
-      if (tel.phase === 'await_pad') { pr.text = 'Hold USE to link the mainframe'; pr.can = true; pr.hold = true; }
+      if (tel.phase === 'await_pad') { pr.text = 'Hold USE to link the pad'; pr.can = true; pr.hold = true; }
       else if (tel.phase === 'ready') { pr.text = 'Linked — use the stage teleporter'; }
       else if (w.inPap) { pr.text = 'Return in ' + Math.ceil(tel.t) + 's'; }
       else { pr.text = 'Lobby teleporter pad'; }
@@ -952,7 +1055,7 @@ export class Sim {
   }
 
   holdTele(p: Player, pr: Prompt) {
-    const w = this.world, tel = w.tele, lv = this.level;
+    const w = this.world, tel = w.tele;
     if (!pr.can || !w.power) return;
     tel.hold += DT;
     if (tel.hold < TELE_LINK_HOLD) return;
@@ -972,58 +1075,297 @@ export class Sim {
     const w = this.world, tel = w.tele, lv = this.level;
     if (pr.ref !== 0 || tel.phase !== 'ready' || !lv.papSpot || !lv.teleStage) return;
     if (!nearSpot(lv.teleStage, p.f, p.x, p.y)) return;
-    const dest = lv.papSpot;
+    if (TELE_COST && !w.feelDone && !this.pay(p, TELE_COST)) return;
+    tel.phase = 'windup'; tel.t = TELE_DELAY; tel.owner = p.id;
+    this.teleportNuke(lv.teleStage.x, lv.teleStage.y, lv.teleStage.f);
+    this.ev({ type: 'tele', s: 'windup', p: p.id });
+  }
+
+  /** teleport_nuke: nearby regular zombies are pulled into the PaP pit (script deals lethal damage; the pit is the requested window-farm). */
+  teleportNuke(x: number, y: number, f: number) {
+    const w = this.world, pit = this.level.pit || this.level.papSpot;
+    for (const z of w.zombies) {
+      if (z.hp <= 0 || z.f !== f || z.type === 'skitter' || z.type === 'brute') continue;
+      if (Math.hypot(z.x - x, z.y - y) > TELE_NUKE_RANGE) continue;
+      if (pit) {
+        z.f = pit.f; z.x = pit.x + (rand(w) - 0.5) * 80; z.y = pit.y + (rand(w) - 0.5) * 80;
+        z.state = 'in'; z.win = -1;
+      } else this.killZombie(z, null, 'tele');
+    }
+  }
+
+  arrivePap() {
+    const w = this.world, lv = this.level, tel = w.tele, dest = lv.papSpot!;
+    const owner = w.players.find(q => q.id === tel.owner) || w.players[0];
     for (const pl of w.players) {
       if (pl.out) continue;
-      if (nearSpot(lv.teleStage, pl.f, pl.x, pl.y, TELE_RADIUS + 20) || pl.id === p.id) {
-        pl.f = dest.f; pl.x = dest.x + (pl.id - p.id) * 18; pl.y = dest.y + 28;
+      if (nearSpot(lv.teleStage, pl.f, pl.x, pl.y, TELE_RADIUS + 20) || pl.id === tel.owner) {
+        pl.f = dest.f; pl.x = dest.x + (pl.id - (owner ? owner.id : 0)) * 18; pl.y = dest.y + 28;
+        if (w.feelDone) this.refillLoadout(pl);
       }
     }
-    tel.phase = 'away'; tel.t = PAP_ROOM_SECONDS; tel.owner = p.id;
-    w.inPap = true;
-    this.banner('PACK-A-LUNCH', '30 seconds, then you go back. Take your gun!', '#c58bff');
-    this.ev({ type: 'tele', s: 'use', x: dest.x, y: dest.y, f: dest.f, p: p.id });
+    tel.phase = 'away'; tel.t = PAP_ROOM_SECONDS;
+    w.inPap = true; w.papThreatT = 2;
+    this.banner('PACK-A-LUNCH', w.feelDone ? '30 seconds. The room is not safe!' : '30 seconds, then you go back. Take your gun!', '#c58bff');
+    this.ev({ type: 'tele', s: 'use', x: dest.x, y: dest.y, f: dest.f, p: tel.owner });
+    if (w.feelDone) this.papIntrude(true);
+  }
+
+  /** After Film Feels: chance (scaled by round) that zombies warp into the Pack-a-Lunch room itself. */
+  papIntrude(arrival: boolean) {
+    const w = this.world, dest = this.level.papSpot; if (!dest || !w.feelDone) return;
+    const chance = Math.min(0.85, (arrival ? 0.35 : 0.18) + 0.03 * w.round);
+    if (rand(w) >= chance) return;
+    const n = 1 + Math.min(4, Math.floor(w.round / 6) + (arrival ? 1 : 0));
+    const pool = w.zombies.filter(z => z.hp > 0 && z.state === 'in' && z.type === 'walker' && z.f !== dest.f && !z.crawling);
+    let sent = 0;
+    for (const z of pool) {
+      if (sent >= n) break;
+      if (rand(w) > 0.5 && sent > 0) continue;
+      z.f = dest.f; z.x = dest.x + (rand(w) - 0.5) * 70; z.y = dest.y + 40 + (rand(w) - 0.5) * 50;
+      z.state = 'in'; z.win = -1; sent++;
+    }
+    if (sent) this.ev({ type: 'tele', s: 'intrude', a: sent, f: dest.f, x: dest.x, y: dest.y });
+  }
+
+  refillLoadout(p: Player) {
+    for (const ws of p.weapons) {
+      const d = this.wdef(ws);
+      ws.mag = d.mag; ws.res = d.reserve;
+    }
+    p.nades = NADE.max;
+    p.stickies = STICKY.max;
+    if (p.clayOwned) p.claymores = CLAY.ammo;
   }
 
   updateTele() {
-    const w = this.world, tel = w.tele, lv = this.level;
-    if (tel.phase === 'idle' || tel.phase === 'await_pad' || tel.phase === 'ready') {
-      // drop a stale link if nobody is mid-hold; await_pad/ready stay until used or... they stay
-    }
-    if (tel.phase === 'away') {
+    const w = this.world, tel = w.tele;
+    if (tel.phase === 'windup') {
       tel.t -= DT;
-      if (tel.t <= 0) this.returnFromPap();
+      if (tel.t <= 0) this.arrivePap();
+    } else if (tel.phase === 'away') {
+      tel.t -= DT;
+      if (w.feelDone && w.inPap) {
+        w.papThreatT -= DT;
+        if (w.papThreatT <= 0) { this.papIntrude(false); w.papThreatT = 3.5 + rand(w) * 2; }
+      }
+      if (tel.t <= 0) this.leavePap();
+    } else if (tel.phase === 'eeroom') {
+      tel.t -= DT;
+      if (tel.t <= 0) this.finishReturn(false);
     } else if (tel.phase === 'cooldown') {
       tel.t -= DT;
       if (tel.t <= 0) { tel.phase = 'idle'; tel.t = 0; this.ev({ type: 'tele', s: 'cool' }); }
     }
   }
 
-  returnFromPap() {
+  leavePap() {
+    const w = this.world, tel = w.tele, lv = this.level;
+    const detour = !lv.sideSpot ? false : rand(w) < EEROOM_CHANCE;
+    if (detour && lv.sideSpot) {
+      for (const pl of w.players) {
+        if (pl.out) continue;
+        if (lv.papSpot && pl.f === lv.papSpot.f) {
+          this.dropUnfinishedGun(pl);
+          pl.f = lv.sideSpot.f; pl.x = lv.sideSpot.x; pl.y = lv.sideSpot.y;
+        }
+      }
+      w.inPap = false;
+      tel.phase = 'eeroom'; tel.t = EEROOM_SECONDS;
+      if (rand(w) < EEROOM_DROP_CHANCE) this.spawnDrop(this.pickDrop() || 'fullclip', lv.sideSpot.x, lv.sideSpot.y, lv.sideSpot.f);
+      this.banner('SIDE ROOM', 'A short detour...', '#c8a0e8');
+      this.ev({ type: 'tele', s: 'eeroom' });
+      return;
+    }
+    this.finishReturn(true);
+  }
+
+  dropUnfinishedGun(pl: Player) {
+    const lv = this.level;
+    for (let i = pl.weapons.length - 1; i >= 0; i--) {
+      if (pl.weapons[i].upT > 0) {
+        pl.weapons.splice(i, 1);
+        if (pl.cur >= pl.weapons.length) pl.cur = Math.max(0, pl.weapons.length - 1);
+      }
+    }
+    if (!pl.weapons.length) {
+      const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
+      if (d) pl.weapons.push({ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 });
+      pl.cur = 0;
+    }
+  }
+
+  finishReturn(fromPap: boolean) {
     const w = this.world, tel = w.tele, lv = this.level, pad = lv.telePad || lv.pspawn;
     for (const pl of w.players) {
       if (pl.out) continue;
-      const inRoom = w.inPap && lv.papSpot && pl.f === lv.papSpot.f;
-      if (!inRoom) continue;
-      // A gun still packing is lost (Kino: leave it in the machine, it's gone).
-      for (let i = pl.weapons.length - 1; i >= 0; i--) {
-        if (pl.weapons[i].upT > 0) {
-          pl.weapons.splice(i, 1);
-          if (pl.cur >= pl.weapons.length) pl.cur = Math.max(0, pl.weapons.length - 1);
-        }
-      }
-      if (!pl.weapons.length) {
-        const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
-        if (d) pl.weapons.push({ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 });
-        pl.cur = 0;
-      }
+      const here = lv.papSpot && pl.f === lv.papSpot.f || (lv.sideSpot && pl.f === lv.sideSpot.f);
+      if (!here && !w.inPap) continue;
+      if (fromPap) this.dropUnfinishedGun(pl);
       pl.f = pad.f; pl.x = pad.x + pl.id * 16; pl.y = pad.y + 10;
     }
     w.inPap = false;
-    tel.phase = 'cooldown'; tel.t = TELE_COOLDOWN; tel.hold = 0;
-    this.banner('TELEPORT BACK', 'The booth needs a minute, then link it again', '#9fd0e8');
+    const cd = teleCooldown(w.feelDone);
+    if (cd <= 0) {
+      tel.phase = 'ready'; tel.t = 0; tel.hold = 0;
+      this.banner('TELEPORT BACK', 'The shorted booth is ready whenever you are', '#ffe07a');
+    } else {
+      tel.phase = 'cooldown'; tel.t = cd; tel.hold = 0;
+      this.banner('TELEPORT BACK', 'The booth cools down, then you link it again', '#9fd0e8');
+    }
     this.ev({ type: 'tele', s: 'return', x: pad.x, y: pad.y, f: pad.f });
   }
+
+  updatePlayerNade(p: Player, cmd: Cmd) {
+    if (cmd.clay && p.clayOwned && p.claymores > 0) this.placeClaymore(p);
+    if (cmd.sticky && !p.nadeArmed && p.stickies > 0) {
+      p.nadeArmed = true; p.nadeKind = 'sticky'; p.cookT = 0;
+      this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id, a: 1 });
+    } else if (cmd.nade && !p.nadeArmed && p.nades > 0) {
+      p.nadeArmed = true; p.nadeKind = 'frag'; p.cookT = 0;
+      this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id });
+    } else if ((cmd.nade || cmd.sticky) && p.nadeArmed && p.cookT <= 0 && !cmd.aiming) {
+      p.nadeArmed = false; p.cookT = 0;
+      this.ev({ type: 'nade', s: 'cancel', p: p.id });
+    }
+    const fuse = p.nadeKind === 'sticky' ? STICKY.fuse : NADE.fuse;
+    if (p.nadeArmed) {
+      const aiming = !!cmd.aiming;
+      if (aiming) {
+        if (!p.prevAiming) this.ev({ type: 'nade', s: 'cook', x: p.x, y: p.y, f: p.f, p: p.id });
+        p.cookT += DT;
+        if (p.cookT >= fuse) {
+          if (p.nadeKind === 'sticky') p.stickies = Math.max(0, p.stickies - 1);
+          else p.nades = Math.max(0, p.nades - 1);
+          p.nadeArmed = false; p.cookT = 0;
+          this.ev({ type: 'nade', s: 'cooked', x: p.x, y: p.y, f: p.f, p: p.id });
+          this.detonateNade(p.x, p.y, p.f, p.id, p.nadeKind);
+        }
+      } else if (p.prevAiming && p.cookT > 0 && p.cookT < fuse) {
+        this.throwNade(p, cmd);
+      }
+    }
+    p.prevAiming = cmd.aiming;
+  }
+  throwNade(p: Player, cmd: Cmd) {
+    const w = this.world;
+    const fuseMax = p.nadeKind === 'sticky' ? STICKY.fuse : NADE.fuse;
+    const left = Math.max(0.05, fuseMax - p.cookT);
+    if (p.nadeKind === 'sticky') p.stickies = Math.max(0, p.stickies - 1);
+    else p.nades = Math.max(0, p.nades - 1);
+    p.nadeArmed = false; p.cookT = 0;
+    const power = (cmd.power || 70) / 100;
+    const ang = p.ang;
+    const spd = NADE.throwSpeedMin + (NADE.throwSpeed - NADE.throwSpeedMin) * power;
+    const n: Nade = {
+      id: w.nextId++, owner: p.id, x: p.x + Math.cos(ang) * 16, y: p.y + Math.sin(ang) * 16, z: 18, f: p.f,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, vz: NADE.tossVz * (0.7 + 0.4 * power), fuse: left, rest: false,
+      kind: p.nadeKind || 'frag', stuck: -1
+    };
+    w.nades.push(n);
+    this.ev({ type: 'nade', s: 'throw', x: n.x, y: n.y, f: n.f, p: p.id, a: left });
+  }
+  nadeLanding(p: Player, cmd: Cmd): { x: number; y: number; f: number } | null {
+    if (!p.nadeArmed || !cmd.aiming) return null;
+    const power = (cmd.power || 70) / 100;
+    const spd = NADE.throwSpeedMin + (NADE.throwSpeed - NADE.throwSpeedMin) * power;
+    const t = Math.min(0.9, 0.35 + 0.5 * power);
+    return { x: p.x + Math.cos(p.ang) * spd * t, y: p.y + Math.sin(p.ang) * spd * t, f: p.f };
+  }
+  updateNades() {
+    const w = this.world, lv = this.level;
+    for (let i = w.nades.length - 1; i >= 0; i--) {
+      const n = w.nades[i];
+      n.fuse -= DT;
+      if (n.stuck >= 0) {
+        const z = w.zombies.find(o => o.id === n.stuck && o.hp > 0);
+        if (z) { n.x = z.x; n.y = z.y; n.f = z.f; n.z = 10; }
+        else n.stuck = -1;
+      } else if (!n.rest) {
+        const ox = n.x, oy = n.y;
+        n.x += n.vx * DT; n.y += n.vy * DT; n.z += n.vz * DT; n.vz -= NADE.gravity * DT;
+        if (n.kind === 'sticky') {
+          for (const z of w.zombies) {
+            if (z.f !== n.f || z.hp <= 0) continue;
+            if (Math.hypot(z.x - n.x, z.y - n.y) <= z.r + 4) {
+              n.stuck = z.id; n.vx = n.vy = n.vz = 0; n.rest = true;
+              this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f, p: z.id });
+              break;
+            }
+          }
+        }
+        const layer = lv.collision && lv.collision[n.f];
+        if (n.stuck < 0 && layer && layer.bullet && layer.bullet.length) {
+          const hit = rayHit(ox, oy, n.x, n.y, layer.bullet, w.doorsOpen);
+          if (hit) {
+            n.x = hit.x; n.y = hit.y;
+            if (n.kind === 'sticky') {
+              n.vx = n.vy = n.vz = 0; n.z = 8; n.rest = true;
+              this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f });
+            } else {
+              if (Math.abs(n.vx) >= Math.abs(n.vy)) n.vx *= -0.55; else n.vy *= -0.55;
+              n.vx *= 0.7; n.vy *= 0.7; n.vz *= 0.7;
+              this.ev({ type: 'nade', s: 'bounce', x: n.x, y: n.y, f: n.f });
+            }
+          }
+        }
+        if (n.stuck < 0 && n.z <= 0) {
+          n.z = 0;
+          if (n.kind === 'sticky') { n.vx = n.vy = n.vz = 0; n.rest = true; this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f }); }
+          else {
+            n.vz = -n.vz * 0.35; n.vx *= 0.6; n.vy *= 0.6;
+            if (Math.abs(n.vz) < 40 && Math.hypot(n.vx, n.vy) < 30) { n.vx = 0; n.vy = 0; n.vz = 0; n.rest = true; }
+            else this.ev({ type: 'nade', s: 'bounce', x: n.x, y: n.y, f: n.f });
+          }
+        }
+        if (n.stuck < 0) { const nfl = this.stairCross(n.x, n.y, n.f); if (nfl !== n.f) n.f = nfl; }
+      }
+      if (n.fuse <= 0) {
+        this.detonateNade(n.x, n.y, n.f, n.owner, n.kind);
+        w.nades.splice(i, 1);
+      }
+    }
+  }
+  detonateNade(x: number, y: number, f: number, owner: number, kind: 'frag' | 'sticky' = 'frag') {
+    const extra = nadeExtraDamage(this.world.round, n => randInt(this.world, n));
+    const splash = kind === 'sticky' ? STICKY.splash : NADE.splash;
+    const dmg = (kind === 'sticky' ? STICKY.damage : NADE.damage) + extra;
+    this.ev({ type: 'nade', s: 'explode', x, y, f, p: owner });
+    this.explodeAt(f, x, y, splash, dmg, owner, true, true);
+  }
+
+  placeClaymore(p: Player) {
+    const w = this.world;
+    p.claymores = Math.max(0, p.claymores - 1);
+    const m: Mine = { id: w.nextId++, owner: p.id, x: p.x + Math.cos(p.ang) * 22, y: p.y + Math.sin(p.ang) * 22, f: p.f, ang: p.ang, t: 0.25, beep: false };
+    w.mines.push(m);
+    this.ev({ type: 'clay', s: 'place', x: m.x, y: m.y, f: m.f, p: p.id, a: m.ang });
+  }
+  updateMines() {
+    const w = this.world;
+    for (let i = w.mines.length - 1; i >= 0; i--) {
+      const m = w.mines[i];
+      if (!m.beep) {
+        if (m.t > 0) { m.t -= DT; continue; }
+        for (const z of w.zombies) {
+          if (z.hp <= 0 || z.f !== m.f || z.state !== 'in') continue;
+          const dx = z.x - m.x, dy = z.y - m.y, d = Math.hypot(dx, dy);
+          if (d > CLAY.radius || d < CLAY.minDist) continue;
+          const fwdX = Math.cos(m.ang), fwdY = Math.sin(m.ang);
+          const dot = (dx * fwdX + dy * fwdY) / (d || 1);
+          if (dot > CLAY.detectionDot) { m.beep = true; m.t = CLAY.beep; this.ev({ type: 'clay', s: 'beep', x: m.x, y: m.y, f: m.f }); break; }
+        }
+      } else {
+        m.t -= DT;
+        if (m.t <= 0) {
+          this.ev({ type: 'clay', s: 'explode', x: m.x, y: m.y, f: m.f });
+          this.explodeAt(m.f, m.x, m.y, CLAY.splash, CLAY.damage + nadeExtraDamage(w.round, n => randInt(w, n)), m.owner, true, true);
+          w.mines.splice(i, 1);
+        }
+      }
+    }
+  }
+
 
   updateTraps() {
     const w = this.world, lv = this.level;
@@ -1056,6 +1398,8 @@ export class Sim {
   }
 
   updateGas() {
+
+
     const w = this.world;
     for (let i = w.gases.length - 1; i >= 0; i--) {
       const g = w.gases[i]; g.t -= DT;
@@ -1074,6 +1418,8 @@ export function newPlayer(id: number, lv: Level, slot: number): Player {
     id, name: 'Player ' + (id + 1), x: lv.pspawn.x + off[0], y: lv.pspawn.y + off[1], f: lv.pspawn.f, r: 14, ang: -Math.PI / 2, vx: 0, vy: 0,
     hp: D.player.hp, maxhp: D.player.hp, lastHurt: -99, inv: 0, downed: false, downT: 0, selfRevive: false, bleedT: 0, reviveBy: -1, reviveT: 0, out: false,
     weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
-    points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0
+    points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0,
+    nades: 0, nadeArmed: false, cookT: 0, prevAiming: 0, nadeKind: 'frag',
+    stickies: 0, claymores: 0, clayOwned: false
   };
 }

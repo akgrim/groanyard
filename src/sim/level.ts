@@ -9,6 +9,7 @@ import { mergeGuns } from './weapons';
 import { BoxSettings, parseBox } from './box';
 import { MapProp, propPolys, stampPropsOnNav } from './props';
 import { EggSettings, parseEgg } from './egg';
+import { FeelSettings, parseFeel } from './feels';
 import { PowerSettings, parsePower } from './power';
 import { MapTrap, parseTrap, parseTraps, trapCenter } from './traps';
 import { TeleSpot } from './tele';
@@ -22,7 +23,7 @@ export interface Floor {
 export interface Win { id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
-export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate';
+export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'sticky';
 export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
@@ -37,11 +38,15 @@ export interface Level {
   props: MapProp[][];
   eggs: { id: number; x: number; y: number; f: number }[];
   egg: EggSettings;
+  feels: { id: number; x: number; y: number; f: number }[];
+  feel: FeelSettings;
+  pit: TeleSpot | null;
+  sideSpot: TeleSpot | null;
 }
 
 export function buildLevel(map: GMap): Level {
   const guns = mergeGuns(map.guns);
-  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [], props: map.floors.map(f => f.props || []), eggs: [], egg: parseEgg(map.egg), traps: [], power: parsePower(map.power), telePad: null, teleStage: null, papSpot: null };
+  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [], props: map.floors.map(f => f.props || []), eggs: [], egg: parseEgg(map.egg), feels: [], feel: parseFeel(map.feel), traps: [], power: parsePower(map.power), telePad: null, teleStage: null, papSpot: null, pit: null, sideSpot: null };
   map.floors.forEach((f, fi) => {
     const n = f.cols * f.rows;
     const logic = (f.logicSub && f.logicSub.length === n * SUB * SUB) ? new Uint8Array(f.logicSub) : expandCells(f.cells, f.cols, f.rows);
@@ -87,7 +92,13 @@ export function buildLevel(map: GMap): Level {
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
       else if (o.t === 'bench') { st.cost = o.cost != null ? o.cost | 0 : UPGRADE_COST; }
+      else if (o.t === 'nade') { st.kind = 'nade'; st.cost = o.cost != null ? o.cost | 0 : 500; st.ref = 'nades'; }
+      else if (o.t === 'clay') { st.kind = 'clay'; st.cost = o.cost != null ? o.cost | 0 : 1000; st.ref = 'clay'; }
+      else if (o.t === 'sticky') { st.kind = 'sticky'; st.cost = o.cost != null ? o.cost | 0 : 750; st.ref = 'sticky'; }
       else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi }); continue; }
+      else if (o.t === 'feel') { lv.feels.push({ id: lv.feels.length, x: X, y: Y, f: fi }); continue; }
+      else if (o.t === 'pit') { lv.pit = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
+      else if (o.t === 'side') { lv.sideSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
       else if (o.t === 'trap') {
         const tr = parseTrap(o); if (tr) lv.traps.push({ ...tr, f: fi });
         continue;

@@ -147,7 +147,24 @@ Every event has its own unique sample. Nothing is reused across different events
 | `sfx_gun_winters_growl_fire` | `sfx_gun_winters_growl_fire` | Firing the winters_growl | ~278 ms | mono |
 | `sfx_gun_winters_growl_reload` | `sfx_gun_winters_growl_reload` | Reloading the winters_growl | ~240 ms | mono |
 
-Total unique sounds: **140**.
+Total unique sounds: **152**.
+
+## New equipment, Film Feels, and short-circuit
+
+| Sound ID | File name (no extension) | When it plays | Suggested length | Channels |
+| --- | --- | --- | --- | --- |
+| `sfx_nade_pin` | `sfx_nade_pin` | Pulling the pin on a frag or Cling-tex (arms, does not cook) | ~220 ms | mono |
+| `sfx_nade_cook` | `sfx_nade_cook` | Cooking starts when aim is held on an armed grenade | ~180 ms | mono |
+| `sfx_nade_throw` | `sfx_nade_throw` | Releasing aim throws the armed grenade | ~250 ms | mono |
+| `sfx_nade_bounce` | `sfx_nade_bounce` | A thrown frag bounces off a wall or the floor | ~160 ms | mono |
+| `sfx_nade_explode` | `sfx_nade_explode` | A frag grenade detonates (unique from launcher sfx_explode) | ~550 ms | mono |
+| `sfx_sticky_stick` | `sfx_sticky_stick` | A Cling-tex sticks to a zombie or a surface | ~200 ms | mono |
+| `sfx_clay_place` | `sfx_clay_place` | Planting a claymore | ~280 ms | mono |
+| `sfx_clay_beep` | `sfx_clay_beep` | Claymore trigger beep just before it detonates | ~180 ms | mono |
+| `sfx_clay_explode` | `sfx_clay_explode` | A claymore detonates (unique from frag and launcher) | ~500 ms | mono |
+| `sfx_feel_pickup` | `sfx_feel_pickup` | A Film Feel reel is collected | ~350 ms | mono |
+| `sfx_feel_complete` | `sfx_feel_complete` | All Film Feels collected: teleporter shorts and unlocks | ~900 ms | mono |
+| `sfx_tele_short` | `sfx_tele_short` | Short-circuit crackle when the free teleporter unlocks | ~700 ms | mono |
 
 The loader (`src/game/audio.ts`) reads `public/assets/sounds/manifest.json`, tries `.ogg` first, then `.mp3`. If a file is missing it falls back to a tiny live synth blip so the game still runs.
 

@@ -843,6 +843,78 @@
       "channels": "mono",
       "when": "Reloading the winters_growl",
       "lengthMs": 240
+    },
+    "sfx_nade_pin": {
+      "file": "sfx_nade_pin",
+      "channels": "mono",
+      "when": "Pulling the pin on a frag or Cling-tex (arms, does not cook)",
+      "lengthMs": 220
+    },
+    "sfx_nade_cook": {
+      "file": "sfx_nade_cook",
+      "channels": "mono",
+      "when": "Cooking starts when aim is held on an armed grenade",
+      "lengthMs": 180
+    },
+    "sfx_nade_throw": {
+      "file": "sfx_nade_throw",
+      "channels": "mono",
+      "when": "Releasing aim throws the armed grenade",
+      "lengthMs": 250
+    },
+    "sfx_nade_bounce": {
+      "file": "sfx_nade_bounce",
+      "channels": "mono",
+      "when": "A thrown frag bounces off a wall or the floor",
+      "lengthMs": 160
+    },
+    "sfx_nade_explode": {
+      "file": "sfx_nade_explode",
+      "channels": "mono",
+      "when": "A frag grenade detonates (unique from launcher sfx_explode)",
+      "lengthMs": 550
+    },
+    "sfx_sticky_stick": {
+      "file": "sfx_sticky_stick",
+      "channels": "mono",
+      "when": "A Cling-tex sticks to a zombie or a surface",
+      "lengthMs": 200
+    },
+    "sfx_clay_place": {
+      "file": "sfx_clay_place",
+      "channels": "mono",
+      "when": "Planting a claymore",
+      "lengthMs": 280
+    },
+    "sfx_clay_beep": {
+      "file": "sfx_clay_beep",
+      "channels": "mono",
+      "when": "Claymore trigger beep just before it detonates",
+      "lengthMs": 180
+    },
+    "sfx_clay_explode": {
+      "file": "sfx_clay_explode",
+      "channels": "mono",
+      "when": "A claymore detonates (unique from frag and launcher)",
+      "lengthMs": 500
+    },
+    "sfx_feel_pickup": {
+      "file": "sfx_feel_pickup",
+      "channels": "mono",
+      "when": "A Film Feel reel is collected",
+      "lengthMs": 350
+    },
+    "sfx_feel_complete": {
+      "file": "sfx_feel_complete",
+      "channels": "mono",
+      "when": "All Film Feels collected: teleporter shorts and unlocks",
+      "lengthMs": 900
+    },
+    "sfx_tele_short": {
+      "file": "sfx_tele_short",
+      "channels": "mono",
+      "when": "Short-circuit crackle when the free teleporter unlocks",
+      "lengthMs": 700
     }
   }
 }

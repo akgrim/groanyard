@@ -122,7 +122,7 @@ describe('Keno der Toten', () => {
   it('is the default map and includes every machine', () => {
     expect(BUILTIN_MAPS[0].id).toBe('keno');
     const lv = buildLevel(kenoMap());
-    expect(lv.floors.length).toBe(2);
+    expect(lv.floors.length).toBe(3);
     expect(lv.windows.length).toBeGreaterThanOrEqual(2);
     expect(lv.doors.length).toBeGreaterThanOrEqual(5);
     expect(lv.stairs.length).toBeGreaterThanOrEqual(1);
@@ -215,7 +215,7 @@ import { serializeMap } from '../src/sim/map';
 import { UPGRADE_SECONDS, START_WEAPON } from '../src/sim/data';
 import { EMPTY_CMD, makeCmd } from '../src/sim';
 import { TRAP_COST, TRAP_ON, TRAP_CD, inTrap } from '../src/sim/traps';
-import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_LINK_HOLD } from '../src/sim/tele';
+import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_LINK_HOLD, TELE_DELAY } from '../src/sim/tele';
 import { GREMLIN_NAME, GAS_SECONDS } from '../src/sim/power';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -347,10 +347,11 @@ describe('Keno der Toten stays fully reachable with props', () => {
     for (const s of lv.stations.filter(s => s.f === 1 && s.kind !== 'bench')) {
       expect(seen1[navAt(lv.floors[1], s.x, s.y)]).toBe(1);
     }
-    if (lv.papSpot) {
-      const pap = navAt(lv.floors[1], lv.papSpot.x, lv.papSpot.y);
-      expect(seen1[pap]).toBe(0);
-    }
+    expect(lv.papSpot).toBeTruthy();
+    expect(lv.papSpot!.f).toBe(2);
+    expect(lv.pit).toBeTruthy();
+    expect(lv.pit!.f).toBe(2);
+    expect(lv.sideSpot).toBeTruthy();
     for (const e of lv.eggs.filter(e => e.f === 1)) {
       expect(seen1[navAt(lv.floors[1], e.x, e.y)]).toBe(1);
     }
@@ -472,11 +473,12 @@ describe('Keno power, traps, teleporter and Gas Gremlins', () => {
     expect(sim.trapPrompt(p, 0).can).toBe(false);
   });
 
-  it('Pack-a-Lunch teleporter: link, 30s visit, lost gun if still packing, then 60s cooldown and relink', () => {
+  it('Pack-a-Lunch teleporter: link, 1.8s delay, 30s visit, lost gun if still packing, then 90s cooldown and relink', () => {
     const sim = Sim.create(buildLevel(kenoMap()), 11);
     const w = sim.world, lv = sim.level, p = w.players[0];
     expect(UPGRADE_SECONDS).toBe(5);
     expect(PAP_COST).toBe(5000);
+    expect(TELE_COOLDOWN).toBe(90);
     w.power = true;
     p.f = lv.teleStage!.f; p.x = lv.teleStage!.x; p.y = lv.teleStage!.y;
     const start = sim.telePrompt(p, 'stage');
@@ -484,7 +486,6 @@ describe('Keno power, traps, teleporter and Gas Gremlins', () => {
     expect(start?.can).toBe(true);
     const ticks = Math.ceil(TELE_LINK_HOLD / (1 / 30)) + 2;
     for (let i = 0; i < ticks; i++) {
-      const c = makeCmd(0, 0, 0, false, true, false, false);
       const pr = sim.prompt(p);
       if (pr?.kind === 'tele' && pr.hold) sim.holdTele(p, pr);
     }
@@ -500,21 +501,22 @@ describe('Keno power, traps, teleporter and Gas Gremlins', () => {
     const ride = sim.telePrompt(p, 'stage');
     expect(ride?.can).toBe(true);
     sim.useTele(p, ride!);
+    expect(w.tele.phase).toBe('windup');
+    for (let i = 0; i < Math.ceil(TELE_DELAY / (1 / 30)) + 2; i++) sim.step([EMPTY_CMD]);
     expect(w.inPap).toBe(true);
     expect(p.f).toBe(lv.papSpot!.f);
-    expect(w.tele.t).toBeCloseTo(PAP_ROOM_SECONDS, 5);
+    expect(lv.papSpot!.f).toBe(2);
     // start an upgrade so the gun is lost on the ride back
     p.points = 20000;
     const ws = p.weapons[p.cur];
     ws.upT = 4;
     w.tele.t = 0.01;
-    sim.step([EMPTY_CMD]);
+    for (let i = 0; i < 300 && (w.inPap || w.tele.phase === 'eeroom' || w.tele.phase === 'away' || w.tele.phase === 'windup'); i++) sim.step([EMPTY_CMD]);
     expect(w.inPap).toBe(false);
     expect(p.f).toBe(lv.telePad!.f);
     expect(p.weapons.some(g => g.upT > 0)).toBe(false);
     expect(w.tele.phase).toBe('cooldown');
     expect(w.tele.t).toBeCloseTo(TELE_COOLDOWN, 5);
-    // must relink after cooldown
     w.tele.t = 0.01;
     sim.step([EMPTY_CMD]);
     expect(w.tele.phase).toBe('idle');

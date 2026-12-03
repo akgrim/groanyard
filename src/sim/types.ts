@@ -10,8 +10,13 @@ export interface Cmd {
   use: number;     // 1 while the use/buy button is held (press = buy, hold = rebuild)
   reload: number;  // 1 on the tick reload was pressed
   swap: number;    // 1 on the tick swap was pressed
+  nade: number;    // 1 on the tick the grenade pin is pulled (arm)
+  aiming: number;  // 1 while the aim stick / cook-aim button is held
+  power: number;   // 0..100 throw strength from aim-stick length (desktop default is mid-long)
+  sticky: number;  // 1 on the tick Cling-tex is armed
+  clay: number;    // 1 on the tick a claymore is placed
 }
-export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0 };
+export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0, nade: 0, aiming: 0, power: 0, sticky: 0, clay: 0 };
 
 export interface WeaponSlot { id: string; up: boolean; mag: number; res: number; upT: number }
 export interface Player {
@@ -20,14 +25,26 @@ export interface Player {
   downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
   weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; prevFire: number; burstLeft: number; perks: Record<string, number>;
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
+  nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind: 'frag' | 'sticky';
+  stickies: number; claymores: number; clayOwned: boolean;
 }
 export type ZType = 'walker' | 'brute' | 'skitter' | 'gremlin';
 export type ZState = 'out' | 'tear' | 'enter' | 'in';
+export type SpeedTier = 'walk' | 'run' | 'sprint';
 export interface Zombie {
   id: number; type: ZType; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; speed: number; dmg: number; pts: number; pressure: number;
   state: ZState; win: number; tear: number; tearT: number; attackT: number; swipe: number; hitT: number;
   flank: boolean; stuckT: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
+  tier: SpeedTier; hasLegs: boolean; crawling: boolean; dieT: number; variant: number; spedUp: boolean;
+}
+export interface Nade {
+  id: number; owner: number; x: number; y: number; z: number; f: number;
+  vx: number; vy: number; vz: number; fuse: number; rest: boolean;
+  kind: 'frag' | 'sticky'; stuck: number;
+}
+export interface Mine {
+  id: number; owner: number; x: number; y: number; f: number; ang: number; t: number; beep: boolean;
 }
 export interface Bullet { id: number; owner: number; x: number; y: number; f: number; vx: number; vy: number; dmg: number; pierce: number; splash: number; life: number; hits: number[]; up: boolean }
 export interface Drop { id: number; type: string; x: number; y: number; f: number; t: number }
@@ -38,7 +55,7 @@ export interface World {
   round: number; roundState: 'break' | 'active'; breakT: number; special: boolean;
   toSpawn: number; spawned: number; brutesLeft: number; dropsRound: number; dropCredit: number; dropThresh: number; nextDogRound: number; dogRounds: number;
   dir: { phase: 'build' | 'peak' | 'relax'; phaseT: number; spawnCd: number; pressure: number; budget: number };
-  players: Player[]; zombies: Zombie[]; bullets: Bullet[]; drops: Drop[];
+  players: Player[]; zombies: Zombie[]; bullets: Bullet[]; nades: Nade[]; mines: Mine[]; drops: Drop[];
   doorsOpen: boolean[]; boards: number[]; winActive: boolean[]; power: boolean;
   crate: { station: number; state: 'idle' | 'spin' | 'ready' | 'flee'; t: number; weapon: string; icon: string; tick: number; owner: number; uses: number; hintF: number; hintX: number; hintY: number };
   fx: { twice: number; onetap: number; firesale: number };
@@ -46,11 +63,14 @@ export interface World {
   events: SimEvent[];
   eggs: { id: number; x: number; y: number; f: number; on: boolean; hold: number }[];
   eggDone: boolean;
+  feels: { id: number; x: number; y: number; f: number; on: boolean; hold: number }[];
+  feelDone: boolean;
+  papThreatT: number;
   traps: { on: boolean; t: number; cd: number; hit: number }[];
   gases: { x: number; y: number; f: number; t: number; r: number }[];
   lastDrop: string;
   boxMoved: boolean;
-  tele: { phase: 'idle' | 'await_pad' | 'ready' | 'away' | 'cooldown'; t: number; hold: number; owner: number };
+  tele: { phase: 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown'; t: number; hold: number; owner: number };
   inPap: boolean;
 }
 

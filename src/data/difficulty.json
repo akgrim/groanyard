@@ -30,28 +30,23 @@
     "delayMin": 0.08
   },
   "speed": {
+    "_readme": "Numeric speeds for the three T5 script tiers (walk / run / sprint). Chance tables are NOT stored here \u2014 rollSpeedTier() in src/sim/speed.ts implements set_run_speed() from the T5 scripts. 'jog' is not a script tier.",
     "walk": [
       40,
       52
     ],
-    "jog": [
+    "run": [
       70,
       86
     ],
-    "run": [
+    "sprint": [
       115,
       140
     ],
-    "jogChance": {
-      "fromRound": 2,
-      "perRound": 0.12,
-      "max": 0.9
-    },
-    "runChance": {
-      "fromRound": 5,
-      "perRound": 0.08,
-      "max": 0.75
-    }
+    "crawl": [
+      22,
+      30
+    ]
   },
   "types": {
     "walker": {
@@ -174,5 +169,12 @@
     "repairCapBase": 40,
     "repairCapPerRound": 50,
     "repairCapMax": 490
+  },
+  "grenade": {
+    "_readme": "BO1 frag values. Ammo award and extra damage are from T5 _zombiemode.gsc. Fuse ~3s (weapon GDT, not in the leaked GSC). Base damage is the mid of the 160-250 band noted in zombie_death.gsc.",
+    "max": 4,
+    "fuse": 3,
+    "damage": 225,
+    "splash": 100
   }
 }

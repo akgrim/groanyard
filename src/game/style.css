@@ -28,6 +28,8 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 #h-weap { position: absolute; right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); text-align: right; }
 #h-wname { font-size: 15px; }
 #h-ammo { font-size: 22px; }
+#h-eq { font-size: 13px; opacity: 0.85; margin-top: 2px; }
+.trow { display: flex; gap: 8px; }
 #h-prompt { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); background: rgba(0,0,0,0.6); padding: 6px 12px; border-radius: 8px; font-size: 15px; white-space: nowrap; }
 #h-prompt .cost { color: #ffd84a; margin-left: 8px; }
 #h-prompt.no .cost { color: #ff7a6a; }

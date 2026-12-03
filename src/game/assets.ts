@@ -3,15 +3,16 @@
    Code only ever asks for a key ("zombie_brute", "drop_onetap"...), never a file name. */
 import Phaser from 'phaser';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
+import { registerAllZombieSheets, ZOMBIE_ANIMS, CRAWLER_ANIMS } from './zombieArt';
 
 export interface AnimSpec { frames: number[]; fps: number; loop?: boolean }
 export interface SpriteSpec { file: string | null; frameWidth: number; frameHeight: number; scale?: number; anims?: Record<string, AnimSpec> }
 export interface Manifest { version: number; sprites: Record<string, SpriteSpec>; images: Record<string, string | null>; floorArt: Record<string, string | null> }
 
-export const SPRITE_KEYS = ['player', 'zombie_walker', 'zombie_brute', 'zombie_skitter', 'zombie_gremlin'];
+export const SPRITE_KEYS = ['player', 'zombie_walker', 'zombie_walker_b', 'zombie_walker_c', 'zombie_crawler', 'zombie_brute', 'zombie_skitter', 'zombie_gremlin'];
 export const IMAGE_KEYS = ['station_gun', 'station_perk', 'station_power', 'station_bench', 'station_crate', 'door_closed', 'window_board',
   'drop_fullclip', 'drop_twicenice', 'drop_bigboom', 'drop_onetap', 'drop_boardblitz', 'drop_firesale', 'fx_muzzle', 'fx_spark', 'fx_goo',
-  'station_trap', 'station_pad', 'station_tel'];
+  'station_trap', 'station_pad', 'station_tel', 'station_nade', 'station_clay', 'station_sticky', 'feel_reel'];
 
 export const art = { manifest: null as Manifest | null, real: new Set<string>(), anims: new Set<string>() };
 
@@ -32,6 +33,7 @@ export function queueArt(scene: Phaser.Scene, m: Manifest) {
 /** After loading: register animations for real sheets, and draw placeholders for anything missing. */
 export function finishArt(scene: Phaser.Scene) {
   const m = art.manifest!;
+  const missingZombies: string[] = [];
   for (const key of SPRITE_KEYS) {
     const s = m.sprites[key];
     if (key === 'player' && !(art.real.has(key) && s)) {
@@ -44,7 +46,15 @@ export function finishArt(scene: Phaser.Scene) {
         scene.anims.create({ key: key + ':' + name, frames: a.frames.map(fr => ({ key, frame: fr })), frameRate: a.fps, repeat: a.loop ? -1 : 0 });
         art.anims.add(key + ':' + name);
       }
-    } else placeholderBody(scene, key);
+    } else if (key.startsWith('zombie_')) missingZombies.push(key);
+    else placeholderBody(scene, key);
+  }
+  if (missingZombies.length) {
+    registerAllZombieSheets(scene);
+    for (const key of missingZombies) {
+      const anims = (key === 'zombie_crawler' || key === 'zombie_gremlin') ? CRAWLER_ANIMS : ZOMBIE_ANIMS;
+      for (const name of Object.keys(anims)) art.anims.add(key + ':' + name);
+    }
   }
   for (const key of IMAGE_KEYS) if (!art.real.has(key)) placeholderImage(scene, key);
 }
@@ -72,6 +82,10 @@ function placeholderImage(scene: Phaser.Scene, key: string) {
   else if (key === 'station_trap') box(28, 28, 0x7ec8e8);
   else if (key === 'station_pad') box(36, 36, 0x6aa0c8);
   else if (key === 'station_tel') box(36, 36, 0xc8a0e8);
+  else if (key === 'station_nade') box(32, 32, 0xc9a14a);
+  else if (key === 'station_clay') box(32, 32, 0x6a8a4a);
+  else if (key === 'station_sticky') box(32, 32, 0xc45a3a);
+  else if (key === 'feel_reel') box(28, 28, 0xe8c44a);
   else if (key === 'door_closed') box(40, 40, 0x5a4a3a, 0x2a2018);
   else if (key === 'window_board') { g.fillStyle(0x9a7044, 1).fillRect(0, 0, 40, 6); g.generateTexture(key, 40, 6); }
   else if (dropCol[key]) { g.fillStyle(dropCol[key], 1).fillCircle(14, 14, 12).lineStyle(2, 0x000000, 1).strokeCircle(14, 14, 12); g.generateTexture(key, 28, 28); }

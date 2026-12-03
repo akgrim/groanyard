@@ -45,17 +45,52 @@ async function run() {
     await page.mouse.move(700, 250); await page.mouse.down(); await sleep(700);
     await page.screenshot({ path: 'qa/keno-gameplay.png' });
     await page.mouse.up();
-    // stairs: put the player at the bottom of the kitchen stairs and walk up
-    await page.evaluate(() => {
-      const s = window.__gy.sim(), st = s.level.stairs[0], p = s.world.players[0];
-      p.x = (st.x + st.w / 2) * 40;
-      p.y = (st.y + st.h) * 40 - 8;
-      const c = { mx: 0, my: -100, aim: -1571, fire: 0, use: 0, reload: 0, swap: 0 };
-      for (let i = 0; i < 50; i++) s.step([c]);
+    // stairs: walk up a main-route staircase, have a zombie follow, then walk down
+    const stairRes = await page.evaluate(() => {
+      const s = window.__gy.sim(), lv = s.level, p = s.world.players[0];
+      const st = lv.stairs.find(x => x.f === 0 && x.to === 1) || lv.stairs[0];
+      p.f = 0; p.x = (st.x + st.w / 2) * 40; p.y = (st.y + st.h) * 40 - 8;
+      const up = { mx: 0, my: -100, aim: -1571, fire: 0, use: 0, reload: 0, swap: 0 };
+      for (let i = 0; i < 60; i++) s.step([up]);
+      const upF = p.f;
+      const z = s.spawnZombie('walker');
+      if (z) { z.state = 'in'; z.f = 0; z.x = (st.x + st.w / 2) * 40; z.y = (st.y + st.h) * 40 + 12; z.speed = 140; z.hp = 8000; }
+      const idle = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0 };
+      for (let i = 0; i < 200; i++) s.step([idle]);
+      const zf = z ? z.f : -1;
+      p.x = (st.x + st.w / 2) * 40; p.y = st.y * 40 + 8; p.f = 1;
+      const down = { mx: 0, my: 100, aim: 1571, fire: 0, use: 0, reload: 0, swap: 0 };
+      for (let i = 0; i < 60; i++) s.step([down]);
+      return { upF, downF: p.f, zf, stairCount: lv.stairs.filter(x => x.f === 0).length };
     });
-    const fl = await page.evaluate(() => window.__gy.sim().world.players[0].f);
-    check('desktop: walking up the stairs switches to the loft', fl === 1, `floor ${fl}`);
-    await sleep(400); await page.screenshot({ path: 'qa/desktop-loft.png' });
+    check('desktop: Keno has two staircases on the route', stairRes.stairCount >= 2, `${stairRes.stairCount} stairs`);
+    check('desktop: walking up the stairs switches floor', stairRes.upF === 1, `floor ${stairRes.upF}`);
+    check('desktop: a zombie follows up the stairs', stairRes.zf === 1, `zombie floor ${stairRes.zf}`);
+    check('desktop: walking down the stairs returns to the ground', stairRes.downF === 0, `floor ${stairRes.downF}`);
+    await sleep(200); await page.screenshot({ path: 'qa/desktop-loft.png' });
+    // Pack-a-Lunch projector room (teleporter destination) with pit zombies
+    await page.evaluate(() => {
+      const s = window.__gy.sim(), w = s.world, lv = s.level, p = w.players[0];
+      w.power = true; w.tele.phase = 'ready';
+      p.f = lv.teleStage.f; p.x = lv.teleStage.x; p.y = lv.teleStage.y;
+      const ride = s.telePrompt(p, 'stage');
+      if (ride) s.useTele(p, ride);
+      const idle = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0 };
+      for (let i = 0; i < 80; i++) s.step([idle]);
+      const pit = lv.pit;
+      if (pit) {
+        for (let i = 0; i < 7; i++) {
+          const z = s.spawnZombie('walker');
+          if (!z) continue;
+          z.state = 'in'; z.f = pit.f; z.x = pit.x + (i - 3) * 18; z.y = pit.y + (i % 2) * 14; z.hp = 400;
+        }
+      }
+      p.ang = Math.PI / 2;
+    });
+    await sleep(300);
+    const papF = await page.evaluate(() => window.__gy.sim().world.players[0].f);
+    check('desktop: teleporter arrives in the Pack-a-Lunch room', papF === 2, `floor ${papF}`);
+    await page.screenshot({ path: 'qa/keno-pap-room.png' });
     // pause
     await page.keyboard.press('Escape'); await sleep(200);
     const paused = await page.evaluate(() => !document.getElementById('scr-pause').classList.contains('hidden'));

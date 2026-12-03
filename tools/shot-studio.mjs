@@ -53,6 +53,37 @@ await page.screenshot({ path: 'qa/editor-box.png' });
 await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'map'; ed.layer = 'logic'; ed.cam.z = 0.14; ed.refresh(); ed.needsDraw = true; });
 await sleep(400);
 await page.screenshot({ path: 'qa/keno-overview.png' });
+// Close-up of each enemy type beside the player (top-down, facing right)
+await page.goto(URL0, { waitUntil: 'load' });
+await page.waitForFunction('window.__gyReady === true', { timeout: 20000 });
+await page.evaluate(() => window.__gyStart('house', 2026));
+await page.waitForFunction('window.__gy && window.__gy.sim().world.tick > 5', { timeout: 20000 });
+await page.evaluate(() => {
+  const s = window.__gy.sim(), w = s.world, p = w.players[0], sc = window.__gy.scene;
+  w.zombies.length = 0; w.power = true; p.inv = 999; p.ang = 0;
+  const x0 = p.x, y0 = p.y;
+  const row = [
+    { type: 'walker', variant: 0, crawl: false },
+    { type: 'walker', variant: 1, crawl: false },
+    { type: 'walker', variant: 2, crawl: false },
+    { type: 'walker', variant: 0, crawl: true },
+    { type: 'gremlin', variant: 0, crawl: false },
+    { type: 'brute', variant: 0, crawl: false },
+    { type: 'skitter', variant: 0, crawl: false }
+  ];
+  row.forEach((spec, i) => {
+    const z = s.spawnZombie(spec.type);
+    if (!z) return;
+    z.state = 'in'; z.f = p.f; z.x = x0 + 40 + i * 36; z.y = y0; z.ang = 0; z.hp = z.maxhp; z.variant = spec.variant;
+    if (spec.crawl) { z.hasLegs = false; z.crawling = true; z.r = 8; }
+  });
+  const midX = x0 + 40 + 3 * 36, midY = y0;
+  sc.camX = midX; sc.camY = midY;
+  sc.cameras.main.setZoom(2.2);
+  sc.cameras.main.centerOn(midX, midY);
+});
+await sleep(400);
+await page.screenshot({ path: 'qa/enemies-closeup.png' });
 console.log('studio shots written');
 await browser.close();
 stop();

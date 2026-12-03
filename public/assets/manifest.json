@@ -162,6 +162,30 @@
       "frameWidth": 64,
       "frameHeight": 64,
       "scale": 1
+    },
+    "zombie_walker_b": {
+      "file": null,
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.55
+    },
+    "zombie_walker_c": {
+      "file": null,
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.55
+    },
+    "zombie_crawler": {
+      "file": null,
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.55
+    },
+    "zombie_gremlin": {
+      "file": null,
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.55
     }
   },
   "images": {
@@ -180,7 +204,11 @@
     "fx_muzzle": "starter/fx_muzzle.png",
     "fx_spark": "starter/fx_spark.png",
     "fx_goo": "starter/fx_goo.png",
-    "egg_meteor": "starter/egg_meteor.png"
+    "egg_meteor": "starter/egg_meteor.png",
+    "station_nade": null,
+    "station_clay": null,
+    "station_sticky": null,
+    "feel_reel": null
   },
   "floorArt": {
     "_readme": "Optional background picture per built-in map floor (the editor stores its own pictures inside map files).",

@@ -81,3 +81,32 @@ Guns you upload in the editor become the held sprite and the wall-buy picture. B
 ## Sounds
 
 See `SOUNDS.md`. Replace `public/assets/sounds/<id>.ogg` and `.mp3` with your own recordings, same file name.
+
+
+## Zombie sheets (top-down, face RIGHT)
+
+Replace the canvas placeholders by dropping files of the same name under `public/assets/` and pointing `public/assets/manifest.json` at them. The game rotates sprites to `z.ang`.
+
+| Key | Frame size | Frames | Notes |
+| --- | --- | --- | --- |
+| `zombie_walker` | 64×64 | 16 | Default torn-clothes walker |
+| `zombie_walker_b` | 64×64 | 16 | Colour variant |
+| `zombie_walker_c` | 64×64 | 16 | Colour variant |
+| `zombie_crawler` | 64×64 | 16 | Legless drag (blown off or Gas Gremlin) |
+| `zombie_gremlin` | 64×64 | 16 | Gas Gremlin (crawler-style) |
+| `zombie_brute` | 96×96 | 16 | Larger body |
+| `zombie_skitter` | 64×64 | 16 | Hellhound / dog, 4-leg run |
+
+Frame layout (same order as the player-style generator): 0–3 walk, 4–7 run, 8–9 window tear, 10–11 attack, 12 hit flinch, 13–15 death (fall + blood pool). Crawler/gremlin sheets use the crawler anim set (drag walk/run, no sprint stride). Stride is tied to the zombie’s BO1 speed tier (walk vs run/sprint).
+
+Suggested in-world scale is slightly under the player (~0.5–0.7).
+
+## Film Feel
+
+| Key | Notes |
+| --- | --- |
+| `feel_reel` | Small gold film-reel pickup (hold USE). Hide in clever spots, not on top of Meteor-wright rocks. |
+
+## Equipment stations
+
+`station_nade`, `station_clay`, `station_sticky` — wall-buy icons for frags, claymores, and Cling-tex.

@@ -130,7 +130,16 @@ export function play(name: string, arg?: string) {
       id = arg === 'start' ? 'sfx_trap_start' : arg === 'end' ? 'sfx_trap_end' : arg === 'ready' ? 'sfx_trap_ready' : arg === 'zap_player' ? 'sfx_trap_zap_player' : arg === 'buy' ? 'sfx_trap_buy' : 'sfx_trap_zap';
       break;
     case 'tele':
-      id = arg === 'link' ? 'sfx_tele_link' : arg === 'ready' ? 'sfx_tele_ready' : arg === 'return' ? 'sfx_tele_return' : arg === 'cool' ? 'sfx_tele_cool' : 'sfx_tele_use';
+      id = arg === 'link' ? 'sfx_tele_link' : arg === 'ready' ? 'sfx_tele_ready' : arg === 'return' ? 'sfx_tele_return' : arg === 'cool' ? 'sfx_tele_cool' : arg === 'short' ? 'sfx_tele_short' : arg === 'windup' ? 'sfx_tele_use' : arg === 'intrude' ? 'sfx_tele_use' : 'sfx_tele_use';
+      break;
+    case 'nade':
+      id = arg === 'pin' ? 'sfx_nade_pin' : arg === 'throw' ? 'sfx_nade_throw' : arg === 'bounce' ? 'sfx_nade_bounce' : arg === 'cook' ? 'sfx_nade_cook' : arg === 'stick' ? 'sfx_sticky_stick' : arg === 'cooked' ? 'sfx_nade_explode' : arg === 'explode' ? 'sfx_nade_explode' : 'sfx_nade_pin';
+      break;
+    case 'clay':
+      id = arg === 'place' ? 'sfx_clay_place' : arg === 'beep' ? 'sfx_clay_beep' : arg === 'explode' ? 'sfx_clay_explode' : 'sfx_clay_place';
+      break;
+    case 'feel':
+      id = arg === 'done' ? 'sfx_feel_complete' : 'sfx_feel_pickup';
       break;
     case 'gas': id = 'sfx_gremlin_gas'; break;
   }
