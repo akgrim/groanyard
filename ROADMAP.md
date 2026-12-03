@@ -26,10 +26,10 @@ Artur is not a developer: every user-facing change should be obvious in play, an
 - [x] Interactables (wall guns, doors, perks, box, PaP, traps, power, teleporter pads) are more readable: bigger sprites, chalk outlines for wall guns, prompt with name and cost when near, subtle glow.
 - [x] Rooms are not all square: filler geometry (angled walls, pillars, alcoves, rounded corners, debris piles, counters) shapes Keno rooms. Nav stays reachable (nav test).
 - [x] Unit tests for new rules (headshot chance, reload table, economy/pacing if sim-facing, nav after filler).
-- [ ] Smoke once for Phase A. Screenshots of HUD, sticks/buttons, outlines, blood, traps, interactables, shaped rooms, round counter.
-- [ ] Commit, push, CI + live verify.
+- [x] Smoke once for Phase A. Screenshots of HUD, sticks/buttons, outlines, blood, traps, interactables, shaped rooms, round counter.
+- [x] Commit, push, CI + live verify.
 
-**Phase A status:** implementation complete pending tests, smoke, commit, and live verify (started 3:10 AM America/New_York, 3 Dec 2026).
+**Phase A status:** DONE — shipped 202793d, CI green, live bundle index-uA0NOSE4.js / sw v8 (started 3:10 AM America/New_York, 3 Dec 2026).
 
 **Decisions recorded:** Knife is TAP then TAP-SWIPE (no knife button). Chalk tallies are rounds 1–10, numerals from 11. Sprint is a 1.18× burst on a 190 walk, not a walk nerf. Economy: geometric heads were the main “too fast” bug; Max Ammo no longer fills the mag; 5% downed tax added; PaP ammo 4500; Insta-Kill gun kills 110 (wiki, medium confidence). HP, doors, PaP 5000, point table, and barrier cap already matched Scrappy part 2. Early-round counts stay slightly under the wiki (6/7/12/16/21 vs 6/8/13/18/24). No extra spawn-delay nerf.
 
