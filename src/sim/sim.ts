@@ -9,7 +9,11 @@ import { rollBox, pickOtherBox, TEDDY_NAME } from './box';
 import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
 import { rand, randRange, randInt, pick } from './rng';
 import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, SimEvent } from './types';
+import { EGG_HOLD, EGG_NAME, allEggsFound, eggsNeeded } from './egg';
 import { resolveCircle, rayHit } from './collide';
+import { GREMLIN_CHANCE, GREMLIN_NAME, GAS_SECONDS, GAS_RADIUS, GAS_DPS } from './power';
+import { TRAP_COST, TRAP_ON, TRAP_CD, TRAP_PLAYER_DMG, TRAP_NAME, inTrap, freshTrap, trapCenter } from './traps';
+import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot } from './tele';
 
 const BOARDS = D.windows.boards;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -36,7 +40,10 @@ export class Sim {
       doorsOpen: level.doors.map(() => false), boards: level.windows.map(() => BOARDS), winActive: level.windows.map(() => false),
       power: !level.hasPower,
       crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1, uses: 0, hintF: 0, hintX: 0, hintY: 0 },
-      fx: { twice: 0, onetap: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: []
+      fx: { twice: 0, onetap: 0, firesale: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: [],
+      eggs: level.eggs.map(e => ({ ...e, on: false, hold: 0 })), eggDone: false,
+      traps: level.traps.map(() => freshTrap()), gases: [], lastDrop: '', boxMoved: false,
+      tele: freshTele(), inPap: false
     };
     const crates = level.stations.filter(s => s.kind === 'crate');
     if (crates.length) w.crate.station = pick(w, crates).id;
@@ -144,8 +151,12 @@ export class Sim {
     this.updateBullets();
     this.updateDrops();
     this.updateCrate();
+    this.updateTraps();
+    this.updateGas();
+    this.updateTele();
     if (w.fx.twice > 0) w.fx.twice = Math.max(0, w.fx.twice - DT);
     if (w.fx.onetap > 0) w.fx.onetap = Math.max(0, w.fx.onetap - DT);
+    if (w.fx.firesale > 0) w.fx.firesale = Math.max(0, w.fx.firesale - DT);
     this.checkGameOver();
   }
 
@@ -229,6 +240,8 @@ export class Sim {
           let type: ZType = 'walker';
           if (w.special) type = 'skitter';
           else if (w.brutesLeft > 0 && (rand(w) < 0.2 || w.toSpawn - w.spawned <= w.brutesLeft)) { type = 'brute'; w.brutesLeft--; }
+          else if (w.power && this.level.power.consequence === 'gremlin' && rand(w) < GREMLIN_CHANCE) type = 'gremlin';
+          else if (w.power && this.level.power.consequence === 'brute' && rand(w) < 0.15) type = 'brute';
           else if (w.round >= D.specials.lateBruteFrom && rand(w) < D.specials.lateBruteChance) type = 'brute';
           if (this.spawnZombie(type)) { w.spawned++; made++; } else break;
         }
@@ -266,7 +279,7 @@ export class Sim {
   }
 
   spawnZombie(type: ZType): Zombie | null {
-    const w = this.world, lv = this.level, T = D.types[type], r = w.round;
+    const w = this.world, lv = this.level, T = (D.types as any)[type] || D.types.walker, r = w.round;
     const flank = type !== 'brute' && r >= D.director.flankFromRound && rand(w) < D.director.flankChance;
     const wi = this.pickWindow(flank);
     let x: number, y: number, f: number, state: Zombie['state'] = 'out';
@@ -279,6 +292,7 @@ export class Sim {
     }
     let hp = this.zombieHp(r), speed: number;
     if (type === 'skitter') { const s = D.types.skitter as any; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.35))); speed = randRange(w, s.speed[0], s.speed[1]); }
+    else if (type === 'gremlin') { const s = (D.types as any).gremlin || { hpMult: 0.45, speed: [55, 75] }; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.45))); speed = Array.isArray(s.speed) ? randRange(w, s.speed[0], s.speed[1]) : (s.speed || 65); }
     else if (type === 'brute') { hp *= D.types.brute.hpMult; speed = D.types.brute.speed; }
     else {
       const S = D.speed, run = clamp((r - S.runChance.fromRound + 1) * S.runChance.perRound, 0, S.runChance.max), jog = clamp((r - S.jogChance.fromRound + 1) * S.jogChance.perRound, 0, S.jogChance.max), roll = rand(w);
@@ -365,7 +379,7 @@ export class Sim {
     const pressed = cmd.use && !p.prevUse;
     const pr = this.prompt(p);
     if (pr && pr.hold && cmd.use) this.holdAction(p, pr);
-    else { p.repT = 0; }
+    else { p.repT = 0; for (const e of w.eggs) if (!e.on) e.hold = 0; }
     if (pr && !pr.hold && pressed) this.doAction(p, pr);
     p.prevUse = cmd.use;
     // pick up drops
@@ -391,7 +405,7 @@ export class Sim {
     const ws = p.weapons[p.cur], d = this.wdef(ws);
     if (p.reloadT > 0 || ws.mag >= d.mag || ws.res <= 0 || ws.upT > 0) return;
     p.reloadT = d.reload * (p.perks.quickhands ? 0.5 : 1);
-    this.ev({ type: 'reload', p: p.id });
+    this.ev({ type: 'reload', s: ws.id, p: p.id });
   }
   fire(p: Player, ws: WeaponSlot, d: WeaponDef) {
     const w = this.world; ws.mag--; p.firedT = 0.06;
@@ -402,7 +416,7 @@ export class Sim {
       const b: Bullet = { id: w.nextId++, owner: p.id, x: p.x + Math.cos(p.ang) * 6, y: p.y + Math.sin(p.ang) * 6, f: p.f, vx: Math.cos(a) * d.speed, vy: Math.sin(a) * d.speed, dmg: d.dmg, pierce: d.pierce, splash: d.splash || 0, life: d.life || 0.8, hits: [], up: ws.up };
       w.bullets.push(b);
     }
-    this.ev({ type: 'shot', x: mx, y: my, f: p.f, a: p.ang, s: d.snd, p: p.id });
+    this.ev({ type: 'shot', x: mx, y: my, f: p.f, a: p.ang, s: ws.id, p: p.id });
     if (d.knockback) {
       for (const z of w.zombies) {
         if (z.f !== p.f || z.hp <= 0 || z.state === 'out') continue;
@@ -417,10 +431,13 @@ export class Sim {
   hurtPlayer(p: Player, dmg: number, fromX: number, fromY: number) {
     const w = this.world;
     if (p.downed || p.inv > 0 || p.out) return;
+    const spam = w.time - p.lastHurt < 0.25;
     p.hp -= dmg; p.lastHurt = w.time;
-    this.ev({ type: 'hurt', x: p.x, y: p.y, f: p.f, a: dmg, p: p.id });
-    const dx = p.x - fromX, dy = p.y - fromY, dl = Math.hypot(dx, dy) || 1;
-    p.x += dx / dl * 6; p.y += dy / dl * 6; this.collide(p, p.r, p.f, this.pSolid);
+    if (!spam) {
+      this.ev({ type: 'hurt', x: p.x, y: p.y, f: p.f, a: dmg, p: p.id });
+      const dx = p.x - fromX, dy = p.y - fromY, dl = Math.hypot(dx, dy) || 1;
+      p.x += dx / dl * 6; p.y += dy / dl * 6; this.collide(p, p.r, p.f, this.pSolid);
+    }
     if (p.hp <= 0) this.downPlayer(p);
   }
   downPlayer(p: Player) {
@@ -451,15 +468,22 @@ export class Sim {
     const offer = (d: number, max: number, pr: Prompt) => { if (d < max && d < bd) { bd = d; best = pr; } };
     for (const s of lv.stations) {
       if (s.f !== p.f) continue;
-      if (s.kind === 'crate' && s.id !== w.crate.station) continue;
+      if (s.kind === 'crate' && s.id !== w.crate.station && !(w.fx.firesale > 0)) continue;
       const d = Math.hypot(s.x - p.x, s.y - p.y); if (d >= 60) continue;
       offer(d, 60, this.stationPrompt(p, s));
     }
     for (const dr of lv.doors) {
       if (dr.f !== p.f || w.doorsOpen[dr.id]) continue;
       const d = Math.hypot(dr.cx - p.x, dr.cy - p.y) - 10;
-      offer(d, 70, { kind: 'door', ref: dr.id, cost: dr.cost, text: 'Open ' + dr.name, can: true, hold: false });
+      if (dr.power && !w.power) offer(d, 70, { kind: 'door', ref: dr.id, cost: 0, text: dr.name + ' opens when the power is on', can: false, hold: false });
+      else offer(d, 70, { kind: 'door', ref: dr.id, cost: dr.cost, text: 'Open ' + dr.name, can: true, hold: false });
     }
+    for (let i = 0; i < lv.traps.length; i++) {
+      const tr = lv.traps[i]; if (tr.f !== p.f) continue;
+      const c = trapCenter(tr), d = Math.hypot(c.x - p.x, c.y - p.y);
+      offer(d, 64, this.trapPrompt(p, i));
+    }
+    this.offerTele(p, offer);
     for (const win of lv.windows) {
       if (win.f !== p.f || w.boards[win.id] >= BOARDS || !w.winActive[win.id]) continue;
       const d = Math.hypot(win.inX - p.x, win.inY - p.y);
@@ -469,6 +493,13 @@ export class Sim {
       if (o === p || !o.downed || o.selfRevive || o.out || o.f !== p.f) continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
       offer(d - 20, 50, { kind: 'revive', ref: o.id, cost: 0, text: 'Hold to pick up ' + o.name, can: true, hold: true });
+    }
+    for (const e of w.eggs) {
+      if (e.f !== p.f || e.on) continue;
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      const name = this.level.egg?.name || EGG_NAME;
+      const got = w.eggs.filter(q => q.on).length, need = eggsNeeded(this.level.egg, w.eggs.length);
+      offer(d, 48, { kind: 'egg', ref: e.id, cost: 0, text: 'Hold USE — ' + name + ' (' + got + '/' + need + ')', can: true, hold: true });
     }
     return best;
   }
@@ -488,7 +519,10 @@ export class Sim {
       if (w.power) { pr.text = 'The power is on'; pr.can = false; } else { pr.cost = s.cost; pr.text = 'Turn the power on'; }
     } else if (s.kind === 'crate') {
       const c = w.crate;
-      if (c.state === 'idle') { pr.cost = this.level.box.cost; pr.text = BOX_NAME + ': random weapon'; }
+      if (c.state === 'idle') {
+        pr.cost = w.fx.firesale > 0 ? 10 : this.level.box.cost;
+        pr.text = w.fx.firesale > 0 ? 'Fire Sale! ' + BOX_NAME + ' for 10' : BOX_NAME + ': random weapon';
+      }
       else if (c.state === 'spin') { pr.text = BOX_NAME + ' is spinning...'; pr.can = false; }
       else if (c.owner !== p.id) { pr.text = 'Not your ' + BOX_NAME + ' pick'; pr.can = false; }
       else pr.text = c.weapon === 'teddy' ? 'The teddy bear ran off with the box!' : 'Take the ' + (this.guns()[c.weapon]?.name || c.weapon);
@@ -527,14 +561,22 @@ export class Sim {
       this.ev({ type: 'perk', s: s.ref, p: p.id });
     } else if (pr.kind === 'power') {
       if (!this.pay(p, pr.cost)) return;
-      w.power = true; this.banner('POWER ON', 'Machines that need power work now', '#9fd0e8'); this.ev({ type: 'power' });
+      this.turnPowerOn();
     } else if (pr.kind === 'crate') {
       const c = w.crate;
-      if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; c.uses++; this.ev({ type: 'crate', s: 'spin' }); }
+      if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; if (w.fx.firesale > 0) c.station = pr.ref; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; c.uses++; this.ev({ type: 'crate', s: 'spin' }); }
       else if (c.state === 'ready' && c.owner === p.id) { this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
     } else if (pr.kind === 'bench') {
       const ws = p.weapons[p.cur]; if (!this.pay(p, pr.cost)) return;
       ws.upT = UPGRADE_SECONDS; p.reloadT = 0; this.ev({ type: 'bench', s: ws.id });
+    } else if (pr.kind === 'trap') {
+      if (!this.pay(p, pr.cost)) return;
+      const st = w.traps[pr.ref]; if (!st) return;
+      st.on = true; st.t = TRAP_ON; st.cd = 0; st.hit = 0;
+      const tr = lv.traps[pr.ref], c = trapCenter(tr);
+      this.ev({ type: 'trap', s: 'start', x: c.x, y: c.y, f: tr.f, p: pr.ref });
+    } else if (pr.kind === 'tele') {
+      this.useTele(p, pr);
     }
   }
   holdAction(p: Player, pr: Prompt) {
@@ -552,7 +594,23 @@ export class Sim {
     } else if (pr.kind === 'revive') {
       const o = w.players.find(x => x.id === pr.ref); if (!o) return;
       o.reviveT += DT; o.reviveBy = p.id;
-      if (o.reviveT >= 3) this.revive(o);
+      if (o.reviveT >= (D.player.reviveSeconds || 3)) this.revive(o);
+    } else if (pr.kind === 'egg') {
+      const e = w.eggs.find(q => q.id === pr.ref); if (!e || e.on) return;
+      e.hold += DT;
+      if (e.hold >= EGG_HOLD) {
+        e.on = true; e.hold = 0;
+        const got = w.eggs.filter(q => q.on).length, need = eggsNeeded(this.level.egg, w.eggs.length);
+        this.ev({ type: 'egg', x: e.x, y: e.y, f: e.f, a: got, s: 'on' });
+        if (!w.eggDone && allEggsFound(got, this.level.egg, w.eggs.length)) {
+          w.eggDone = true;
+          const name = this.level.egg?.name || EGG_NAME;
+          this.banner(name.toUpperCase() + 'S FOUND', 'Rock Me, A-Modest!', '#c8e07a');
+          this.ev({ type: 'eggSong', s: 'start' });
+        }
+      }
+    } else if (pr.kind === 'tele') {
+      this.holdTele(p, pr);
     }
   }
   finishUpgrade(p: Player, ws: WeaponSlot) {
@@ -597,7 +655,7 @@ export class Sim {
         const dest = this.level.stations.find(s => s.kind === 'crate' && Math.hypot(s.x - c.hintX, s.y - c.hintY) < 4 && s.f === c.hintF) || this.level.stations[next];
         if (dest) c.station = dest.id;
         c.state = 'idle'; c.weapon = ''; c.icon = START_WEAPON;
-        this.ev({ type: 'crate', s: 'moved', a: c.station, x: dest?.x, y: dest?.y, f: dest?.f });
+        w.boxMoved = true; this.ev({ type: 'crate', s: 'moved', a: c.station, x: dest?.x, y: dest?.y, f: dest?.f });
       }
     }
   }
@@ -771,7 +829,7 @@ export class Sim {
     const w = this.world, p = w.players.find(q => q.id === owner);
     if (w.fx.onetap > 0) dmg = z.hp + 1;
     z.hp -= dmg; z.hitT = 0.08; z.kx += nx * (z.type === 'brute' ? 4 : 18); z.ky += ny * (z.type === 'brute' ? 4 : 18);
-    this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type });
+    this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type, a: Math.atan2(ny, nx), p: (kind === 'head' ? 1 : 0) + (z.hp <= 0 ? 2 : 0) });
     const P = (D as any).points || { hit: 10, torso: 60, head: 100, knife: 130, limb: 50 };
     if (z.hp > 0) { if (p) this.addPoints(p, P.hit); }
     else this.killZombie(z, p || null, kind);
@@ -782,13 +840,17 @@ export class Sim {
   }
   killZombie(z: Zombie, by: Player | null, kind: string = 'torso') {
     const w = this.world; z.hp = 0;
-    this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type });
+    this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type, p: kind === 'head' ? 1 : 0 });
     if (!by) return;
     by.kills++; this.addPoints(by, this.killPoints(kind));
     let dx = z.x, dy = z.y;
     if (z.state !== 'in') { const win = this.level.windows[z.win]; if (win) { dx = win.inX; dy = win.inY; } }
     const remaining = w.zombies.filter(o => o.hp > 0).length;
     const lastOfSwarm = w.special && w.spawned >= w.toSpawn && remaining === 0;
+    if (z.type === 'gremlin') {
+      w.gases.push({ x: dx, y: dy, f: z.f, t: GAS_SECONDS, r: GAS_RADIUS });
+      this.ev({ type: 'gas', x: dx, y: dy, f: z.f });
+    }
     if (lastOfSwarm) this.spawnDrop('fullclip', dx, dy, z.f);
     else this.maybeDrop(dx, dy, z.f);
   }
@@ -810,8 +872,15 @@ export class Sim {
     if (broken < (D.drops.carpenterMinBroken || 5)) {
       const i = ids.indexOf('boardblitz'); if (i >= 0) ids.splice(i, 1);
     }
-    if (!ids.length) return null;
-    return pick(w, ids);
+    if (!w.boxMoved) {
+      const i = ids.indexOf('firesale'); if (i >= 0) ids.splice(i, 1);
+    }
+    const filtered = w.lastDrop ? ids.filter(id => id !== w.lastDrop) : ids;
+    const pool = filtered.length ? filtered : ids;
+    if (!pool.length) return null;
+    const type = pick(w, pool);
+    w.lastDrop = type;
+    return type;
   }
 
   // ---------- drops ----------
@@ -824,8 +893,178 @@ export class Sim {
     else if (type === 'onetap') w.fx.onetap = P.dur || 30;
     else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
     else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, ((D as any).points && (D as any).points.carpenter) || 200); }
+    else if (type === 'firesale') w.fx.firesale = P.dur || 30;
     this.banner(P.name.toUpperCase(), P.desc, '#ffd84a');
     this.ev({ type: 'power-up', s: type, x, y, p: p.id });
+  }
+  turnPowerOn() {
+    const w = this.world, lv = this.level;
+    w.power = true;
+    for (const d of lv.doors) if (d.power) w.doorsOpen[d.id] = true;
+    w.navDirty = true; this.updateReach();
+    const cons = lv.power?.consequence || 'none';
+    let sub = 'Machines that need power work now';
+    if (lv.teleStage && lv.telePad) sub = 'Link the stage teleporter to the lobby pad for Pack-a-Lunch.';
+    if (cons === 'gremlin') sub = (sub === 'Machines that need power work now' ? '' : sub + ' ') + GREMLIN_NAME + 's are coming.';
+    else if (cons === 'brute') sub = 'Tougher brutes are on the way.';
+    this.banner('POWER ON', sub.trim(), '#9fd0e8');
+    this.ev({ type: 'power' });
+  }
+
+  trapPrompt(p: Player, i: number): Prompt {
+    const w = this.world, tr = this.level.traps[i], st = w.traps[i], pr: Prompt = { kind: 'trap', ref: i, cost: 0, text: '', can: false, hold: false };
+    if (!st) { pr.text = TRAP_NAME; return pr; }
+    if (!w.power) { pr.text = TRAP_NAME + ' needs the power on'; return pr; }
+    if (st.on) { pr.text = TRAP_NAME + ' is live (' + Math.ceil(st.t) + 's)'; return pr; }
+    if (st.cd > 0) { pr.text = TRAP_NAME + ' recharging (' + Math.ceil(st.cd) + 's)'; return pr; }
+    pr.can = true; pr.cost = tr.cost || TRAP_COST; pr.text = 'Activate ' + TRAP_NAME;
+    return pr;
+  }
+
+  offerTele(p: Player, offer: (d: number, max: number, pr: Prompt) => void) {
+    const w = this.world, lv = this.level, tel = w.tele;
+    const trySpot = (kind: 'stage' | 'pad', d: number) => {
+      const pr = this.telePrompt(p, kind);
+      if (pr) offer(d, TELE_RADIUS, pr);
+    };
+    if (lv.teleStage && nearSpot(lv.teleStage, p.f, p.x, p.y)) trySpot('stage', Math.hypot(lv.teleStage.x - p.x, lv.teleStage.y - p.y));
+    if (lv.telePad && nearSpot(lv.telePad, p.f, p.x, p.y)) trySpot('pad', Math.hypot(lv.telePad.x - p.x, lv.telePad.y - p.y));
+  }
+
+  telePrompt(p: Player, kind: 'stage' | 'pad'): Prompt | null {
+    const w = this.world, lv = this.level, tel = w.tele;
+    if (!lv.teleStage || !lv.telePad || !lv.papSpot) return null;
+    const pr: Prompt = { kind: 'tele', ref: kind === 'stage' ? 0 : 1, cost: 0, text: '', can: false, hold: false };
+    if (!w.power) { pr.text = 'The teleporter needs the power on'; return pr; }
+    if (kind === 'stage') {
+      if (tel.phase === 'idle') { pr.text = 'Hold USE to start linking the teleporter'; pr.can = true; pr.hold = true; }
+      else if (tel.phase === 'await_pad') { pr.text = 'Now link the lobby pad'; pr.can = false; }
+      else if (tel.phase === 'ready') { pr.text = 'Use the teleporter — Pack-a-Lunch (30s)'; pr.can = true; }
+      else if (tel.phase === 'away') { pr.text = 'Teleporter in use'; }
+      else { pr.text = 'Teleporter cooling down (' + Math.ceil(tel.t) + 's)'; }
+    } else {
+      if (tel.phase === 'await_pad') { pr.text = 'Hold USE to link the mainframe'; pr.can = true; pr.hold = true; }
+      else if (tel.phase === 'ready') { pr.text = 'Linked — use the stage teleporter'; }
+      else if (w.inPap) { pr.text = 'Return in ' + Math.ceil(tel.t) + 's'; }
+      else { pr.text = 'Lobby teleporter pad'; }
+    }
+    return pr;
+  }
+
+  holdTele(p: Player, pr: Prompt) {
+    const w = this.world, tel = w.tele, lv = this.level;
+    if (!pr.can || !w.power) return;
+    tel.hold += DT;
+    if (tel.hold < TELE_LINK_HOLD) return;
+    tel.hold = 0;
+    if (pr.ref === 0 && tel.phase === 'idle') {
+      tel.phase = 'await_pad'; tel.owner = p.id;
+      this.banner('LINK STARTED', 'Activate the lobby pad to finish the link', '#9fd0e8');
+      this.ev({ type: 'tele', s: 'link', p: p.id });
+    } else if (pr.ref === 1 && tel.phase === 'await_pad') {
+      tel.phase = 'ready'; tel.owner = p.id;
+      this.banner('TELEPORTER LINKED', 'Ride it from the stage', '#9fd0e8');
+      this.ev({ type: 'tele', s: 'ready', p: p.id });
+    }
+  }
+
+  useTele(p: Player, pr: Prompt) {
+    const w = this.world, tel = w.tele, lv = this.level;
+    if (pr.ref !== 0 || tel.phase !== 'ready' || !lv.papSpot || !lv.teleStage) return;
+    if (!nearSpot(lv.teleStage, p.f, p.x, p.y)) return;
+    const dest = lv.papSpot;
+    for (const pl of w.players) {
+      if (pl.out) continue;
+      if (nearSpot(lv.teleStage, pl.f, pl.x, pl.y, TELE_RADIUS + 20) || pl.id === p.id) {
+        pl.f = dest.f; pl.x = dest.x + (pl.id - p.id) * 18; pl.y = dest.y + 28;
+      }
+    }
+    tel.phase = 'away'; tel.t = PAP_ROOM_SECONDS; tel.owner = p.id;
+    w.inPap = true;
+    this.banner('PACK-A-LUNCH', '30 seconds, then you go back. Take your gun!', '#c58bff');
+    this.ev({ type: 'tele', s: 'use', x: dest.x, y: dest.y, f: dest.f, p: p.id });
+  }
+
+  updateTele() {
+    const w = this.world, tel = w.tele, lv = this.level;
+    if (tel.phase === 'idle' || tel.phase === 'await_pad' || tel.phase === 'ready') {
+      // drop a stale link if nobody is mid-hold; await_pad/ready stay until used or... they stay
+    }
+    if (tel.phase === 'away') {
+      tel.t -= DT;
+      if (tel.t <= 0) this.returnFromPap();
+    } else if (tel.phase === 'cooldown') {
+      tel.t -= DT;
+      if (tel.t <= 0) { tel.phase = 'idle'; tel.t = 0; this.ev({ type: 'tele', s: 'cool' }); }
+    }
+  }
+
+  returnFromPap() {
+    const w = this.world, tel = w.tele, lv = this.level, pad = lv.telePad || lv.pspawn;
+    for (const pl of w.players) {
+      if (pl.out) continue;
+      const inRoom = w.inPap && lv.papSpot && pl.f === lv.papSpot.f;
+      if (!inRoom) continue;
+      // A gun still packing is lost (Kino: leave it in the machine, it's gone).
+      for (let i = pl.weapons.length - 1; i >= 0; i--) {
+        if (pl.weapons[i].upT > 0) {
+          pl.weapons.splice(i, 1);
+          if (pl.cur >= pl.weapons.length) pl.cur = Math.max(0, pl.weapons.length - 1);
+        }
+      }
+      if (!pl.weapons.length) {
+        const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
+        if (d) pl.weapons.push({ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 });
+        pl.cur = 0;
+      }
+      pl.f = pad.f; pl.x = pad.x + pl.id * 16; pl.y = pad.y + 10;
+    }
+    w.inPap = false;
+    tel.phase = 'cooldown'; tel.t = TELE_COOLDOWN; tel.hold = 0;
+    this.banner('TELEPORT BACK', 'The booth needs a minute, then link it again', '#9fd0e8');
+    this.ev({ type: 'tele', s: 'return', x: pad.x, y: pad.y, f: pad.f });
+  }
+
+  updateTraps() {
+    const w = this.world, lv = this.level;
+    for (let i = 0; i < lv.traps.length; i++) {
+      const tr = lv.traps[i], st = w.traps[i]; if (!st) continue;
+      if (st.on) {
+        st.t -= DT;
+        st.hit = Math.max(0, st.hit - DT);
+        for (const z of w.zombies) {
+          if (z.hp <= 0 || z.f !== tr.f || z.state !== 'in') continue;
+          if (inTrap(tr, z.x, z.y)) { this.ev({ type: 'trap', s: 'zap', x: z.x, y: z.y, f: z.f, p: i }); this.killZombie(z, null, 'trap'); }
+        }
+        for (const p of w.players) {
+          if (p.out || p.downed || p.f !== tr.f || p.inv > 0) continue;
+          if (inTrap(tr, p.x, p.y)) {
+            this.hurtPlayer(p, TRAP_PLAYER_DMG, trapCenter(tr).x, trapCenter(tr).y);
+            this.ev({ type: 'trap', s: 'zap_player', p: p.id, f: p.f, x: p.x, y: p.y });
+          }
+        }
+        if (st.t <= 0) {
+          st.on = false; st.t = 0; st.cd = TRAP_CD;
+          const c = trapCenter(tr);
+          this.ev({ type: 'trap', s: 'end', x: c.x, y: c.y, f: tr.f, p: i });
+        }
+      } else if (st.cd > 0) {
+        st.cd -= DT;
+        if (st.cd <= 0) { st.cd = 0; const c = trapCenter(tr); this.ev({ type: 'trap', s: 'ready', x: c.x, y: c.y, f: tr.f, p: i }); }
+      }
+    }
+  }
+
+  updateGas() {
+    const w = this.world;
+    for (let i = w.gases.length - 1; i >= 0; i--) {
+      const g = w.gases[i]; g.t -= DT;
+      if (g.t <= 0) { w.gases.splice(i, 1); continue; }
+      for (const p of w.players) {
+        if (p.out || p.downed || p.f !== g.f || p.inv > 0) continue;
+        if (Math.hypot(p.x - g.x, p.y - g.y) <= g.r) this.hurtPlayer(p, GAS_DPS * DT, g.x, g.y);
+      }
+    }
   }
 }
 

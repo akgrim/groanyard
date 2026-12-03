@@ -7,6 +7,11 @@ import { CollisionSet, buildCollision } from './collide';
 import { expandCells, fineLogic, SUB } from './subgrid';
 import { mergeGuns } from './weapons';
 import { BoxSettings, parseBox } from './box';
+import { MapProp, propPolys, stampPropsOnNav } from './props';
+import { EggSettings, parseEgg } from './egg';
+import { PowerSettings, parsePower } from './power';
+import { MapTrap, parseTrap, parseTraps, trapCenter } from './traps';
+import { TeleSpot } from './tele';
 
 export interface Floor {
   idx: number; name: string; cols: number; rows: number; grid: Uint8Array;
@@ -15,22 +20,28 @@ export interface Floor {
   paint?: Uint16Array;
 }
 export interface Win { id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
-export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string }
+export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate';
 export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
+  traps: (MapTrap & { f: number })[];
+  power: PowerSettings;
+  telePad: TeleSpot | null; teleStage: TeleSpot | null; papSpot: TeleSpot | null;
   collision: CollisionSet;
   guns: Record<string, WeaponDef>;
   box: BoxSettings;
   textures: MapTexture[];
+  props: MapProp[][];
+  eggs: { id: number; x: number; y: number; f: number }[];
+  egg: EggSettings;
 }
 
 export function buildLevel(map: GMap): Level {
   const guns = mergeGuns(map.guns);
-  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [] };
+  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [], props: map.floors.map(f => f.props || []), eggs: [], egg: parseEgg(map.egg), traps: [], power: parsePower(map.power), telePad: null, teleStage: null, papSpot: null };
   map.floors.forEach((f, fi) => {
     const n = f.cols * f.rows;
     const logic = (f.logicSub && f.logicSub.length === n * SUB * SUB) ? new Uint8Array(f.logicSub) : expandCells(f.cells, f.cols, f.rows);
@@ -55,7 +66,7 @@ export function buildLevel(map: GMap): Level {
       const cells = d.cells.filter(inb); if (!cells.length) continue;
       const id = lv.doors.length; let sx = 0, sy = 0;
       for (const [x, y] of cells) { F.grid[y * f.cols + x] = CODE.door; F.doorOf[y * f.cols + x] = id; sx += x + 0.5; sy += y + 0.5; }
-      lv.doors.push({ id, f: fi, cells, cx: sx / cells.length * C, cy: sy / cells.length * C, cost: d.cost, name: d.name });
+      lv.doors.push({ id, f: fi, cells, cx: sx / cells.length * C, cy: sy / cells.length * C, cost: d.cost, name: d.name, power: !!d.power });
     }
     for (const s of f.stairs) {
       const to = s.to | 0; if (to < 0 || to >= map.floors.length || to === fi) continue;
@@ -66,6 +77,7 @@ export function buildLevel(map: GMap): Level {
         for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) if (x >= 0 && y >= 0 && x < G.cols && y < G.rows) { G.stairOf[y * G.cols + x] = id; G.grid[y * G.cols + x] = CODE.stairs; }
       }
     }
+    for (const tr of parseTraps((f as any).traps)) lv.traps.push({ ...tr, f: fi });
     for (const o of f.objects) {
       const X = (o.x + 0.5) * C, Y = (o.y + 0.5) * C;
       if (o.t === 'pspawn') { if (!pspawn) pspawn = { f: fi, x: X, y: Y }; continue; }
@@ -75,8 +87,16 @@ export function buildLevel(map: GMap): Level {
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
       else if (o.t === 'bench') { st.cost = o.cost != null ? o.cost | 0 : UPGRADE_COST; }
+      else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi }); continue; }
+      else if (o.t === 'trap') {
+        const tr = parseTrap(o); if (tr) lv.traps.push({ ...tr, f: fi });
+        continue;
+      }
+      else if (o.t === 'pad') { lv.telePad = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
+      else if (o.t === 'tel') { lv.teleStage = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
       else if (o.t !== 'crate') continue;
       lv.stations.push(st);
+      if (o.t === 'bench' && !lv.papSpot) lv.papSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y };
     }
   });
   // magenta spawn-zone cells: one spawn point every few cells
@@ -117,7 +137,16 @@ export function buildLevel(map: GMap): Level {
       F.navWalk[i] = open === step * step ? 1 : 0;
       F.navDoorOf[i] = door;
     }
-    return buildCollision([fine], C / SUB)[0];
+    const col = buildCollision([fine], C / SUB)[0];
+    const props = map.floors[F.idx]?.props || [];
+    col.body = col.body.concat(propPolys(props, 'body'));
+    col.bullet = col.bullet.concat(propPolys(props, 'bullet'));
+    const stairsOn = (wx: number, wy: number) => {
+      const cx = Math.floor(wx / C), cy = Math.floor(wy / C);
+      return cx >= 0 && cy >= 0 && cx < F.cols && cy < F.rows && F.stairOf[cy * F.cols + cx] >= 0;
+    };
+    stampPropsOnNav(F.navWalk, F.navCols, F.navRows, F.navCell, props, F.navDoorOf, stairsOn);
+    return col;
   });
   return lv;
 }

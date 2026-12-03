@@ -2,14 +2,16 @@
    and falls back to a plain generated placeholder if the file is missing or fails to load.
    Code only ever asks for a key ("zombie_brute", "drop_onetap"...), never a file name. */
 import Phaser from 'phaser';
+import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 
 export interface AnimSpec { frames: number[]; fps: number; loop?: boolean }
 export interface SpriteSpec { file: string | null; frameWidth: number; frameHeight: number; scale?: number; anims?: Record<string, AnimSpec> }
 export interface Manifest { version: number; sprites: Record<string, SpriteSpec>; images: Record<string, string | null>; floorArt: Record<string, string | null> }
 
-export const SPRITE_KEYS = ['player', 'zombie_walker', 'zombie_brute', 'zombie_skitter'];
+export const SPRITE_KEYS = ['player', 'zombie_walker', 'zombie_brute', 'zombie_skitter', 'zombie_gremlin'];
 export const IMAGE_KEYS = ['station_gun', 'station_perk', 'station_power', 'station_bench', 'station_crate', 'door_closed', 'window_board',
-  'drop_fullclip', 'drop_twicenice', 'drop_bigboom', 'drop_onetap', 'drop_boardblitz', 'fx_muzzle', 'fx_spark', 'fx_goo'];
+  'drop_fullclip', 'drop_twicenice', 'drop_bigboom', 'drop_onetap', 'drop_boardblitz', 'drop_firesale', 'fx_muzzle', 'fx_spark', 'fx_goo',
+  'station_trap', 'station_pad', 'station_tel'];
 
 export const art = { manifest: null as Manifest | null, real: new Set<string>(), anims: new Set<string>() };
 
@@ -32,6 +34,11 @@ export function finishArt(scene: Phaser.Scene) {
   const m = art.manifest!;
   for (const key of SPRITE_KEYS) {
     const s = m.sprites[key];
+    if (key === 'player' && !(art.real.has(key) && s)) {
+      registerPlayerSheet(scene, 'player');
+      for (const name of Object.keys(PLAYER_ANIMS)) art.anims.add('player:' + name);
+      continue;
+    }
     if (art.real.has(key) && s) {
       for (const [name, a] of Object.entries(s.anims || {})) {
         scene.anims.create({ key: key + ':' + name, frames: a.frames.map(fr => ({ key, frame: fr })), frameRate: a.fps, repeat: a.loop ? -1 : 0 });
@@ -46,7 +53,7 @@ export function spriteScale(key: string): number { const s = art.manifest?.sprit
 
 // ---------- plain placeholders (deliberately simple: Artur replaces them) ----------
 function placeholderBody(scene: Phaser.Scene, key: string) {
-  const look: Record<string, [number, number, number]> = { player: [15, 0x6fb7e0, 0x1d3b50], zombie_walker: [13, 0x6c9a52, 0x2f4a24], zombie_brute: [21, 0x7c6aa0, 0x3a2f52], zombie_skitter: [9, 0x9c4fd1, 0x4a2266] };
+  const look: Record<string, [number, number, number]> = { player: [15, 0x6fb7e0, 0x1d3b50], zombie_walker: [13, 0x6c9a52, 0x2f4a24], zombie_brute: [21, 0x7c6aa0, 0x3a2f52], zombie_skitter: [9, 0x9c4fd1, 0x4a2266], zombie_gremlin: [10, 0xb8d050, 0x3a4a14] };
   const [r, fill, line] = look[key] || [12, 0x999999, 0x333333];
   const g = scene.make.graphics({}, false), S = r * 2 + 8;
   g.fillStyle(fill, 1).fillCircle(S / 2, S / 2, r).lineStyle(2, line, 1).strokeCircle(S / 2, S / 2, r);
@@ -56,12 +63,15 @@ function placeholderBody(scene: Phaser.Scene, key: string) {
 function placeholderImage(scene: Phaser.Scene, key: string) {
   const g = scene.make.graphics({}, false);
   const box = (w: number, h: number, fill: number, line = 0x111111) => { g.fillStyle(fill, 1).fillRoundedRect(1, 1, w - 2, h - 2, 4).lineStyle(2, line, 1).strokeRoundedRect(1, 1, w - 2, h - 2, 4); g.generateTexture(key, w, h); };
-  const dropCol: Record<string, number> = { drop_fullclip: 0xffd84a, drop_twicenice: 0x5fe08a, drop_bigboom: 0xff6a3d, drop_onetap: 0x8fb7ff, drop_boardblitz: 0xd9a066 };
+  const dropCol: Record<string, number> = { drop_fullclip: 0xffd84a, drop_twicenice: 0x5fe08a, drop_bigboom: 0xff6a3d, drop_onetap: 0x8fb7ff, drop_boardblitz: 0xd9a066, drop_firesale: 0xff7a3a };
   if (key === 'station_gun') box(32, 32, 0xb08a4a);
   else if (key === 'station_perk') box(32, 32, 0xc0504d);
   else if (key === 'station_power') box(32, 32, 0x4f8fbf);
   else if (key === 'station_bench') box(32, 32, 0x8a63c5);
   else if (key === 'station_crate') box(32, 32, 0x7a5a32);
+  else if (key === 'station_trap') box(28, 28, 0x7ec8e8);
+  else if (key === 'station_pad') box(36, 36, 0x6aa0c8);
+  else if (key === 'station_tel') box(36, 36, 0xc8a0e8);
   else if (key === 'door_closed') box(40, 40, 0x5a4a3a, 0x2a2018);
   else if (key === 'window_board') { g.fillStyle(0x9a7044, 1).fillRect(0, 0, 40, 6); g.generateTexture(key, 40, 6); }
   else if (dropCol[key]) { g.fillStyle(dropCol[key], 1).fillCircle(14, 14, 12).lineStyle(2, 0x000000, 1).strokeCircle(14, 14, 12); g.generateTexture(key, 28, 28); }

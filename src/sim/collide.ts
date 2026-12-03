@@ -91,6 +91,13 @@ export function rectPoly(x: number, y: number, w: number, h: number, door?: numb
   return p;
 }
 
+/** Axis-aligned size (w×h) centred on (cx, cy), rotated by `rot` radians. */
+export function rotatedRectPoly(cx: number, cy: number, w: number, h: number, rot = 0): Poly {
+  const hw = w / 2, hh = h / 2, c = Math.cos(rot), s = Math.sin(rot);
+  const corner = (x: number, y: number): [number, number] => [cx + x * c - y * s, cy + x * s + y * c];
+  return { verts: [corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh)] };
+}
+
 /** Merge same-kind solid cells into rectangles, plus a one-cell-thick frame around the floor. */
 export function polysFromGrid(F: GridFloor, kind: 'body' | 'bullet', cellSize = C): Poly[] {
   const { cols, rows, grid, doorOf } = F;

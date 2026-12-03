@@ -9,8 +9,9 @@ import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 
 const $ = (id: string) => document.getElementById(id)!;
-interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean }
-const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
+interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean }
+const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, gore: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
+if (save.gore == null) save.gore = true;
 function safeJSON(s: string | null) { try { return s ? JSON.parse(s) : {}; } catch { return {}; } }
 function persist() { try { localStorage.setItem('groanyard_web_save', JSON.stringify(save)); } catch { /* private mode */ } }
 
@@ -31,7 +32,10 @@ function updateTitle() {
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
   $('t-sound').textContent = 'Sound: ' + (save.muted ? 'off' : 'on');
   $('t-quality').textContent = 'Lighting: ' + save.quality;
+  const goreEl = $('t-gore'); if (goreEl) goreEl.textContent = 'Gore: ' + (save.gore !== false ? 'on' : 'off');
+  const goreP = $('p-gore'); if (goreP) goreP.textContent = 'Gore: ' + (save.gore !== false ? 'on' : 'off');
   syncAuto();
+  syncSongBtn();
 }
 function syncAuto() {
   const on = !!save.autoShoot, label = 'Auto-shoot: ' + (on ? 'on' : 'off');
@@ -42,6 +46,14 @@ function syncAuto() {
   if (sc && sc.input2) sc.input2.autoShoot = on;
 }
 function toggleAuto() { save.autoShoot = !save.autoShoot; persist(); syncAuto(); }
+function toggleGore() { save.gore = save.gore === false; persist(); updateTitle(); const sc = game.scene.getScene('game') as GameScene; if (sc) sc.gore = save.gore !== false; }
+function syncSongBtn() {
+  const b = $('p-song'); if (!b) return;
+  const on = AU.isEggSongPlaying();
+  b.classList.toggle('hidden', !on);
+  b.textContent = 'Stop easter-egg song';
+}
+
 
 const game = new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', backgroundColor: '#0d1210',
@@ -53,6 +65,7 @@ const game = new Phaser.Game({
 
 async function boot() {
   manifest = await fetchManifest();
+  AU.loadSounds().catch(() => {});
   game.scene.add('boot', BootScene, true);
   game.scene.add('game', GameScene, false);
 }
@@ -80,7 +93,8 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   const floors = await makeFloorCanvases(level, extra);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
-  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot } };
+  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false } };
+  AU.stopEggSong();
   show(null);
   if (game.scene.isActive('game')) game.scene.stop('game');
   game.scene.start('game', init);
@@ -111,9 +125,9 @@ $('t-file').addEventListener('change', async e => {
 });
 $('h-pause').onclick = () => { const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over) sc.setPaused(true); };
 $('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameScene; show(null); sc.setPaused(false); };
-$('p-quit').onclick = () => { game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('p-quit').onclick = () => { AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
-$('o-title').onclick = () => { game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('o-title').onclick = () => { AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.over && !sc.paused) sc.setPaused(true); });
 
 // ---------- map editor ----------

@@ -27,7 +27,7 @@ npm run preview        # serve the built game at http://localhost:4173 (works of
 
 ## Maps
 
-The game reads `groanyard-map` v1 `.json` files. That includes the painted floor (textures), the logic grid (walls, windows, doors, stairs — including 1/8-cell sub-blocks), guns, perk machines, the power switch, Pack-a-Lunch, Mystery Box spots, and player and zombie spawns. Use **Load a map file** on the title screen. The default map is **Keno der Toten**, a large two-floor spoof with every machine and a training loop.
+The game reads `groanyard-map` v1 `.json` files. That includes the painted floor (textures), the logic grid (walls, windows, doors, stairs — including 1/8-cell sub-blocks), guns, perk machines, the power switch, Pack-a-Lunch, Mystery Box spots, and player and zombie spawns. Use **Load a map file** on the title screen. The default map is **Keno der Toten**, a large two-floor spoof of Kino der Toten: side-halls to the stage power switch, a theater curtain that opens with power, a Pack-a-Lunch teleporter (30s visit), electric doorway traps, Gas Gremlins after power, and a training loop.
 
 ## Map editor
 
@@ -37,22 +37,29 @@ The editor has two layers. The big **PAINT / LOGIC** button (or Tab on a compute
 
 **PAINT layer** is for how the floor looks.
 
-1. Open the **Textures** tab. The built-in Starter Pack is a set of floor, wall and detail tiles on texture sheets. Tap a tile to pick it (or upload your own PNG and use a piece of it).
+1. Open the **Textures** tab. The built-in Starter Pack is a set of floor, wall and detail tiles on texture sheets. Tap a tile to pick it, or **Upload a texture PNG**. After upload (or with **Crop / slice this sheet**), use **Grid slice** with a tile size to cut the sheet into tiles, or **Draw a box** and drag on the picture to add one tile by hand.
 2. Use **Brush**, **Fill**, **Rect**, **Eraser** or **Eyedrop**. Brush size is a full cell, half, quarter or eighth of a cell. Textures tile on that grid.
 3. Uploaded pictures are stored on this device and are saved inside the map file when you export.
 
 **LOGIC layer** is for collision and items (no collision-picture is required).
 
 1. **Paint** walls, windows, doors, stairs, walkable floor, and spawn zones. The same brush sizes work here, so a wall can be only half a cell thick. Touching painted window/door cells still group into one buyable door or window.
-2. **Place** wall guns (weapon, price, ammo price), perk machines (perk, price, needs power), the power switch, Mystery Box spots, Pack-a-Lunch, zombie spawn points, and the player start. Drag a box for **Stairs**: set which way is up and which floor they lead to. A second floor is added if needed.
+2. **Place** wall guns (weapon, price, ammo price), perk machines (perk, price, needs power), the power switch, Mystery Box spots, Pack-a-Lunch, electric traps, teleporter pad and stage booth, zombie spawn points, and the player start. Drag a box for **Stairs**: set which way is up and which floor they lead to. A second floor is added if needed.
 3. **Select** to tap things, drag them, nudge with the arrow keys, rotate, or delete. A window's "Zombies come from" arrow sets where they climb in. Doors show which areas they join.
 4. Loading a colour **collision picture** is still available under the map / advanced settings for old maps.
 
-**Guns** tab: pick a gun, change its stats (damage, fire rate, magazine, reserve, reload, spread, bullet speed, pellets, penetration, fire mode, move-speed, wall-buy price, box weight, upgraded name), or add a new one. A custom roster is saved with the map.
+**Guns** tab: **Add a new custom gun**, or pick a built-in one and change its stats (damage, fire rate, magazine, reserve, reload, spread, bullet speed, pellets, penetration, fire mode, move-speed, wall-buy price, box weight, upgraded name). **Upload gun PNG** adds a picture that shows on wall buys and in your hands. The roster and pictures are saved with the map.
 
 **Box** tab: set the Mystery Box cost, how soon a teddy bear can appear, the teddy chance, and a weight slider per gun. When the teddy bear rolls, the box refunds the points, flies to another box spot you placed, and a marker shows where it went.
 
 **TEST** (big green button) starts the current map immediately, at the player start (or the centre of the view if there isn't one). **BACK** (top right in play) or **Back to editor** in the pause / game-over menu returns to the editor with your work and camera kept.
+
+**Props** tab: place furniture, cover, outdoor pieces and flat decor (carpets, cracks, grime). Solid items block walking and bullets; low cover blocks walking only; carpets and overlays do not. Snap to the 1/8 grid, or place freely. Collision can be turned off per item.
+
+**Meteor-wright** easter egg: place rocks with the Easter egg tool. Hold USE on each. After enough are found, a placeholder tune plays — or upload your own mp3/ogg/wav/m4a in Map settings. Stop the song from the pause menu.
+
+**Gore** (title / pause) turns blood spray and floor stains on or off. The player is a top-down character with a walk cycle and holds the current gun (your uploaded PNG, or a class silhouette).
+
 
 Pinch or mouse wheel to zoom. Drag empty space (or use **Pan**, right-drag or Space+drag) to scroll. Undo/Redo (Ctrl+Z / Ctrl+Y) go back 80 steps. Everything autosaves on the device. **Save map (.json)** downloads a Groanyard map file.
 

@@ -5,6 +5,10 @@
 
 import { parseGun } from './weapons';
 import { parseBox } from './box';
+import { MapProp, parseProps } from './props';
+import { EggSettings, parseEgg } from './egg';
+import { PowerSettings, parsePower } from './power';
+import { MapTrap, parseTraps } from './traps';
 import { subLen, expandCells, subUniform } from './subgrid';
 
 export const CODE = { walk: 0, wall: 1, window: 2, door: 3, stairs: 4, zspawn: 5, pspawn: 6 } as const;
@@ -13,9 +17,9 @@ export type Dir = 'n' | 's' | 'e' | 'w';
 export const DIRV: Record<Dir, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 
 export interface MapWindow { cells: [number, number][]; dir: Dir }
-export interface MapDoor { cells: [number, number][]; cost: number; name: string }
+export interface MapDoor { cells: [number, number][]; cost: number; name: string; power?: boolean }
 export interface MapStairs { x: number; y: number; w: number; h: number; dir: Dir; to: number; manual?: boolean }
-export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean }
+export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number }
 export interface MapTexture { id: number; name: string; src: string; sx?: number; sy?: number; sw?: number; sh?: number }
 export interface MapFloor {
   name: string; cols: number; rows: number; bg: string | null; bgStyle?: string | null;
@@ -24,6 +28,8 @@ export interface MapFloor {
   logicSub?: Uint8Array;
   /** 8×8 texture ids per cell (0 = none). */
   paintSub?: Uint16Array;
+  props?: MapProp[];
+  traps?: MapTrap[];
 }
 export interface GMap {
   format: 'groanyard-map'; version: 1; name: string; cellPx: number; legend: typeof DEFAULT_LEGEND; floors: MapFloor[];
@@ -31,6 +37,8 @@ export interface GMap {
   textures?: MapTexture[];
   guns?: Record<string, import('./data').WeaponDef>;
   box?: import('./box').BoxSettings;
+  egg?: EggSettings;
+  power?: PowerSettings;
 }
 
 export function rle(cells: ArrayLike<number>): string {
@@ -70,7 +78,7 @@ export function parseMap(text: string | object): GMap {
       bgStyle: f.bgStyle || null,
       cells: f.cells instanceof Uint8Array ? f.cells : unrle(f.cells, cols * rows),
       windows: (f.windows || []).map((w: any) => ({ cells: cellList(w.cells), dir: isDir(w.dir) ? w.dir : 'n' })),
-      doors: (f.doors || []).map((d: any, k: number) => ({ cells: cellList(d.cells), cost: Math.max(0, d.cost | 0), name: String(d.name || 'Door ' + (k + 1)).slice(0, 30) })),
+      doors: (f.doors || []).map((d: any, k: number) => ({ cells: cellList(d.cells), cost: Math.max(0, d.cost | 0), name: String(d.name || 'Door ' + (k + 1)).slice(0, 30), ...(d.power ? { power: true } : {}) })),
       stairs: (f.stairs || []).map((s: any) => ({ x: s.x | 0, y: s.y | 0, w: Math.max(1, s.w | 0), h: Math.max(1, s.h | 0), dir: isDir(s.dir) ? s.dir : 'n', to: s.to | 0, ...(s.manual ? { manual: true } : {}) })),
       objects: (f.objects || []).filter((o: any) => o && typeof o.t === 'string').map((o: any) => ({ ...o, x: o.x | 0, y: o.y | 0 })),
       logicSub: f.logicSub instanceof Uint8Array ? f.logicSub : (typeof f.logicSub === 'string' ? unrle(f.logicSub, cols * rows * 64) : undefined),
@@ -79,6 +87,10 @@ export function parseMap(text: string | object): GMap {
     const fl = map.floors[map.floors.length - 1];
     if (fl.logicSub && fl.logicSub.length !== cols * rows * 64) fl.logicSub = undefined;
     if (fl.paintSub && fl.paintSub.length !== cols * rows * 64) fl.paintSub = undefined;
+    const props = parseProps(f.props);
+    if (props.length) fl.props = props;
+    const traps = parseTraps(f.traps);
+    if (traps.length) (fl as any).traps = traps;
   });
   if (Array.isArray(j.textures)) {
     const okSrc = (s: string) => {
@@ -103,20 +115,26 @@ export function parseMap(text: string | object): GMap {
     if (Object.keys(guns).length) map.guns = guns;
   }
   if (j.box) map.box = parseBox(j.box);
+  if (j.egg) map.egg = parseEgg(j.egg);
+  if (j.power) map.power = parsePower(j.power);
   return map;
 }
 
 export function serializeMap(map: GMap): string {
   const floors = map.floors.map(f => {
     const o: any = { name: f.name, cols: f.cols, rows: f.rows, bg: f.bg || null, bgStyle: f.bgStyle || null, cells: rle(f.cells), windows: f.windows, doors: f.doors, stairs: f.stairs, objects: f.objects };
+    if (f.traps && f.traps.length) o.traps = f.traps;
     if (f.logicSub && f.logicSub.length === f.cols * f.rows * 64) o.logicSub = rle(f.logicSub);
     if (f.paintSub && f.paintSub.length === f.cols * f.rows * 64 && f.paintSub.some(v => v)) o.paintSub = rle(f.paintSub);
+    if (f.props && f.props.length) o.props = f.props;
     return o;
   });
   const out: any = { format: 'groanyard-map', version: 1, name: map.name, cellPx: map.cellPx, legend: map.legend, floors };
   if (map.textures && map.textures.length) out.textures = map.textures;
   if (map.guns && Object.keys(map.guns).length) out.guns = map.guns;
   if (map.box) out.box = map.box;
+  if (map.egg) out.egg = map.egg;
+  if (map.power) out.power = map.power;
   return JSON.stringify(out);
 }
 

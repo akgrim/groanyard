@@ -3,7 +3,11 @@ import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV, PRESET_GUNS
 import { EditorModel, PAINT_CODES, PaintCode, LABEL, OBJ_TYPES, ObjType, CLASSES, legendOf, hexRgb, newMap, bbox } from './model';
 import { saveAutosave, loadAutosave } from './store';
 import { swapLayer, EdLayer } from './layers';
-import { fileToDataURL, listStored, putStored } from './texdb';
+import { fileToDataURL, putStored } from './texdb';
+import { gridSlices, manualRect, canvasToImage } from './crop';
+import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize } from '../sim/props';
+import { defaultEgg, EGG_NAME } from '../sim/egg';
+import { defaultPower, CONSEQUENCE_LABEL, PowerConsequence } from '../sim/power';
 
 type Tool = 'select' | 'paint' | 'place' | 'pan';
 const MAX_IMG = 2048;
@@ -13,7 +17,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   for (const c of kids) if (c != null) d.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
   return d;
 };
-const OBJ_LOOK: Record<string, [string, string]> = { gun: ['#b08a4a', 'G'], perk: ['#c0504d', 'T'], power: ['#4f8fbf', 'P'], crate: ['#7a5a32', '?'], bench: ['#8a63c5', 'O'], zspawn: ['#ff00ff', 'Z'], pspawn: ['#00e0e0', 'S'] };
+const OBJ_LOOK: Record<string, [string, string]> = { gun: ['#b08a4a', 'G'], perk: ['#c0504d', 'T'], power: ['#4f8fbf', 'P'], crate: ['#7a5a32', '?'], bench: ['#8a63c5', 'O'], zspawn: ['#ff00ff', 'Z'], pspawn: ['#00e0e0', 'S'], egg: ['#b8e070', 'M'], trap: ['#7ec8e8', 'E'], pad: ['#6aa0c8', 'L'], tel: ['#c8a0e8', 'T'] };
 
 export class EditorUI {
   root: HTMLElement; canvas!: HTMLCanvasElement; ctx!: CanvasRenderingContext2D; side!: HTMLElement; statusEl!: HTMLElement;
@@ -29,9 +33,11 @@ export class EditorUI {
   subBrush = 8;
   paintKind: 'brush' | 'fill' | 'rect' | 'eraser' | 'eyedrop' = 'brush';
   texId = 1;
-  sideTab: 'map' | 'tex' | 'guns' | 'box' = 'map';
+  sideTab: 'map' | 'tex' | 'guns' | 'box' | 'props' = 'map';
+  propKind = 'chair';
+  propSnap = true;
   paintDirty = true;
-  crop: { src: string; sx: number; sy: number; sw: number; sh: number } | null = null;
+  crop: { src: string; name: string; mode: 'grid' | 'manual'; tile: number; imgW: number; imgH: number; drag: { x0: number; y0: number; x1: number; y1: number } | null; texId?: number } | null = null;
   private raf = 0; private needsDraw = true;
 
 
@@ -121,12 +127,13 @@ export class EditorUI {
   renderSide() {
     const m = this.model, s = this.side, f = m.floor(), leg = legendOf(m.map);
     s.textContent = '';
-    const tabs = el('div', { class: 'ed-tabs' }, ([['map', 'Map'], ['tex', 'Textures'], ['guns', 'Guns'], ['box', 'Box']] as const).map(([id, n]) =>
+    const tabs = el('div', { class: 'ed-tabs' }, ([['map', 'Map'], ['tex', 'Textures'], ['props', 'Props'], ['guns', 'Guns'], ['box', 'Box']] as const).map(([id, n]) =>
       el('button', { class: this.sideTab === id ? 'on' : '', text: n, onclick: () => { this.sideTab = id; this.refresh(); } })));
     s.appendChild(tabs);
     if (this.sideTab === 'tex') { this.renderTexPanel(); return; }
     if (this.sideTab === 'guns') { this.renderGunPanel(); return; }
     if (this.sideTab === 'box') { this.renderBoxPanel(); return; }
+    if (this.sideTab === 'props') { this.renderPropsPanel(); return; }
     const sec = (title: string, kids: (Node | null)[], open = true) => { const d = el('details', { class: 'sec', open: open ? 'open' : false }, [el('summary', { text: title }), ...kids]); s.appendChild(d); return d; };
     const chip = (text: string, on: boolean, fn: () => void, color?: string) => { const b = el('button', { class: 'chip' + (on ? ' on' : ''), text, onclick: (e: Event) => { e.preventDefault(); fn(); } }); if (color) b.style.borderColor = color; return b; };
     // tool options
@@ -174,6 +181,26 @@ export class EditorUI {
     const alpha = el('input', { type: 'range', min: 0, max: 100, value: Math.round(this.overlayAlpha * 100), oninput: (e: Event) => { this.overlayAlpha = +(e.target as HTMLInputElement).value / 100; this.needsDraw = true; } });
     sec('Map settings', [this.field('Map name', name), this.field('Floor name', fname), this.field('Tile size (picture pixels per cell)', cellPx), this.field('Colour overlay', alpha),
       this.field('Grid', el('input', { type: 'checkbox', checked: this.showGrid ? 'checked' : false, onchange: (e: Event) => { this.showGrid = (e.target as HTMLInputElement).checked; this.needsDraw = true; } }))], false);
+
+    const egg = m.map.egg || defaultEgg();
+    const need = el('input', { type: 'number', min: 1, max: 12, value: egg.need, onchange: (e: Event) => { m.push(); m.setEgg({ need: Math.max(1, +(e.target as HTMLInputElement).value | 0) }); m.changed(false); } });
+    const vol = el('input', { type: 'range', min: 0, max: 100, value: Math.round((egg.volume ?? 0.6) * 100), oninput: (e: Event) => { m.setEgg({ volume: +(e.target as HTMLInputElement).value / 100 }); } }) as HTMLInputElement;
+    vol.onchange = () => { m.push(); m.setEgg({ volume: +vol.value / 100 }); m.changed(false); };
+    const songBtn = el('button', { id: 'ed-upload-song', text: egg.songName ? ('Song: ' + egg.songName) : 'Upload easter egg song', onclick: () => this.uploadEggSong() });
+    const clearSong = egg.song ? el('button', { text: 'Remove song (use placeholder tune)', onclick: () => { m.push(); const e = { ...(m.map.egg || defaultEgg()) }; delete e.song; delete e.songName; m.map.egg = e; m.changed(false); } }) : null;
+    const pwr = m.map.power || defaultPower();
+    const cons = el('select') as HTMLSelectElement;
+    (['none', 'gremlin', 'brute'] as PowerConsequence[]).forEach(k => cons.appendChild(el('option', { value: k, text: CONSEQUENCE_LABEL[k], ...(pwr.consequence === k ? { selected: 'selected' } : {}) })));
+    cons.onchange = () => { m.push(); m.setPower({ consequence: cons.value as PowerConsequence }); m.changed(false); };
+    sec('Power tradeoff', [
+      el('p', { class: 'hint', text: 'Turning the power on opens any doors marked “Opens when power turns on” (Keno’s theater curtain). Pick what else happens. Keno uses Gas Gremlins, like Kino’s crawlers, plus dog rounds.' }),
+      this.field('After power', cons)
+    ], false);
+
+    sec('Meteor-wright easter egg', [
+      el('p', { class: 'hint', text: 'Place Meteor-wright rocks with the Easter egg tool on the LOGIC layer (or Props is just furniture). Hold USE on each in play. When this many are found, the song plays.' }),
+      this.field('Rocks needed', need), this.field('Song volume', vol), songBtn, clearSong
+    ], false);
     // legend
     const legKids: Node[] = CLASSES.map(k => this.field(LABEL[k as PaintCode], el('input', { type: 'color', value: (leg as any)[k], onchange: (e: Event) => { m.push(); m.setLegend(k, (e.target as HTMLInputElement).value); m.changed(false); } })));
     legKids.push(this.field('Colour tolerance', el('input', { type: 'number', min: 10, max: 200, value: leg.tol, onchange: (e: Event) => { m.push(); m.setLegend('tol', Math.max(10, Math.min(200, +(e.target as HTMLInputElement).value | 0))); m.changed(false); } })));
@@ -203,6 +230,7 @@ export class EditorUI {
     if (s.kind === 'door') {
       out.push(this.field('Name', el('input', { type: 'text', maxlength: 24, value: it.name, onchange: (e: Event) => set('name', (e.target as HTMLInputElement).value.slice(0, 24) || 'Door') })));
       out.push(this.field('Price', num(it.cost, v => set('cost', v))));
+      out.push(this.field('Opens when power turns on', check(!!it.power, b => set('power', b))));
       const links = m.doorLinks()[s.i] || [];
       out.push(el('p', { class: 'hint', id: 'ed-door-links', text: links.length >= 2 ? 'Opens the way between: ' + links.join(' ↔ ') : 'This door only touches ' + (links[0] || 'nothing') + '. Put it in a wall between two areas.' }));
     }
@@ -226,6 +254,16 @@ export class EditorUI {
         out.push(this.field('Needs power', check(!!it.power, b => set('power', b))));
       } else if (it.t === 'power') out.push(this.field('Price (0 = free)', num(it.cost || 0, v => set('cost', v))));
       else if (it.t === 'crate') out.push(el('p', { class: 'hint', text: 'Each game the Mystery Box appears at one of its spots. A teddy bear can move it.' }));
+      else if (it.t === 'trap') {
+        out.push(this.field('Price', num(it.cost || 1000, v => set('cost', v))));
+        out.push(this.field('Length (cells)', num(it.span || 3, v => set('span', Math.max(1, Math.min(8, v))))));
+        const dir = el('select') as HTMLSelectElement;
+        for (const d of ['e', 'w', 'n', 's']) dir.appendChild(el('option', { value: d, text: d === 'e' ? 'East (right)' : d === 'w' ? 'West (left)' : d === 'n' ? 'North (up)' : 'South (down)', ...(it.dir === d ? { selected: 'selected' } : {}) }));
+        dir.onchange = () => set('dir', dir.value);
+        out.push(this.field('Direction', dir));
+        out.push(el('p', { class: 'hint', text: 'Place this at a doorway. It needs power, costs 1000, stays on ~25s, then cools down ~60s. Kills zombies; downs a player without Jugger-Nog.' }));
+      } else if (it.t === 'pad') out.push(el('p', { class: 'hint', text: 'Lobby mainframe / landing pad. After power, link it with the stage teleporter to reach Pack-a-Lunch.' }));
+      else if (it.t === 'tel') out.push(el('p', { class: 'hint', text: 'Stage teleporter booth. Hold USE to start a link, then finish it at the lobby pad. Ride it to Pack-a-Lunch for 30 seconds.' }));
       else out.push(el('p', { class: 'hint', text: it.t === 'pspawn' ? 'Where the player starts (one per map).' : 'Zombies can also appear here (handy on maps with no windows).' }));
     }
     const mv = (dx: number, dy: number) => () => { m.push(); if (m.moveSel(dx, dy)) m.changed(false); else m.undoStack.pop(); };
@@ -346,7 +384,15 @@ export class EditorUI {
     const c = this.toCell(p.x, p.y), m = this.model;
     const panBtn = e.button === 1 || e.button === 2 || this.spaceDown;
     if (panBtn || this.tool === 'pan') { this.stroke = { pan: true, x: p.x, y: p.y }; return; }
+    const world0 = this.toWorld(p.x, p.y);
+    if (this.sideTab === 'props') {
+      const hi = m.hitProp(world0.x, world0.y);
+      if (hi >= 0) { m.sel = { kind: 'prop', i: hi }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
+      m.push(); m.placeProp(this.propKind, world0.x, world0.y, this.propSnap); m.changed(false); this.refresh(); return;
+    }
     if (this.tool === 'select') {
+      const ph = m.hitProp(world0.x, world0.y);
+      if (ph >= 0) { m.sel = { kind: 'prop', i: ph }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
       const hit = m.hitTest(c.x, c.y);
       if (hit) { m.sel = hit; this.stroke = { move: true, cell: c, pushed: false }; this.refresh(); }
       else this.stroke = { pan: true, x: p.x, y: p.y, deselect: true, sx: p.x, sy: p.y };
@@ -413,6 +459,7 @@ export class EditorUI {
       m.changed(s.logic);
     }
     else if (s.subpaint) m.changed(!!s.logic);
+    else if (s.propMove && s.changed) m.changed(false);
     else if (s.paint) {
       m.changed(true);
       if (this.tool === 'place') { const list = s.code === 'window' ? m.floor().windows : m.floor().doors, i = list.findIndex(w => w.cells.some(q => q[0] === s.last.x && q[1] === s.last.y)); if (i >= 0) { m.sel = { kind: s.code as any, i }; this.refresh(); } }
@@ -482,7 +529,7 @@ export class EditorUI {
     f.windows.forEach(w => { const bb = bbox(w.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C, [vx, vy] = DIRV[w.dir]; arrow(cx + vx * C * 1.6, cy + vy * C * 1.6, cx + vx * C * 0.55, cy + vy * C * 0.55, '#7dff7d'); });
     // doors: price, name, linked areas
     const links = m.doorLinks();
-    f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label('$' + d.cost, cx, cy - 7, 12); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
+    f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label(d.power ? '⚡ power' : ('$' + d.cost), cx, cy - 7, 12, d.power ? '#9fd0e8' : undefined); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
     // stairs (this floor's, and landings of stairs from other floors)
     m.map.floors.forEach((g, gi) => g.stairs.forEach(s => {
       const mine = gi === m.fi, landing = s.to === m.fi; if (!mine && !landing) return;
@@ -502,12 +549,31 @@ export class EditorUI {
       else if (o.t === 'perk') label(`${PERKS[o.perk || '']?.name ?? '?'} $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'bench') label(`Pack-a-Lunch $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'power' && o.cost) label('$' + o.cost, x + C / 2, ly, 10, '#ffe9c7');
+      else if (o.t === 'egg') label('Meteor-wright', x + C / 2, ly, 10, '#d8ff90');
+      else if (o.t === 'trap') label('Trap $' + (o.cost || 1000), x + C / 2, ly, 10, '#b8ecff');
+      else if (o.t === 'pad') label('Lobby pad', x + C / 2, ly, 10, '#b8ecff');
+      else if (o.t === 'tel') label('Stage teleporter', x + C / 2, ly, 10, '#e0c8ff');
+    }
+    // props
+    for (const pr of f.props || []) {
+      const d = PROP_DEFS[pr.kind]; if (!d) continue;
+      const { w, h, rot } = propSize(pr);
+      c.save(); c.translate(pr.x, pr.y); c.rotate(rot);
+      const alpha = (d.group === 'overlay') ? 0.45 : (d.group === 'decor' ? 0.8 : 0.95);
+      c.globalAlpha = alpha;
+      c.fillStyle = '#' + d.color.toString(16).padStart(6, '0');
+      c.fillRect(-w/2, -h/2, w, h);
+      c.globalAlpha = 1;
+      c.strokeStyle = propCoverOf(pr) === 'none' ? '#888' : (propCoverOf(pr) === 'low' ? '#c8a050' : '#e8e0c0');
+      c.lineWidth = 2 / z; c.strokeRect(-w/2, -h/2, w, h);
+      c.restore();
     }
     // selection
     const it = m.selItem();
     if (it && m.sel) {
       c.strokeStyle = '#4fd1ff'; c.lineWidth = 3 / z; c.setLineDash([8 / z, 5 / z]);
-      if (m.sel.kind === 'obj') c.strokeRect(it.x * C + 1, it.y * C + 1, C - 2, C - 2);
+      if (m.sel.kind === 'prop') { const { w, h, rot } = propSize(it); c.save(); c.translate(it.x, it.y); c.rotate(rot); c.strokeRect(-w/2-3, -h/2-3, w+6, h+6); c.restore(); }
+      else if (m.sel.kind === 'obj') c.strokeRect(it.x * C + 1, it.y * C + 1, C - 2, C - 2);
       else if (m.sel.kind === 'stairs') c.strokeRect(it.x * C - 3, it.y * C - 3, it.w * C + 6, it.h * C + 6);
       else { const bb = bbox(it.cells); c.strokeRect(bb.x * C - 3, bb.y * C - 3, bb.w * C + 6, bb.h * C + 6); }
       c.setLineDash([]);
@@ -559,30 +625,130 @@ export class EditorUI {
   }
   renderTexPanel() {
     const m = this.model, s = this.side;
-    s.appendChild(el('p', { class: 'hint', text: 'Pick a tile and paint it on the PAINT layer. Starter Pack sheets are built in. You can also upload a PNG and crop a rectangle from it.' }));
+    s.appendChild(el('p', { class: 'hint', text: 'Pick a tile and paint it on the PAINT layer. The Starter Pack is built in. Upload a sheet and slice it into tiles with a grid or by drawing a box.' }));
     if (this.layer !== 'paint') s.appendChild(el('button', { class: 'go', text: 'Switch to PAINT layer', onclick: () => { if (this.layer !== 'paint') this.swapEdLayer(); } }));
     if (!m.textures().length) STARTER_TEXTURES.forEach(t => m.addTexture(t));
+    if (this.crop) { this.renderCropPicker(); return; }
     const list = m.textures();
     const groups: Record<string, typeof list> = {};
-    for (const t of list) {
-      const g = (t.src.includes('walls') ? 'Walls' : t.src.includes('details') ? 'Details' : t.src.startsWith('data:') ? 'Uploaded' : 'Floors');
-      (groups[g] || (groups[g] = [])).push(t);
+    for (const tex of list) {
+      const g = (tex.src.includes('walls') ? 'Walls' : tex.src.includes('details') ? 'Details' : tex.src.startsWith('data:') ? 'Uploaded' : 'Floors');
+      (groups[g] || (groups[g] = [])).push(tex);
     }
     for (const [title, tiles] of Object.entries(groups)) {
       const grid = el('div', { class: 'tex-grid' });
-      for (const t of tiles) {
+      for (const tex of tiles) {
         const cv = document.createElement('canvas'); cv.width = 48; cv.height = 48;
         const im = new Image();
-        im.onload = () => { const x = cv.getContext('2d')!; x.imageSmoothingEnabled = false; x.drawImage(im, t.sx || 0, t.sy || 0, t.sw || im.width, t.sh || im.height, 0, 0, 48, 48); };
-        im.src = this.texUrl(t.src);
-        const b = el('button', { class: this.texId === t.id ? 'on' : '', onclick: () => { this.texId = t.id; this.layer = 'paint'; this.tool = 'paint'; this.refresh(); } }, [cv, t.name]);
+        im.onload = () => { const x = cv.getContext('2d')!; x.imageSmoothingEnabled = false; x.drawImage(im, tex.sx || 0, tex.sy || 0, tex.sw || im.width, tex.sh || im.height, 0, 0, 48, 48); };
+        im.src = this.texUrl(tex.src);
+        const b = el('button', { class: this.texId === tex.id ? 'on' : '', onclick: () => { this.texId = tex.id; this.layer = 'paint'; this.tool = 'paint'; this.refresh(); } }, [cv, tex.name]);
         grid.appendChild(b);
       }
       s.appendChild(el('h4', { text: title }));
       s.appendChild(grid);
     }
-    s.appendChild(el('button', { text: 'Upload a texture PNG', onclick: () => this.uploadTex() }));
-    s.appendChild(el('p', { class: 'hint', text: 'Uploaded pictures are saved with the map and on this device.' }));
+    s.appendChild(el('button', { id: 'ed-upload-tex', text: 'Upload a texture PNG', onclick: () => this.uploadTex() }));
+    const sel = list.find(t => t.id === this.texId);
+    if (sel) s.appendChild(el('button', { id: 'ed-crop-tex', text: 'Crop / slice this sheet', onclick: () => this.openCrop(sel.src, sel.name.replace(/\s+\d+$/, '') || sel.name, sel.id) }));
+    s.appendChild(el('p', { class: 'hint', text: 'Uploaded pictures are saved with the map and on this device. After upload you can slice a sheet into tiles.' }));
+  }
+  openCrop(src: string, name: string, texId?: number) {
+    const im = new Image();
+    im.onload = () => { this.crop = { src, name, mode: 'grid', tile: 64, imgW: im.width, imgH: im.height, drag: null, texId }; this.sideTab = 'tex'; this.refresh(); };
+    im.onerror = () => this.setStatus('Could not open that picture to crop.', true);
+    im.src = this.texUrl(src);
+  }
+  renderCropPicker() {
+    const c = this.crop!, s = this.side, m = this.model;
+    s.appendChild(el('h4', { text: 'Slice "' + c.name + '"' }));
+    s.appendChild(el('p', { class: 'hint', text: 'Grid cuts the sheet into equal squares. Draw a box to pick one tile by hand.' }));
+    s.appendChild(el('div', { class: 'chips' }, [
+      el('button', { class: 'chip' + (c.mode === 'grid' ? ' on' : ''), text: 'Grid slice', onclick: () => { c.mode = 'grid'; this.refresh(); } }),
+      el('button', { class: 'chip' + (c.mode === 'manual' ? ' on' : ''), text: 'Draw a box', onclick: () => { c.mode = 'manual'; this.refresh(); } })
+    ]));
+    if (c.mode === 'grid') {
+      const inp = el('input', { type: 'number', min: '4', max: '512', value: String(c.tile), id: 'ed-tile-size' }) as HTMLInputElement;
+      inp.onchange = () => { c.tile = Math.max(4, +inp.value || 64); this.refresh(); };
+      s.appendChild(el('label', { class: 'fld' }, ['Tile size (pixels)', inp]));
+      const n = gridSlices(c.imgW, c.imgH, c.tile).length;
+      s.appendChild(el('p', { class: 'hint', text: n + ' tile' + (n === 1 ? '' : 's') + ' at ' + c.tile + '×' + c.tile + '.' }));
+      s.appendChild(el('button', { class: 'go', id: 'ed-slice-grid', text: 'Slice into tiles', onclick: () => this.applyGridSlice() }));
+    } else {
+      s.appendChild(el('p', { class: 'hint', text: 'Drag on the picture to draw the tile, then add it.' }));
+      s.appendChild(el('button', { class: 'go', id: 'ed-add-crop', text: 'Add this tile', onclick: () => this.applyManualCrop(), ...((!c.drag) ? { disabled: true } : {}) }));
+    }
+    const cv = document.createElement('canvas');
+    cv.className = 'crop-canvas'; cv.id = 'ed-crop-canvas';
+    const maxW = Math.max(200, (this.side.clientWidth || 300) - 20);
+    const scale = Math.min(1, maxW / Math.max(1, c.imgW));
+    cv.width = Math.max(1, Math.round(c.imgW * scale)); cv.height = Math.max(1, Math.round(c.imgH * scale));
+    const im = new Image();
+    im.onload = () => this.paintCropCanvas(cv, im, scale);
+    im.src = this.texUrl(c.src);
+    if (c.mode === 'manual') this.bindCropDrag(cv, scale);
+    s.appendChild(cv);
+    s.appendChild(el('button', { text: 'Done', onclick: () => { this.crop = null; this.refresh(); } }));
+  }
+  paintCropCanvas(cv: HTMLCanvasElement, im: HTMLImageElement, scale: number) {
+    const c = this.crop; if (!c) return;
+    const x = cv.getContext('2d')!;
+    x.imageSmoothingEnabled = false;
+    x.drawImage(im, 0, 0, cv.width, cv.height);
+    x.strokeStyle = '#9be26a'; x.lineWidth = 1;
+    if (c.mode === 'grid') {
+      const t = c.tile * scale;
+      for (let px = t; px < cv.width; px += t) { x.beginPath(); x.moveTo(px + 0.5, 0); x.lineTo(px + 0.5, cv.height); x.stroke(); }
+      for (let py = t; py < cv.height; py += t) { x.beginPath(); x.moveTo(0, py + 0.5); x.lineTo(cv.width, py + 0.5); x.stroke(); }
+    } else if (c.drag) {
+      const r = manualRect(c.drag.x0, c.drag.y0, c.drag.x1, c.drag.y1, c.imgW, c.imgH);
+      if (r) { x.strokeStyle = '#ffe27a'; x.lineWidth = 2; x.strokeRect(r.sx * scale, r.sy * scale, r.sw * scale, r.sh * scale); }
+    }
+  }
+  bindCropDrag(cv: HTMLCanvasElement, scale: number) {
+    const local = (e: PointerEvent) => {
+      const b = cv.getBoundingClientRect();
+      return canvasToImage(e.clientX - b.left, e.clientY - b.top, b.width, b.height, this.crop!.imgW, this.crop!.imgH);
+    };
+    cv.addEventListener('pointerdown', e => {
+      if (!this.crop) return;
+      cv.setPointerCapture(e.pointerId);
+      const p = local(e); this.crop.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; this.paintCropFromEvt(cv);
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!this.crop || !this.crop.drag || !(e.buttons & 1)) return;
+      const p = local(e); this.crop.drag.x1 = p.x; this.crop.drag.y1 = p.y; this.paintCropFromEvt(cv);
+    });
+    cv.addEventListener('pointerup', () => { if (this.crop && this.crop.drag) this.refresh(); });
+  }
+  paintCropFromEvt(cv: HTMLCanvasElement) {
+    const im = new Image();
+    im.onload = () => this.paintCropCanvas(cv, im, cv.width / Math.max(1, this.crop!.imgW));
+    im.src = this.texUrl(this.crop!.src);
+  }
+  applyGridSlice() {
+    const c = this.crop, m = this.model; if (!c) return;
+    const slices = gridSlices(c.imgW, c.imgH, c.tile);
+    if (!slices.length) return this.setStatus('That tile size does not fit this picture.', true);
+    m.push();
+    const ids = m.addSlices(c.src, c.name, slices);
+    if (ids.length) this.texId = ids[0];
+    this.crop = null; this.layer = 'paint'; this.tool = 'paint';
+    this.setStatus('Added ' + ids.length + ' tiles from "' + c.name + '".');
+    m.changed(false);
+  }
+  applyManualCrop() {
+    const c = this.crop, m = this.model; if (!c || !c.drag) return;
+    const r = manualRect(c.drag.x0, c.drag.y0, c.drag.x1, c.drag.y1, c.imgW, c.imgH);
+    if (!r) return;
+    m.push();
+    const id = m.nextTexId();
+    m.addTexture({ id, name: (c.name + ' tile').slice(0, 40), src: c.src, ...r });
+    this.texId = id;
+    this.setStatus('Added a ' + r.sw + '×' + r.sh + ' tile.');
+    m.changed(false);
+    // stay in crop so more tiles can be added
+    this.refresh();
   }
   async uploadTex() {
     const inp = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' }) as HTMLInputElement;
@@ -596,26 +762,43 @@ export class EditorUI {
         this.texId = id;
         await putStored({ id: 'map-' + id, name: d.name, src: d.src, added: Date.now() });
         this.layer = 'paint'; this.tool = 'paint';
-        this.setStatus('Added "' + d.name + '". Switch to the PAINT layer and stamp it.');
+        this.setStatus('Added "' + d.name + '". Slice it if it is a sheet, or paint with it as-is.');
         this.model.changed(false);
+        this.openCrop(d.src, d.name, id);
       } catch (e) { this.setStatus((e as Error).message, true); }
     };
     inp.click();
   }
   renderGunPanel() {
     const m = this.model, s = this.side, custom = m.guns();
-    s.appendChild(el('p', { class: 'hint', text: 'Edit a built-in gun or add your own. Stats travel with the map. Wonder weapons use spoof names (Ray Gum, Thunder Gunk…).' }));
-    const ids = [...new Set([...Object.keys(PRESET_GUNS), ...Object.keys(custom)])];
-    const sel = el('select', { onchange: (e: Event) => { (this as any)._gid = (e.target as HTMLSelectElement).value; this.refresh(); } }) as HTMLSelectElement;
-    for (const id of ids) sel.appendChild(el('option', { value: id, text: (custom[id] || PRESET_GUNS[id] || { name: id }).name + ' (' + id + ')' }));
+    s.appendChild(el('p', { class: 'hint', text: 'Add your own gun or edit a built-in one. Stats and the gun picture travel with the map, and show on wall buys and in your hands.' }));
+    s.appendChild(el('button', { class: 'go', id: 'ed-new-gun', text: 'Add a new custom gun', onclick: () => { m.push(); const id = m.addCustomGun(); (this as any)._gid = id; this.setStatus('New gun added. Name it, set its stats, and upload a picture.'); m.changed(false); } }));
+    const ids = [...new Set([...Object.keys(custom), ...Object.keys(PRESET_GUNS)])];
+    const sel = el('select', { id: 'ed-gun-sel', onchange: (e: Event) => { (this as any)._gid = (e.target as HTMLSelectElement).value; this.refresh(); } }) as HTMLSelectElement;
+    for (const id of ids) {
+      const d = custom[id] || PRESET_GUNS[id];
+      const customMark = custom[id] && !PRESET_GUNS[id] ? ' (custom)' : (custom[id] ? ' (edited)' : '');
+      sel.appendChild(el('option', { value: id, text: (d?.name || id) + customMark }));
+    }
     const gid = (this as any)._gid && ids.includes((this as any)._gid) ? (this as any)._gid : ids[0];
     sel.value = gid; (this as any)._gid = gid;
     s.appendChild(sel);
-    s.appendChild(el('div', {}, [
-      el('button', { text: 'New gun', onclick: () => { m.push(); const id = gunIdFromName('Custom gun', { ...PRESET_GUNS, ...custom }); m.setGun(id, blankGun('Custom gun')); (this as any)._gid = id; m.changed(false); } }),
-      el('button', { text: 'Duplicate', onclick: () => { const src = custom[gid] || PRESET_GUNS[gid]; if (!src) return; m.push(); const id = gunIdFromName(src.name + ' copy', { ...PRESET_GUNS, ...custom }); m.setGun(id, { ...JSON.parse(JSON.stringify(src)), name: src.name + ' copy' }); (this as any)._gid = id; m.changed(false); } })
-    ]));
     const d = custom[gid] || PRESET_GUNS[gid]; if (!d) return;
+    const prev = document.createElement('canvas'); prev.width = 96; prev.height = 64; prev.className = 'gun-preview'; prev.id = 'ed-gun-preview';
+    const px = prev.getContext('2d')!; px.fillStyle = '#1a201c'; px.fillRect(0, 0, 96, 64);
+    px.fillStyle = '#667'; px.font = '11px sans-serif'; px.textAlign = 'center';
+    if (d.sprite) {
+      const im = new Image();
+      im.onload = () => { px.imageSmoothingEnabled = false; px.clearRect(0, 0, 96, 64); px.fillStyle = '#1a201c'; px.fillRect(0, 0, 96, 64); const s = Math.min(88 / im.width, 56 / im.height); const w = im.width * s, h = im.height * s; px.drawImage(im, (96 - w) / 2, (64 - h) / 2, w, h); };
+      im.src = d.sprite;
+    } else { px.fillText('No picture yet', 48, 36); }
+    s.appendChild(prev);
+    s.appendChild(el('div', {}, [
+      el('button', { id: 'ed-upload-gun', text: 'Upload gun PNG', onclick: () => this.uploadGun(gid) }),
+      d.sprite ? el('button', { text: 'Remove picture', onclick: () => { m.push(); m.setGunSprite(gid, null); m.changed(false); } }) : null,
+      custom[gid] && !PRESET_GUNS[gid] ? el('button', { text: 'Delete gun', onclick: () => { if (!confirm('Delete this custom gun?')) return; m.push(); m.removeGun(gid); (this as any)._gid = Object.keys(m.guns())[0] || Object.keys(PRESET_GUNS)[0]; m.changed(false); } }) : null
+    ].filter(Boolean) as Node[]));
+    s.appendChild(el('button', { text: 'Duplicate', onclick: () => { const src = custom[gid] || PRESET_GUNS[gid]; if (!src) return; m.push(); const id = gunIdFromName(src.name + ' copy', { ...PRESET_GUNS, ...custom }); m.setGun(id, { ...JSON.parse(JSON.stringify(src)), name: src.name + ' copy' }); (this as any)._gid = id; m.changed(false); } }));
     const num = (key: string, label: string, step = 1) => {
       const inp = el('input', { type: 'number', step, value: (d as any)[key] ?? 0, onchange: (e: Event) => { m.push(); const cur = { ...(m.guns()[gid] || PRESET_GUNS[gid]) }; (cur as any)[key] = +(e.target as HTMLInputElement).value; m.setGun(gid, cur); m.changed(false); } });
       return el('label', {}, [label, inp]);
@@ -638,6 +821,21 @@ export class EditorUI {
     for (const o of ['semi', 'auto', 'burst']) { const opt = el('option', { value: o, text: o }) as HTMLOptionElement; if (d.mode === o) opt.selected = true; mode.appendChild(opt); }
     s.appendChild(el('label', {}, ['Fire mode', mode]));
     s.appendChild(el('p', { class: 'hint', text: 'Set a wall-buy price for shop guns. Box weight 0 keeps a gun out of the Mystery Box.' }));
+  }
+  async uploadGun(gid: string) {
+    const inp = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' }) as HTMLInputElement;
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      try {
+        const d = await fileToDataURL(f, 512);
+        this.model.push();
+        this.model.setGunSprite(gid, d.src);
+        await putStored({ id: 'gun-' + gid, name: d.name, src: d.src, added: Date.now() });
+        this.setStatus('Gun picture added. You will see it on wall buys and in your hands in TEST.');
+        this.model.changed(false);
+      } catch (e) { this.setStatus((e as Error).message, true); }
+    };
+    inp.click();
   }
   renderBoxPanel() {
     const m = this.model, s = this.side, b = m.box();
@@ -667,4 +865,56 @@ export class EditorUI {
     }
     s.appendChild(box);
   }
+
+  renderPropsPanel() {
+    const m = this.model, s = this.side;
+    s.appendChild(el('p', { class: 'hint', text: 'Tap the map to place a prop. Drag to move. Snap to the 1/8 grid, or turn snap off for free placement. Collision follows the preset (solid, low cover, or none); you can turn it off per item.' }));
+    s.appendChild(el('label', { class: 'fld' }, ['Snap to sub-grid', el('input', { type: 'checkbox', checked: this.propSnap ? 'checked' : false, onchange: (e: Event) => { this.propSnap = (e.target as HTMLInputElement).checked; } })]));
+    for (const g of PROP_GROUPS) {
+      s.appendChild(el('h4', { text: g.title }));
+      const grid = el('div', { class: 'tex-grid' });
+      for (const id of PROP_IDS) {
+        const d = PROP_DEFS[id]; if (d.group !== g.group) continue;
+        const cv = document.createElement('canvas'); cv.width = 48; cv.height = 32;
+        const x = cv.getContext('2d')!; x.fillStyle = '#' + d.color.toString(16).padStart(6, '0'); x.fillRect(4, 6, 40, 20);
+        const b = el('button', { class: this.propKind === id ? 'on' : '', onclick: () => { this.propKind = id; this.sideTab = 'props'; this.refresh(); } }, [cv, d.name]);
+        grid.appendChild(b);
+      }
+      s.appendChild(grid);
+    }
+    const sel = m.sel && m.sel.kind === 'prop' ? m.props()[m.sel.i] : null;
+    if (sel) {
+      const i = m.sel!.i, d = PROP_DEFS[sel.kind];
+      s.appendChild(el('h4', { text: 'Selected: ' + (d?.name || sel.kind) }));
+      s.appendChild(el('p', { class: 'hint', text: 'Cover preset: ' + propCoverOf(sel) + (sel.block === false ? ' (turned off)' : '') }));
+      s.appendChild(el('div', {}, [
+        el('button', { text: 'Rotate', onclick: () => { m.push(); m.rotateProp(i, Math.PI / 4); m.changed(false); } }),
+        el('button', { text: 'Bigger', onclick: () => { m.push(); m.scaleProp(i, 1.15); m.changed(false); } }),
+        el('button', { text: 'Smaller', onclick: () => { m.push(); m.scaleProp(i, 1/1.15); m.changed(false); } }),
+        el('button', { text: propCoverOf(sel) === 'none' ? 'Turn collision on' : 'Turn collision off', onclick: () => { m.push(); m.togglePropBlock(i); m.changed(false); } }),
+        el('button', { text: 'Delete', onclick: () => { m.push(); m.removeProp(i); m.changed(false); } })
+      ]));
+    }
+  }
+  async uploadEggSong() {
+    const inp = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/mp4,audio/x-m4a,.mp3,.ogg,.wav,.m4a' }) as HTMLInputElement;
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      if (f.size > 12_000_000) return this.setStatus('That song is too big (max about 12 MB).', true);
+      const reader = new FileReader();
+      reader.onerror = () => this.setStatus('Could not read that audio file.', true);
+      reader.onload = async () => {
+        const src = String(reader.result || '');
+        if (!src.startsWith('data:audio/') && !src.startsWith('data:application/octet-stream')) return this.setStatus('That does not look like an audio file.', true);
+        this.model.push();
+        this.model.setEgg({ song: src, songName: f.name.replace(/\.[^.]+$/, '').slice(0, 40) });
+        try { await putStored({ id: 'egg-song', name: f.name, src, added: Date.now() }); } catch { /* optional cache */ }
+        this.setStatus('Easter-egg song saved with the map.');
+        this.model.changed(false);
+      };
+      reader.readAsDataURL(f);
+    };
+    inp.click();
+  }
+
 }

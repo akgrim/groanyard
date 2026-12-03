@@ -15,3 +15,8 @@ export * from './box';
 export * from './rng';
 export * from './starter';
 export * from './keno';
+export * from './props';
+export * from './egg';
+export * from './power';
+export * from './traps';
+export * from './tele';

@@ -1,6 +1,6 @@
 {
   "_readme": "Art slots for Groanyard. Put a PNG in public/assets/ and set its \"file\". Leave file null to keep the placeholder. See ART_SPEC.md.",
-  "version": 2,
+  "version": 3,
   "sprites": {
     "player": {
       "file": "starter/player.png",
@@ -144,6 +144,24 @@
           "fps": 12
         }
       }
+    },
+    "fx_blood": {
+      "file": "starter/fx_blood.png",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "scale": 1
+    },
+    "fx_blood_decal": {
+      "file": "starter/fx_blood_decal.png",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "scale": 1
+    },
+    "props": {
+      "file": "starter/props.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 1
     }
   },
   "images": {
@@ -161,7 +179,8 @@
     "drop_boardblitz": "starter/drop_boardblitz.png",
     "fx_muzzle": "starter/fx_muzzle.png",
     "fx_spark": "starter/fx_spark.png",
-    "fx_goo": "starter/fx_goo.png"
+    "fx_goo": "starter/fx_goo.png",
+    "egg_meteor": "starter/egg_meteor.png"
   },
   "floorArt": {
     "_readme": "Optional background picture per built-in map floor (the editor stores its own pictures inside map files).",

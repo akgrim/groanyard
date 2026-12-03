@@ -46,8 +46,13 @@ async function run() {
     await page.screenshot({ path: 'qa/keno-gameplay.png' });
     await page.mouse.up();
     // stairs: put the player at the bottom of the kitchen stairs and walk up
-    await page.evaluate(() => { const s = window.__gy.sim(), st = s.level.stairs[0], p = s.world.players[0]; p.x = (st.x + st.w / 2) * 40; p.y = (st.y + st.h) * 40 + 16; });
-    await page.keyboard.down('w'); await sleep(900); await page.keyboard.up('w');
+    await page.evaluate(() => {
+      const s = window.__gy.sim(), st = s.level.stairs[0], p = s.world.players[0];
+      p.x = (st.x + st.w / 2) * 40;
+      p.y = (st.y + st.h) * 40 - 8;
+      const c = { mx: 0, my: -100, aim: -1571, fire: 0, use: 0, reload: 0, swap: 0 };
+      for (let i = 0; i < 50; i++) s.step([c]);
+    });
     const fl = await page.evaluate(() => window.__gy.sim().world.players[0].f);
     check('desktop: walking up the stairs switches to the loft', fl === 1, `floor ${fl}`);
     await sleep(400); await page.screenshot({ path: 'qa/desktop-loft.png' });

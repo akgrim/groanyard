@@ -86,3 +86,33 @@ Headshot damage uses each gun’s `head` multiplier when the shot is a headshot 
 ## Insta-kill
 
 While Insta-Kill is up, any damaging hit downs a zombie. Duration 30 seconds. (Same idea as the classic power-up.)
+
+
+## Power, Pack-a-Lunch and traps (Keno / Kino flow)
+
+Keno der Toten follows the well-known Kino der Toten *flow*, with spoof names and original art:
+
+- The lobby’s centre doors (the “theater curtain”) cannot be bought. They open when the power is turned on.
+- The power switch is on the stage (backstage), reached by buying the side halls (alley or lounge) and working around to the stage. An M16-class wall buy sits next to the switch, as on Kino.
+- After power: perk machines and electric traps that need power come on, Gas Gremlins (a Nova-crawler parody — original name and art) start mixing into regular rounds, and the Pack-a-Lunch teleporter can be linked.
+- Pack-a-Lunch is in a sealed projector room. Link the stage booth, then the lobby pad, then ride the booth. You have 30 seconds in the room (a gun still in the machine is lost). The booth cools down for 60 seconds and must be linked again. Cost is 5000. The upgrade itself takes 5 seconds.
+- Electric traps: 1000 points, need power, stay on about 25 seconds, then cool down about 60 seconds. They kill zombies in the doorway and down a player who walks through without Jugger-Nog (100 damage).
+
+Sources: community Kino der Toten walkthroughs and map guides (Pack-a-Punch teleporter steps, trap prices/times, power switch on the stage, crawlers after power). Trap duration/cooldown follow the commonly cited 25s / 60s window.
+
+## Power-up drop cycle (additions)
+
+- The same drop is not picked twice in a row.
+- Fire Sale only appears after the Mystery Box has moved at least once, and lasts 30 seconds. While it is up, any box spot costs 10 points.
+- Other drop rules (2% chance, 2000 × 1.14 points threshold, 4 per round, Carpenter if 5+ windows are broken, Max Ammo at the end of a dog round) are unchanged.
+
+## Known deviations from Black Ops 1 / Kino der Toten
+
+- No fire-pit trap in the lower hall, and no wall-mounted turrets (1500). Only the electric doorway traps are in.
+- The ride back from Pack-a-Lunch always returns to the lobby pad. Kino sometimes shows a short random “scream room” first; that is not simulated.
+- Fire Sale uses one box state, moved to the spot you buy from, rather than every location spinning independently at once.
+- First dog-round window is rounds 5–8 (the design brief), not the source-read 5–7.
+- Gas Gremlins crawl and leave a damage cloud; they do not use a full-screen gas blur or a unique “crawler-only” round.
+- The teleporter is a radius around the booth/pad, not a tight booth collision volume.
+- Traps are placed on the map (and in the editor) rather than being a countable “9 placeable traps” kit.
+- Quick Re-Vive is in the starting room and does not need power (as in Kino solo); other Keno perks that need power are marked on the machines.

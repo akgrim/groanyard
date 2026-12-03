@@ -94,5 +94,17 @@ async function stampPaint(x: CanvasRenderingContext2D, lv: Level, fi: number, s:
         if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub + 0.4, sub + 0.4);
       }
     }
+    // light, seeded overlays so repeated tiles don't look stamped
+    const h = ((cx * 73856093) ^ (cy * 19349663) ^ (fi * 83492791)) >>> 0;
+    if (h % 6 === 0) {
+      x.save();
+      x.globalAlpha = 0.12 + (h % 5) * 0.03;
+      x.fillStyle = (h % 2) ? '#1a1810' : '#2a2018';
+      const ox = (h % 7) - 3, oy = ((h >> 3) % 7) - 3;
+      x.beginPath();
+      x.ellipse(cx * k + k / 2 + ox, cy * k + k / 2 + oy, k * (0.2 + (h % 4) * 0.06), k * 0.12, (h % 10) * 0.3, 0, Math.PI * 2);
+      x.fill();
+      x.restore();
+    }
   }
 }

@@ -423,13 +423,50 @@ def circle(d, xy, r, fill, outline=None, w=2):
     d.ellipse([x-r, y-r, x+r, y+r], fill=fill, outline=outline, width=w if outline else 0)
 
 def draw_player(im, i, n):
-    d = ImageDraw.Draw(im); s = im.size[0]; cx, cy = s//2, s//2 + (i % 2)
-    # body
-    circle(d, (cx, cy), 18, (80, 170, 210, 255), (20, 50, 70, 255), 2)
-    # gun facing east
-    d.rectangle([cx+10, cy-3, cx+26, cy+3], fill=(40, 40, 40, 255))
-    # eyes
-    d.ellipse([cx+4, cy-6, cx+10, cy], fill=(20, 30, 40, 255))
+    """Top-down person facing east: head, shoulders, swinging arms and legs. No baked gun."""
+    d = ImageDraw.Draw(im); s = im.size[0]
+    down = i == 8
+    walk = 1 <= i <= 4
+    shoot = i == 5
+    reload = i in (6, 7)
+    ph = {1: 0, 2: 1, 3: 0, 4: -1}.get(i, 0)
+    bob = 1 if walk and i in (2, 4) else 0
+    cx, cy = s//2 - 2, s//2 + bob
+    skin, skinl = (224, 176, 137, 255), (90, 58, 40, 255)
+    shirt, shirtl = (61, 124, 174, 255), (29, 59, 80, 255)
+    pants, boot, hair = (42, 58, 74, 255), (26, 20, 16, 255), (43, 28, 20, 255)
+    def limb(x0,y0,x1,y1,w,col):
+        d.line([(x0,y0),(x1,y1)], fill=col, width=w)
+        d.ellipse([x1-w//3,y1-w//3,x1+w//3,y1+w//3], fill=col)
+    if down:
+        limb(cx-10, cy+2, cx-18, cy+10, 6, pants)
+        limb(cx+2, cy+4, cx+14, cy+10, 6, pants)
+        d.ellipse([cx-11, cy-6, cx+11, cy+8], fill=shirt, outline=shirtl, width=2)
+        limb(cx-8, cy-2, cx-16, cy-8, 4, skin)
+        limb(cx+8, cy, cx+16, cy-6, 4, skin)
+        circle(d, (cx+2, cy-6), 7, skin, skinl, 2)
+        d.ellipse([cx-5, cy-12, cx+9, cy-6], fill=hair)
+        return
+    # legs
+    hipx, hipy = cx-6, cy+2
+    limb(hipx, hipy, hipx-7, hipy+9, 6, pants); circle(d, (hipx-7, hipy+10), 3, boot)
+    limb(hipx, hipy, hipx-7, hipy-9, 6, pants); circle(d, (hipx-7, hipy-10), 3, boot)
+    # torso / shoulders
+    d.ellipse([cx-11, cy-9, cx+11, cy+9], fill=shirt, outline=shirtl, width=2)
+    # arms
+    larm, rarm, lf, rf = -ph*8, ph*8, -2, -2
+    if shoot: larm, rarm, lf, rf = 3, -3, 11, 13
+    if reload:
+        tug = 1 if i==7 else 0.4
+        larm, rarm, lf, rf = 4, -10*tug, 6, -4-4*tug
+    limb(cx+2, cy-9, cx+2+lf, cy-9+larm, 4, skin)
+    limb(cx+2, cy+9, cx+2+rf, cy+9+rarm, 4, skin)
+    # head (east)
+    hx, hy = cx+10, cy-1
+    circle(d, (hx, hy), 7, skin, skinl, 2)
+    d.ellipse([hx-6, hy-8, hx+6, hy-2], fill=hair)
+    d.ellipse([hx+2, hy-3, hx+5, hy], fill=(26,20,16,255))
+    d.ellipse([hx+2, hy+1, hx+5, hy+4], fill=(26,20,16,255))
 
 def draw_zombie(im, i, n, col=(90, 140, 70), line=(30, 50, 20), r=18):
     d = ImageDraw.Draw(im); s = im.size[0]; bob = (i % 2) * 2
@@ -593,6 +630,65 @@ def make_stations():
     items['fx_goo'] = im
     return items
 
+
+def make_blood_sheets():
+    # spray droplets
+    spray = new(16*8, 16, (0,0,0,0)); ds = ImageDraw.Draw(spray)
+    for i in range(8):
+        x0=i*16
+        ds.ellipse([x0+4, 4, x0+12, 14], fill=(140-i*8, 16, 16, 200-i*10))
+        ds.ellipse([x0+8, 2, x0+13, 8], fill=(90, 8, 8, 180))
+    save(spray, 'fx_blood')
+    save(spray, 'fx_blood', PACK)
+    # floor decals
+    dec = new(32*6, 32, (0,0,0,0)); dd = ImageDraw.Draw(dec)
+    for i in range(6):
+        x0=i*32
+        dd.ellipse([x0+2, 6, x0+30, 26], fill=(90, 10, 10, 140-i*10))
+        dd.ellipse([x0+8, 10, x0+20, 22], fill=(60, 6, 6, 120))
+    save(dec, 'fx_blood_decal')
+    save(dec, 'fx_blood_decal', PACK)
+    return ['fx_blood', 'fx_blood_decal']
+
+def make_prop_sheet():
+    # 32 tiles at 64px, left to right, matches PROP_DEFS tile order
+    names = ['table','chair','couch','bed','desk','shelf','bookcase','cabinet','counter','piano',
+             'crate_wood','barrel','sandbag','car','wreck','fence','lamp','tree','bush','rock','fridge',
+             'carpet','rug','blood_pool','debris','papers','puddle','glass','crack','grime','dirt_patch']
+    cols = 8
+    rows = (len(names)+cols-1)//cols
+    im = new(cols*64, rows*64, (0,0,0,0)); d=ImageDraw.Draw(im)
+    pal = {
+        'table':(107,79,51),'chair':(90,63,42),'couch':(74,58,90),'bed':(90,74,58),'desk':(92,64,48),
+        'shelf':(74,56,40),'bookcase':(58,42,28),'cabinet':(74,64,48),'counter':(106,90,72),'piano':(26,20,16),
+        'crate_wood':(122,90,50),'barrel':(90,64,48),'sandbag':(122,106,64),'car':(58,74,90),'wreck':(74,58,48),
+        'fence':(106,90,64),'lamp':(200,176,96),'tree':(42,90,40),'bush':(58,106,48),'rock':(106,106,96),'fridge':(200,200,192),
+        'carpet':(106,32,48),'rug':(74,48,64),'blood_pool':(90,16,16),'debris':(90,80,64),'papers':(232,224,200),
+        'puddle':(58,80,96),'glass':(192,208,216),'crack':(42,42,40),'grime':(58,56,40),'dirt_patch':(74,58,40)
+    }
+    for i,name in enumerate(names):
+        x,y = (i%cols)*64, (i//cols)*64
+        col = pal[name]+(255,)
+        if name in ('carpet','rug','blood_pool','debris','papers','puddle','glass','crack','grime','dirt_patch'):
+            d.ellipse([x+6,y+12,x+58,y+52], fill=col)
+        elif name=='barrel':
+            d.ellipse([x+16,y+12,x+48,y+52], fill=col, outline=(20,20,20,255), width=2)
+        elif name=='lamp':
+            d.ellipse([x+22,y+16,x+42,y+48], fill=col, outline=(40,30,10,255), width=2)
+        else:
+            d.rounded_rectangle([x+8,y+14,x+56,y+50], 4, fill=col, outline=(20,20,20,255), width=2)
+    save(im, 'props')
+    save(im, 'props', PACK)
+    return names
+
+def make_meteor():
+    im = new(48, 48, (0,0,0,0)); d=ImageDraw.Draw(im)
+    d.polygon([(10,28),(18,12),(34,10),(42,22),(36,38),(16,40)], fill=(90,80,50,255), outline=(40,30,16,255))
+    d.ellipse([18,16,30,28], fill=(180,230,90,230))
+    d.ellipse([22,20,28,26], fill=(240,255,180,255))
+    save(im, 'egg_meteor')
+    save(im, 'egg_meteor', PACK)
+
 def main():
     # fix a couple of floor lambdas that return tuples — they still mutate `im`, fine
     floor_tiles = sheet(floor_list, 8, 'floors')
@@ -613,6 +709,7 @@ def main():
         save(im, k)
         # also in pack folder for the library preview
         save(im, k, PACK)
+    make_blood_sheets(); make_prop_sheet(); make_meteor()
 
     index = {
         'pack': 'Starter Pack',
@@ -646,8 +743,17 @@ def main():
     for k in man['images']:
         if k.startswith('_'): continue
         if k in props or k in ('station_gun','station_perk','station_power','station_bench','station_crate','door_closed','window_board',
-            'drop_fullclip','drop_twicenice','drop_bigboom','drop_onetap','drop_boardblitz','fx_muzzle','fx_spark','fx_goo'):
+            'drop_fullclip','drop_twicenice','drop_bigboom','drop_onetap','drop_boardblitz','fx_muzzle','fx_spark','fx_goo','fx_blood','fx_blood_decal','egg_meteor'):
             man['images'][k] = f'starter/{k}.png'
+
+    if 'fx_blood' not in man.get('sprites', {}):
+        man.setdefault('sprites', {})
+        man['sprites']['fx_blood'] = {'file': 'starter/fx_blood.png', 'frameWidth': 16, 'frameHeight': 16, 'scale': 1}
+        man['sprites']['fx_blood_decal'] = {'file': 'starter/fx_blood_decal.png', 'frameWidth': 32, 'frameHeight': 32, 'scale': 1}
+        man['sprites']['props'] = {'file': 'starter/props.png', 'frameWidth': 64, 'frameHeight': 64, 'scale': 1}
+    man.setdefault('images', {})
+    man['images']['egg_meteor'] = 'starter/egg_meteor.png'
+    # fx_blood* stay in sprites only (same key cannot also be an image)
     man_path.write_text(json.dumps(man, indent=2) + '\n')
     print('updated manifest', man['version'])
 

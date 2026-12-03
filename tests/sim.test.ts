@@ -131,7 +131,7 @@ describe('gameplay rules', () => {
     const rp = at('perk', 'rapidpulse'); press(rp); expect(p.perks.rapidpulse).toBeUndefined(); // needs power
     press(at('power')); expect(w.power).toBe(true);
     press(rp); expect(p.perks.rapidpulse).toBe(1);
-    press(at('bench')); for (let t = 0; t < 100; t++) sim.step([EMPTY_CMD]);
+    press(at('bench')); for (let t = 0; t < 200; t++) sim.step([EMPTY_CMD]);
     expect(p.weapons[p.cur].up).toBe(true);
   });
   it('Second Wind gets you back up once; without it the game ends', () => {

@@ -1,16 +1,21 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
 import * as AU from './audio';
 import { Hud } from './hud';
+import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass } from './gunArt';
+import { bloodPlan, decalCap } from './blood';
+import { PROP_DEFS, MapProp, propSize, propCoverOf } from '../sim/props';
+import * as Egg from '../sim/egg';
+import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
-export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean } }
+export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -20,9 +25,13 @@ export class GameScene extends Phaser.Scene {
   doorObjs: { imgs: Phaser.GameObjects.Image[]; f: number; id: number }[] = [];
   zSprites = new Map<number, Phaser.GameObjects.Sprite>();
   pSprites: Phaser.GameObjects.Sprite[] = [];
+  heldGuns: Phaser.GameObjects.Image[] = [];
   dropSprites = new Map<number, Phaser.GameObjects.Image>();
   dyn!: Phaser.GameObjects.Graphics; fxg!: Phaser.GameObjects.Graphics; decals!: Phaser.GameObjects.Graphics;
-  parts: Part[] = []; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number }[] = [];
+  parts: Part[] = []; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number; life?: number; max?: number }[] = [];
+  propImgs: { im: Phaser.GameObjects.Image; f: number }[] = [];
+  eggImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
+  gore = true;
   lighting = new Lighting(); lightImg!: Phaser.GameObjects.Image; lightKey = 'lightmap';
   camX = 0; camY = 0; shake = 0; paused = false; over = false; viewFloor = 0;
   debug = /[?&]debug/.test(location.search); lastHash = ''; fps = 0;
@@ -36,6 +45,7 @@ export class GameScene extends Phaser.Scene {
     const d = this.init0;
     this.level = d.level; this.sim = Sim.create(d.level, d.seed, 1);
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
+    this.gore = d.settings.gore !== false;
     this.prev.clear(); this.zSprites.clear(); this.dropSprites.clear(); this.parts = []; this.flashes = []; this.splats = []; this.acc = 0; this.over = false; this.paused = false;
     // floors
     this.floorImgs = d.floors.map((cv, i) => {
@@ -52,9 +62,14 @@ export class GameScene extends Phaser.Scene {
       const label = this.add.text(s.x, s.y - 22 - (s.cx % 2) * 12, this.stationLabel(s.id), { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#f4f0e0', backgroundColor: 'rgba(0,0,0,0.45)', padding: { x: 3, y: 1 } }).setOrigin(0.5, 1).setDepth(6).setResolution(2);
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });
+    this.ensurePropTex(); ensureHoldTextures(this, this.sim.level.guns).then(() => this.applyGunArt());
+    this.spawnProps();
+    this.spawnEggs();
+    this.spawnLogicFX();
     this.dyn = this.add.graphics().setDepth(3);
     this.fxg = this.add.graphics().setDepth(5);
     this.pSprites = this.sim.world.players.map(() => this.add.sprite(0, 0, 'player').setDepth(4.5));
+    this.heldGuns = this.sim.world.players.map(() => this.add.image(0, 0, 'station_gun').setDepth(4.6).setVisible(false).setDisplaySize(20, 20));
     // lighting overlay (screen space)
     this.makeLightTexture();
     // input + hud
@@ -89,6 +104,14 @@ export class GameScene extends Phaser.Scene {
     // show about 15 cells on the short side of a phone, more on a big screen
     this.cameras.main.setZoom(Math.max(0.55, Math.min(2.2, Math.min(w, h) / (Math.min(w, h) < 600 ? 560 : 760))));
     this.makeLightTexture(); this.fitLight();
+  }
+
+  applyGunArt() {
+    for (const s of this.stationObjs) {
+      const st = this.level.stations[s.id];
+      if (!st || st.kind !== 'gun' || !hasGunTex(this, st.ref)) continue;
+      s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(28, 28);
+    }
   }
 
   stationLabel(id: number): string {
@@ -140,8 +163,15 @@ export class GameScene extends Phaser.Scene {
       const f = e.f ?? this.viewFloor;
       switch (e.type) {
         case 'shot': AU.play('shot', e.s); this.flashes.push({ x: e.x!, y: e.y!, f, r: 190, power: 0.95, life: 0.07, max: 0.07 }); break;
-        case 'hit': AU.play('hit'); this.burst(e.x!, e.y!, f, 3, 0xfff2c0, 110, 2); break;
-        case 'kill': AU.play('kill'); this.burst(e.x!, e.y!, f, e.s === 'brute' ? 12 : 7, e.s === 'skitter' ? 0xb070e0 : 0x7ee04a, 140, 3.5); this.splats.push({ x: e.x!, y: e.y!, f, r: e.s === 'brute' ? 20 : 12, c: e.s === 'skitter' ? 0x5a2c7a : 0x3f6f22 }); if (this.splats.length > 90) this.splats.shift(); break;
+        case 'hit': {
+          const head = !!((e.p || 0) & 1), kill = !!((e.p || 0) & 2);
+          AU.play('hit', head ? 'head' : undefined);
+          this.bloodAt(e.x!, e.y!, f, e.a, head, kill);
+          if (!this.gore) this.burst(e.x!, e.y!, f, 3, 0xfff2c0, 110, 2);
+          break;
+        }
+        case 'kill': AU.play('kill', e.p ? 'head' : undefined); if (!this.gore) { this.burst(e.x!, e.y!, f, e.s === 'brute' ? 12 : 7, e.s === 'gremlin' ? 0xb8d050 : (e.s === 'skitter' ? 0xb070e0 : 0x7ee04a), 140, 3.5); } break;
+        case 'knife': AU.play('knife'); break;
         case 'tear': AU.play('tear'); this.burst(e.x!, e.y!, f, 4, 0xb8864e, 90, 3); break;
         case 'board': AU.play('board'); break;
         case 'impact': this.burst(e.x!, e.y!, f, 2, 0xcfd6dc, 80, 2); break;
@@ -149,15 +179,26 @@ export class GameScene extends Phaser.Scene {
         case 'bigboom': this.cameras.main.flash(250, 255, 240, 200); break;
         case 'hurt': AU.play('hurt'); this.shake = Math.max(this.shake, 5); this.cameras.main.flash(120, 120, 0, 0); break;
         case 'banner': { const [t, s, c] = (e.s || '').split('|'); this.hud.banner(t, s, c); break; }
-        case 'round': AU.play('round'); break;
-        case 'roundEnd': AU.play('roundEnd'); break;
+        case 'round': AU.play('round', e.s); break;
+        case 'roundEnd': AU.play('roundEnd', e.s); break;
         case 'power': AU.play('power'); break;
         case 'buy': case 'perk': AU.play('buy'); break;
         case 'deny': AU.play('deny'); break;
-        case 'power-up': AU.play('pickup'); break;
-        case 'reload': AU.play('reload'); break;
+        case 'power-up': AU.play('power-up', e.s); break;
+        case 'reload': AU.play('reload', e.s); break;
         case 'groan': AU.play('groan'); break;
-        case 'gameover': this.over = true; { const p = this.sim.world.players[0]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
+        case 'drop': AU.play('drop', e.s); break;
+        case 'door': AU.play('door'); break;
+        case 'crate': AU.play('crate', e.s); break;
+        case 'bench': AU.play('bench'); break;
+        case 'upgraded': AU.play('upgraded'); break;
+        case 'egg': AU.play('egg', e.s); break;
+        case 'eggSong': AU.play('eggSong'); AU.playEggSong(this.level.egg?.song, this.level.egg?.volume ?? 0.6); break;
+        case 'swipe': AU.play('swipe'); break;
+        case 'trap': AU.play('trap', e.s); if (e.s === 'start' || e.s === 'zap' || e.s === 'zap_player') this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 160, power: 0.7, life: 0.12, max: 0.12 }); break;
+        case 'tele': AU.play('tele', e.s); break;
+        case 'gas': AU.play('gas'); break;
+        case 'gameover': AU.play('gameover'); this.over = true; { const p = this.sim.world.players[0]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
       }
     }
   }
@@ -167,6 +208,63 @@ export class GameScene extends Phaser.Scene {
       this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.35 + Math.random() * 0.3, max: 0.6, color, size: size * (0.6 + Math.random() * 0.6), f, drag: 0.9 });
     }
     if (this.parts.length > 400) this.parts.splice(0, this.parts.length - 400);
+  }
+  bloodAt(x: number, y: number, f: number, ang: number | undefined, head: boolean, kill: boolean) {
+    const plan = bloodPlan({ gore: this.gore, head, kill });
+    if (!plan) return;
+    const a0 = ang ?? Math.random() * Math.PI * 2;
+    for (let i = 0; i < plan.particles; i++) {
+      const a = a0 + (Math.random() - 0.5) * plan.cone, s = plan.speed * (0.4 + Math.random() * 0.8);
+      const col = plan.colors[i % plan.colors.length];
+      this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.28 + Math.random() * 0.25, max: 0.55, color: col, size: plan.size * (0.6 + Math.random() * 0.6), f, drag: 0.88 });
+    }
+    this.splats.push({ x: x + Math.cos(a0) * 4, y: y + Math.sin(a0) * 4, f, r: plan.decalR, c: plan.colors[0], life: 6, max: 6 });
+    const cap = decalCap(this.init0.settings.quality);
+    while (this.splats.length > cap) this.splats.shift();
+  }
+  ensurePropTex() {
+    for (const [id, d] of Object.entries(PROP_DEFS)) {
+      const key = 'prop:' + id;
+      if (this.textures.exists(key)) continue;
+      const g = this.make.graphics({}, false);
+      const w = 48, h = 32;
+      g.fillStyle(d.color, d.group === 'overlay' || d.group === 'decor' ? 0.8 : 1);
+      if (d.group === 'decor' || d.group === 'overlay') g.fillEllipse(w/2, h/2, w * 0.9, h * 0.7);
+      else g.fillRoundedRect(2, 4, w - 4, h - 8, 3);
+      g.lineStyle(1, 0x111111, 0.8).strokeRoundedRect(2, 4, w - 4, h - 8, 3);
+      g.generateTexture(key, w, h); g.destroy();
+    }
+    if (!this.textures.exists('egg_meteor')) {
+      const g = this.make.graphics({}, false);
+      g.fillStyle(0x6a5a3a, 1).fillCircle(12, 12, 10);
+      g.fillStyle(0xb8e070, 0.9).fillCircle(12, 12, 4);
+      g.lineStyle(2, 0xd8ff90, 0.8).strokeCircle(12, 12, 11);
+      g.generateTexture('egg_meteor', 24, 24); g.destroy();
+    }
+  }
+  spawnProps() {
+    for (const im of this.propImgs) im.im.destroy();
+    this.propImgs = [];
+    this.level.map.floors.forEach((f, fi) => {
+      for (const p of f.props || []) {
+        const d = PROP_DEFS[p.kind]; if (!d) continue;
+        const { w, h, rot } = propSize(p);
+        const depth = (d.group === 'decor' || d.group === 'overlay') ? 0.6 : 2.2;
+        const im = this.add.image(p.x, p.y, 'prop:' + p.kind).setDepth(depth).setDisplaySize(w, h).setRotation(rot);
+        if (d.group === 'overlay') im.setAlpha(0.55);
+        else if (d.group === 'decor') im.setAlpha(0.9);
+        this.propImgs.push({ im, f: fi });
+      }
+    });
+  }
+  spawnEggs() {
+    for (const e of this.eggImgs) { e.im.destroy(); e.glow.destroy(); }
+    this.eggImgs = [];
+    for (const e of this.level.eggs) {
+      const glow = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.3).setDisplaySize(34, 34).setAlpha(0.35).setTint(0xc8ff80);
+      const im = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.4).setDisplaySize(18, 18);
+      this.eggImgs.push({ im, glow, id: e.id, f: e.f });
+    }
   }
 
   // ---------- drawing ----------
@@ -211,7 +309,13 @@ export class GameScene extends Phaser.Scene {
     }
     // decals
     this.decals.clear();
-    for (const s of this.splats) if (s.f === pf) this.decals.fillStyle(s.c, 0.6).fillCircle(s.x, s.y, s.r);
+    for (let i = this.splats.length - 1; i >= 0; i--) {
+      const s = this.splats[i];
+      if (s.life != null && s.max) { s.life -= dt; if (s.life <= 0) { this.splats.splice(i, 1); continue; } }
+      if (s.f !== pf) continue;
+      const a = s.life != null && s.max ? 0.7 * (s.life / s.max) : 0.6;
+      this.decals.fillStyle(s.c, a).fillCircle(s.x, s.y, s.r);
+    }
     // drops
     const seenDrops = new Set<number>();
     for (const d of w.drops) {
@@ -231,7 +335,7 @@ export class GameScene extends Phaser.Scene {
       const q = this.lerpPos(z.id, z.x, z.y);
       sp.setVisible(z.f === pf).setPosition(q.x, q.y).setRotation(z.ang);
       this.animate(sp, key, z.swipe > 0 ? 'attack' : z.state === 'tear' ? 'tear' : 'walk', z);
-      if (z.hitT > 0) sp.setTintFill(0xffffff); else sp.clearTint();
+      if (z.hitT > 0) { if (this.gore) sp.setTint(0xff3a3a); else sp.setTintFill(0xffffff); } else sp.clearTint();
     }
     for (const [id, sp] of this.zSprites) if (!seen.has(id)) { sp.destroy(); this.zSprites.delete(id); this.prev.delete(id); }
     // players
@@ -240,16 +344,44 @@ export class GameScene extends Phaser.Scene {
       sp.setVisible(pl.f === pf && !pl.out).setPosition(q.x, q.y).setRotation(pl.ang).setScale(spriteScale('player'));
       sp.setAlpha(pl.downed ? 0.45 : pl.inv > 0 && Math.floor(w.time * 10) % 2 === 0 ? 0.5 : 1);
       this.animate(sp, 'player', pl.downed ? 'down' : pl.firedT > 0 ? 'shoot' : pl.reloadT > 0 ? 'reload' : pl.moving ? 'walk' : 'idle', null);
+      const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
+      const show = !!(id && pl.f === pf && !pl.out && !pl.downed);
+      if (held) {
+        held.setVisible(show);
+        if (show && id) {
+          const def = this.sim.level.guns[id] || WEAPONS[id];
+          const key = holdKeyFor(this, id, def);
+          if (held.texture.key !== key && this.textures.exists(key)) held.setTexture(key);
+          const pose = heldPose(pl.ang, gunClass(id, def), pl.firedT, pl.reloadT);
+          held.setPosition(q.x + pose.hx, q.y + pose.hy).setRotation(pose.rot).setDisplaySize(pose.w, pose.h);
+        }
+      }
     });
+    for (const p of this.propImgs) p.im.setVisible(p.f === pf);
+    for (const e of this.eggImgs) {
+      const st = w.eggs.find(q => q.id === e.id);
+      const vis = e.f === pf;
+      const pulse = 0.35 + 0.25 * Math.sin(w.time * (st && st.on ? 8 : 4));
+      e.im.setVisible(vis).setAlpha(st && st.on ? 1 : 0.9);
+      e.glow.setVisible(vis).setAlpha(st && st.on ? 0.7 : pulse).setScale(st && st.hold ? 1.2 + st.hold : (st && st.on ? 1.3 : 1));
+    }
     // bullets, muzzle flashes, particles
     const fx = this.fxg; fx.clear();
     for (const b of w.bullets) if (b.f === pf) { fx.lineStyle(b.up ? 3 : 2, b.up ? 0xc58bff : 0xffe27a, 1); fx.lineBetween(b.x, b.y, b.x - b.vx * 0.018, b.y - b.vy * 0.018); }
-    for (const pl of w.players) if (pl.firedT > 0 && pl.f === pf) { const mx = pl.x + Math.cos(pl.ang) * 24, my = pl.y + Math.sin(pl.ang) * 24; fx.fillStyle(0xfff0b0, 0.9).fillCircle(mx, my, 7); fx.fillStyle(0xffffff, 1).fillCircle(mx, my, 3); }
+    w.players.forEach((pl, i) => {
+      if (pl.firedT <= 0 || pl.f !== pf || pl.out) return;
+      const ws = pl.weapons[pl.cur], id = ws && ws.id, def = id && (this.sim.level.guns[id] || WEAPONS[id]);
+      const q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
+      const pose = heldPose(pl.ang, gunClass(id || 'm1911', def || null), pl.firedT, pl.reloadT);
+      const mx = q.x + pose.bx, my = q.y + pose.by;
+      fx.fillStyle(0xfff0b0, 0.9).fillCircle(mx, my, 7); fx.fillStyle(0xffffff, 1).fillCircle(mx, my, 3);
+    });
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const q = this.parts[i]; q.life -= dt; if (q.life <= 0) { this.parts.splice(i, 1); continue; }
       q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.pow(q.drag, dt * 30); q.vy *= Math.pow(q.drag, dt * 30);
       if (q.f === pf) fx.fillStyle(q.color, Math.min(1, q.life / q.max + 0.2)).fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
     }
+    this.drawTrapsGasTele(fx, w, pf);
     // aim line for touch players (helps without a cursor)
     if (this.input2.usingTouch && this.input2.sticks.aim) { fx.lineStyle(1, 0xffffff, 0.25); fx.lineBetween(pp.x, pp.y, pp.x + Math.cos(p.ang) * 160, pp.y + Math.sin(p.ang) * 160); }
     if (this.input2.autoShoot && p.f === pf && !p.out) {
@@ -260,6 +392,55 @@ export class GameScene extends Phaser.Scene {
     this.hud.update(this.sim, this.sim.prompt(p), this.input2);
     this.updateTouchSticks();
     if (this.debug) this.drawDebug();
+  }
+
+
+  spawnLogicFX() {
+    const lv = this.level;
+    for (const tr of lv.traps) {
+      const c = trapCenter(tr);
+      const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(22, 22);
+      (im as any)._trapF = tr.f;
+    }
+    if (lv.telePad) this.add.image(lv.telePad.x, lv.telePad.y, 'station_pad').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.telePad.f);
+    if (lv.teleStage) this.add.image(lv.teleStage.x, lv.teleStage.y, 'station_tel').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.teleStage.f);
+  }
+
+  drawTrapsGasTele(fx: Phaser.GameObjects.Graphics, w: any, pf: number) {
+    const lv = this.level, t = w.time;
+    for (let i = 0; i < lv.traps.length; i++) {
+      const tr = lv.traps[i], st = w.traps[i]; if (tr.f !== pf) continue;
+      const cells = trapCells(tr);
+      if (st && st.on) {
+        for (let k = 0; k < cells.length - 1; k++) {
+          const a = cells[k], b = cells[k + 1];
+          const ax = (a[0] + 0.5) * C, ay = (a[1] + 0.5) * C, bx = (b[0] + 0.5) * C, by = (b[1] + 0.5) * C;
+          const jx = (Math.sin(t * 40 + k * 3) * 5), jy = (Math.cos(t * 37 + k) * 5);
+          fx.lineStyle(3, 0xb8f0ff, 0.85); fx.lineBetween(ax, ay, bx + jx, by + jy);
+          fx.lineStyle(1.5, 0xffffff, 0.9); fx.lineBetween(ax + jy, ay + jx, bx, by);
+        }
+        for (const [cx, cy] of cells) {
+          fx.fillStyle(0x9fdfff, 0.25 + 0.2 * Math.sin(t * 20 + cx)).fillRect(cx * C, cy * C, C, C);
+        }
+      } else {
+        const c = trapCenter(tr);
+        const dim = !w.power || (st && st.cd > 0);
+        fx.fillStyle(dim ? 0x3a4a55 : 0x7ec8e8, dim ? 0.35 : 0.55).fillCircle(c.x, c.y, 7);
+      }
+    }
+    for (const g of w.gases || []) if (g.f === pf) {
+      const a = Math.max(0.12, g.t / 6);
+      fx.fillStyle(0xb8d050, a * 0.45).fillCircle(g.x, g.y, g.r);
+      fx.fillStyle(0xd8f070, a * 0.25).fillCircle(g.x + Math.sin(t * 3) * 6, g.y, g.r * 0.65);
+    }
+    const pulse = 0.4 + 0.3 * Math.sin(t * 4);
+    const drawSpot = (s: any, color: number, on: boolean) => {
+      if (!s || s.f !== pf) return;
+      fx.lineStyle(2, color, on ? pulse : 0.3); fx.strokeCircle(s.x, s.y, TELE_RADIUS * 0.45);
+      fx.fillStyle(color, on ? 0.2 : 0.08).fillCircle(s.x, s.y, 16);
+    };
+    drawSpot(lv.telePad, 0x6aa0c8, w.tele && (w.tele.phase === 'await_pad' || w.tele.phase === 'ready' || w.inPap));
+    drawSpot(lv.teleStage, 0xc8a0e8, w.tele && (w.tele.phase === 'ready' || w.tele.phase === 'idle') && w.power);
   }
 
   animate(sp: Phaser.GameObjects.Sprite, key: string, action: string, z: Zombie | null) {

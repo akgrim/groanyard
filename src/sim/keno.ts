@@ -1,17 +1,20 @@
-/* Keno der Toten — the default big map. Every mechanic shows up: two floors, buyable
-   doors, debris, windows, wall buys, four perk machines, power, Pack-a-Lunch, several
-   Mystery Box spots, stairs, an open training loop, and dog-friendly yards. */
+/* Keno der Toten — the default big map, laid out like a Kino der Toten spoof: start in
+   the lobby, buy the side halls to reach the stage power switch, power opens the theater
+   curtain and the Pack-a-Lunch teleporter, Gas Gremlins join the horde, and electric
+   traps sit in the doorways. Dog rounds, four perks, box spots, and a training loop too. */
 import { CODE, DEFAULT_LEGEND, Dir, GMap, MapFloor, MapObject, MapStairs } from './map';
 import { SUB, subLen } from './subgrid';
 import { STARTER_TEXTURES, TEX } from './starter';
 import { defaultBox } from './box';
+import { MapProp, cellProp } from './props';
+import { defaultEgg } from './egg';
 import { PERKS, UPGRADE_COST, CRATE_COST, WEAPONS } from './data';
 
 interface Room { x0: number; y0: number; x1: number; y1: number; floor?: number; wall?: string }
 interface FloorSpec {
   name: string;
   rooms: Room[];
-  doors?: { name: string; cost: number; tiles: [number, number][] }[];
+  doors?: { name: string; cost: number; tiles: [number, number][]; power?: boolean }[];
   windows?: { x: number; y: number; dir: Dir }[];
   obstacles?: [number, number][];
   stairs?: MapStairs[];
@@ -39,7 +42,7 @@ function buildFloor(s: FloorSpec): MapFloor {
   for (const [x, y] of s.obstacles || []) set(x, y, CODE.wall);
   const f: MapFloor = { name: s.name, cols: COLS, rows: ROWS, bg: null, bgStyle: 'placeholder', cells, windows: [], doors: [], stairs: s.stairs || [], objects: s.objects || [] };
   for (const w of s.windows || []) { set(w.x, w.y, CODE.window); f.windows.push({ cells: [[w.x, w.y]], dir: w.dir }); }
-  for (const d of s.doors || []) { d.tiles.forEach(([x, y]) => set(x, y, CODE.door)); f.doors.push({ cells: d.tiles, cost: d.cost, name: d.name }); }
+  for (const d of s.doors || []) { d.tiles.forEach(([x, y]) => set(x, y, CODE.door)); f.doors.push({ cells: d.tiles, cost: d.cost, name: d.name, ...(d.power ? { power: true as const } : {}) }); }
   for (const st of f.stairs) for (let y = st.y; y < st.y + st.h; y++) for (let x = st.x; x < st.x + st.w; x++) set(x, y, CODE.stairs);
   // paint
   const paint = new Uint16Array(subLen(COLS, ROWS));
@@ -78,15 +81,11 @@ export function kenoMap(): GMap {
   const fountain: [number, number][] = [];
   for (let y = 14; y <= 20; y++) for (let x = 34; x <= 46; x++) {
     const edge = x === 34 || x === 46 || y === 14 || y === 20;
-    if (edge) fountain.push([x, y]);
+    const secret = y === 20 && x >= 39 && x <= 41; // hidden gap into the fountain
+    if (edge && !secret) fountain.push([x, y]);
   }
   // a few pillars as chokepoint flavour
   const pillars: [number, number][] = [[24, 16], [24, 20], [54, 16], [54, 20], [40, 17]];
-  // alley crates / debris piles (solid)
-  const alleyJunk: [number, number][] = [[10, 36], [11, 36], [18, 44], [22, 32]];
-  // lounge furniture
-  const loungeJunk: [number, number][] = [[58, 36], [59, 36], [58, 37], [66, 42], [67, 42]];
-
   const gun = (x: number, y: number, weapon: string): MapObject => {
     const d = WEAPONS[weapon]; return { t: 'gun', x, y, weapon, cost: d?.cost || 1000, ammo: Math.ceil((d?.cost || 1000) / 2) };
   };
@@ -97,7 +96,7 @@ export function kenoMap(): GMap {
   const ground = buildFloor({
     name: 'Stalls',
     rooms: [spawn, foyer, court, power, alley, lounge, back],
-    obstacles: [...fountain, ...pillars, ...alleyJunk, ...loungeJunk],
+    obstacles: [...fountain, ...pillars],
     windows: [
       // spawn — two windows, as requested
       { x: 35, y: 52, dir: 's' }, { x: 36, y: 52, dir: 's' },
@@ -116,12 +115,16 @@ export function kenoMap(): GMap {
       { x: 68, y: 7, dir: 'n' }, { x: 74, y: 14, dir: 'e' }, { x: 74, y: 22, dir: 'e' }
     ],
     doors: [
-      { name: 'Foyer doors', cost: 750, tiles: [[38, 40], [39, 40], [40, 40], [41, 40]] },
-      { name: 'Courtyard gates', cost: 1250, tiles: [[38, 28], [39, 28], [40, 28], [41, 28]] },
+      { name: 'Theater curtain', cost: 0, power: true, tiles: [[38, 40], [39, 40], [40, 40], [41, 40]] },
+      { name: 'Courtyard gates', cost: 1250, tiles: [[38, 27], [39, 27], [40, 27], [41, 27], [38, 28], [39, 28], [40, 28], [41, 28]] },
+      { name: 'Alley door', cost: 750, tiles: [[29, 44], [29, 45], [29, 46]] },
+      { name: 'Lounge door', cost: 750, tiles: [[51, 44], [51, 45], [51, 46]] },
       { name: 'Side alley', cost: 1000, tiles: [[29, 33], [29, 34], [29, 35]] },
-      { name: 'Lounge doors', cost: 1000, tiles: [[51, 33], [51, 34], [51, 35]] },
+      { name: 'Lounge hall', cost: 1000, tiles: [[51, 33], [51, 34], [51, 35]] },
+      { name: 'Alley to theater', cost: 1250, tiles: [[18, 27], [19, 27], [20, 27], [18, 28], [19, 28], [20, 28]] },
+      { name: 'Dressing passage', cost: 1250, tiles: [[54, 27], [55, 27], [56, 27], [54, 28], [55, 28], [56, 28]] },
       { name: 'Boiler debris', cost: 1500, tiles: [[15, 16], [15, 17], [15, 18]] },
-      { name: 'Backstage debris', cost: 1500, tiles: [[66, 28], [67, 28], [68, 28]] },
+      { name: 'Backstage debris', cost: 1500, tiles: [[66, 27], [67, 27], [68, 27], [66, 28], [67, 28], [68, 28]] },
       { name: 'Service passage', cost: 1750, tiles: [[62, 16], [62, 17], [62, 18]] }
     ],
     stairs: [stairs],
@@ -137,9 +140,15 @@ export function kenoMap(): GMap {
       perk(54, 48, 'quickhands', false),
       perk(66, 12, 'ironhide', true),
       perk(70, 12, 'rapidpulse', true),
-      { t: 'power', x: 10, y: 18, cost: 0 },
+      { t: 'power', x: 70, y: 16, cost: 0 },
+      { t: 'tel', x: 66, y: 14 },
+      { t: 'pad', x: 37, y: 46 },
       gun(20, 10, 'mp5k'),
-      gun(70, 48, 'ak74u')
+      gun(70, 20, 'm16'),
+      gun(70, 48, 'ak74u'),
+      { t: 'trap', x: 38, y: 40, dir: 'e', span: 4, cost: 1000 },
+      { t: 'trap', x: 29, y: 33, dir: 's', span: 3, cost: 1000 },
+      { t: 'trap', x: 51, y: 33, dir: 's', span: 3, cost: 1000 }
     ],
     paint: [
       { room: spawn, tex: 'carpet_red' },
@@ -170,15 +179,13 @@ export function kenoMap(): GMap {
       { x: 24, y: 41, dir: 's' }, { x: 40, y: 41, dir: 's' }, { x: 56, y: 41, dir: 's' },
       { x: 74, y: 20, dir: 'e' }, { x: 74, y: 28, dir: 'e' }
     ],
-    doors: [
-      { name: 'Pack-a-Lunch door', cost: 1750, tiles: [[61, 20], [61, 21], [61, 22]] }
-    ],
+    doors: [],
     stairs: [upStairs],
     objects: [
       { t: 'crate', x: 40, y: 16 },
       { t: 'bench', x: 68, y: 22, cost: UPGRADE_COST, power: true },
       gun(24, 12, 'commando'),
-      gun(56, 12, 'm16')
+      { t: 'trap', x: 38, y: 32, dir: 'e', span: 4, cost: 1000 }
     ],
     paint: [
       { room: hall, tex: 'carpet_red' },
@@ -195,10 +202,98 @@ export function kenoMap(): GMap {
     setU(cell[0] + dx, cell[1] + dy, CODE.walk); setU(cell[0] + dx * 2, cell[1] + dy * 2, CODE.walk);
   }
 
+  ground.props = dressGround();
+  upper.props = dressUpper();
+  // Meteor-wright rocks: fountain secret, boiler nook, upper hall behind a keno table
+  ground.objects.push({ t: 'egg', x: 42, y: 17 }, { t: 'egg', x: 8, y: 12 });
+  upper.objects.push({ t: 'egg', x: 34, y: 22 });
+
   return {
     format: 'groanyard-map', version: 1, name: 'Keno der Toten', cellPx: 40, legend: { ...DEFAULT_LEGEND },
     floors: [ground, upper], builtin: true,
     textures: STARTER_TEXTURES,
-    box: { ...defaultBox(), cost: CRATE_COST }
+    box: { ...defaultBox(), cost: CRATE_COST },
+    egg: { ...defaultEgg(), need: 3 },
+    power: { consequence: 'gremlin' }
   };
+}
+
+const P = (kind: string, x: number, y: number, rot = 0, scale = 1): MapProp => cellProp(kind, x, y, rot, scale);
+
+function dressGround(): MapProp[] {
+  const a: MapProp[] = [];
+  const many = (kind: string, spots: [number, number, number?, number?][]) => {
+    for (const [x, y, r, s] of spots) a.push(P(kind, x, y, r || 0, s || 1));
+  };
+  // spawn room — keep the centre and window-front clear
+  many('carpet', [[35, 48], [45, 48]]);
+  many('chair', [[33, 43], [47, 43, Math.PI]]);
+  many('desk', [[36, 42]]);
+  many('papers', [[37, 44], [44, 49]]);
+  many('lamp', [[31, 42], [49, 42]]);
+  // foyer
+  many('rug', [[40, 34]]);
+  many('piano', [[32, 31]]);
+  many('chair', [[33, 33], [47, 36, 0.4]]);
+  many('lamp', [[31, 38], [49, 31]]);
+  many('crack', [[35, 36], [44, 32]]);
+  // courtyard / training loop — decorate edges, leave the ring around the fountain open
+  many('bush', [[18, 10], [20, 24], [58, 10], [59, 24], [26, 9], [52, 9]]);
+  many('rock', [[22, 25], [60, 22], [17, 18]]);
+  many('lamp', [[28, 12], [50, 12], [28, 24], [50, 24]]);
+  many('sandbag', [[26, 18, Math.PI / 2], [52, 18, Math.PI / 2]]);
+  many('grime', [[30, 16], [48, 22], [20, 20]]);
+  many('dirt_patch', [[18, 22], [60, 14]]);
+  many('puddle', [[36, 18]]); // inside fountain, flavour
+  // power / boiler
+  many('barrel', [[7, 12], [8, 14], [13, 24], [7, 24]]);
+  many('crate_wood', [[13, 12], [12, 24]]);
+  many('shelf', [[7, 20, Math.PI / 2]]);
+  many('debris', [[8, 22], [13, 20]]);
+  // alley
+  many('barrel', [[8, 32], [10, 36], [18, 44], [22, 32], [8, 48]]);
+  many('crate_wood', [[11, 36], [12, 37], [20, 33], [24, 48]]);
+  many('fence', [[8, 30], [16, 50, 0, 1.1]]);
+  many('debris', [[14, 40], [22, 46], [9, 44]]);
+  many('wreck', [[16, 36, 0.2]]);
+  many('glass', [[18, 38]]);
+  // lounge
+  many('couch', [[58, 32], [70, 46, Math.PI]]);
+  many('chair', [[60, 36], [64, 36, 0.3], [70, 32]]);
+  many('table', [[62, 35]]);
+  many('bookcase', [[72, 32], [72, 40]]);
+  many('rug', [[64, 40]]);
+  many('fridge', [[54, 31]]);
+  many('lamp', [[54, 36], [72, 48]]);
+  many('papers', [[63, 37], [68, 44]]);
+  // backstage
+  many('cabinet', [[64, 10], [72, 10]]);
+  many('shelf', [[64, 22, Math.PI / 2]]);
+  many('crate_wood', [[70, 24], [65, 24]]);
+  many('debris', [[72, 22], [64, 20]]);
+  many('grime', [[66, 18], [72, 12]]);
+  return a;
+}
+
+function dressUpper(): MapProp[] {
+  const a: MapProp[] = [];
+  const many = (kind: string, spots: [number, number, number?, number?][]) => {
+    for (const [x, y, r, s] of spots) a.push(P(kind, x, y, r || 0, s || 1));
+  };
+  // hall — around (not on) the keno table islands, leave the loop clear
+  many('carpet', [[26, 16], [54, 16], [40, 34]]);
+  many('chair', [[28, 18], [33, 18], [47, 18], [52, 18], [30, 30], [48, 30]]);
+  many('table', [[26, 22], [52, 22]]);
+  many('lamp', [[22, 12], [58, 12], [22, 38], [58, 38]]);
+  many('bookcase', [[22, 20], [22, 28]]);
+  many('piano', [[40, 12]]);
+  many('papers', [[32, 16], [46, 16], [36, 36]]);
+  many('crack', [[28, 26], [50, 26], [40, 18]]);
+  many('grime', [[24, 34], [54, 34]]);
+  // Pack-a-Lunch room
+  many('cabinet', [[64, 16], [72, 16], [64, 30]]);
+  many('barrel', [[72, 30], [70, 16]]);
+  many('counter', [[68, 28]]);
+  many('debris', [[66, 18], [72, 26]]);
+  return a;
 }

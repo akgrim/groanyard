@@ -77,7 +77,7 @@ async function run() {
     await page.evaluate(() => { const sel = [...document.querySelectorAll('#ed-side select')][0]; sel.value = 'buzzline'; sel.dispatchEvent(new Event('change')); });
     const gun = await page.evaluate(() => window.__ed.model.floor().objects.find(o => o.t === 'gun'));
     check('property sheet: weapon change updates price and ammo price', gun.weapon === 'buzzline' && gun.cost > 0 && gun.ammo === Math.ceil(gun.cost / 2), `${gun.weapon} $${gun.cost} ammo $${gun.ammo}`);
-    for (const [name, cx, cy] of [['Tonic machine', 8, 4], ['Power switch', 14, 11], ['Lucky Locker spot', 10, 11], ['Overclocker', 19, 11], ['Zombie spawn point', 0, 0]]) { await clickText(page, name, '#ed-side'); p = await cellXY(page, cx, cy); await page.mouse.click(p.x, p.y); }
+    for (const [name, cx, cy] of [['Perk machine', 8, 4], ['Power switch', 14, 11], ['Mystery Box spot', 10, 11], ['Pack-a-Lunch', 19, 11], ['Zombie spawn point', 0, 0]]) { await clickText(page, name, '#ed-side'); p = await cellXY(page, cx, cy); await page.mouse.click(p.x, p.y); }
     // select the window and set its direction from the property sheet
     await clickText(page, 'Select'); p = await cellXY(page, 2, 7); await page.mouse.click(p.x, p.y);
     await clickText(page, '↓ S', '#ed-side');
@@ -127,6 +127,37 @@ async function run() {
     check('floors: switching to floor 2 works', (await st(page)).fi === 1);
     await page.screenshot({ path: 'qa/editor-desktop-floor2.png' });
     await page.select('#ed-floor', '0');
+    // custom gun PNG + texture sheet crop
+    await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'guns'; ed.refresh(); });
+    await sleep(200);
+    check('guns tab: Upload gun PNG and Add a new custom gun are present', !!(await page.$('#ed-upload-gun')) && !!(await page.$('#ed-new-gun')));
+    const gunRound = await page.evaluate(() => {
+      const ed = window.__ed, m = ed.model;
+      m.push();
+      const id = m.addCustomGun('Smoke iron');
+      m.setGunSprite(id, 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+      ed._gid = id; ed.refresh();
+      const json = JSON.parse(m.toJSON());
+      return { id, hasSprite: !!(json.guns && json.guns[id] && json.guns[id].sprite), preview: !!document.getElementById('ed-gun-preview') };
+    });
+    check('guns: custom gun with PNG exports on the map', gunRound.hasSprite && gunRound.preview, gunRound.id);
+    await page.evaluate(() => {
+      const ed = window.__ed, m = ed.model;
+      const c = document.createElement('canvas'); c.width = 128; c.height = 64;
+      const x = c.getContext('2d'); x.fillStyle = '#385'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#853'; x.fillRect(64, 0, 64, 64);
+      const src = c.toDataURL('image/png');
+      m.push();
+      const id = m.nextTexId();
+      m.addTexture({ id, name: 'Smoke sheet', src, sx: 0, sy: 0, sw: 128, sh: 64 });
+      ed.openCrop(src, 'Smoke sheet', id);
+    });
+    await page.waitForSelector('#ed-crop-canvas', { timeout: 8000 });
+    await page.evaluate(() => { window.__ed.crop.tile = 64; window.__ed.refresh(); });
+    await sleep(200);
+    check('textures: crop picker shows grid slice controls', !!(await page.$('#ed-slice-grid')) && !!(await page.$('#ed-crop-canvas')));
+    await clickText(page, 'Slice into tiles', '#ed-side');
+    const sliced = await page.evaluate(() => window.__ed.model.textures().filter(t => /^Smoke sheet /.test(t.name)).length);
+    check('textures: grid slice adds tiles from the sheet', sliced === 2, String(sliced));
     // exports
     await page.click('#ed-export'); await clickText(page, 'Download colour template'); await clickText(page, "Download this floor's collision PNG");
     for (let i = 0; i < 40 && readdirSync(DL).filter(f => !f.endsWith('.crdownload')).length < 3; i++) await sleep(150);

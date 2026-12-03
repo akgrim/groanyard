@@ -1,0 +1,848 @@
+{
+  "version": 1,
+  "format": "ogg+mp3",
+  "sampleRate": 44100,
+  "readme": "Placeholder sounds, uniquely synthesized per ID. Prefer .ogg, fall back to .mp3. Replace a file with the same name to use your own recording. See SOUNDS.md.",
+  "sounds": {
+    "ui_click": {
+      "file": "ui_click",
+      "channels": "mono",
+      "when": "Menu and editor buttons",
+      "lengthMs": 80
+    },
+    "ui_deny": {
+      "file": "ui_deny",
+      "channels": "mono",
+      "when": "Invalid buy or blocked action",
+      "lengthMs": 180
+    },
+    "ui_pause": {
+      "file": "ui_pause",
+      "channels": "mono",
+      "when": "Pause menu opens",
+      "lengthMs": 150
+    },
+    "ui_back": {
+      "file": "ui_back",
+      "channels": "mono",
+      "when": "Leaving a menu or returning to the editor",
+      "lengthMs": 120
+    },
+    "sfx_round_start": {
+      "file": "sfx_round_start",
+      "channels": "mono",
+      "when": "A regular round begins",
+      "lengthMs": 1100
+    },
+    "sfx_round_end": {
+      "file": "sfx_round_end",
+      "channels": "mono",
+      "when": "The last zombie of a regular round dies",
+      "lengthMs": 800
+    },
+    "sfx_dog_round_start": {
+      "file": "sfx_dog_round_start",
+      "channels": "mono",
+      "when": "A dog / hellhound round begins",
+      "lengthMs": 1400
+    },
+    "sfx_dog_round_end": {
+      "file": "sfx_dog_round_end",
+      "channels": "mono",
+      "when": "The last dog of a dog round dies (before Max Ammo)",
+      "lengthMs": 900
+    },
+    "sfx_game_over": {
+      "file": "sfx_game_over",
+      "channels": "mono",
+      "when": "All players are down and the game ends",
+      "lengthMs": 1600
+    },
+    "sfx_player_hurt": {
+      "file": "sfx_player_hurt",
+      "channels": "mono",
+      "when": "The player takes damage",
+      "lengthMs": 200
+    },
+    "sfx_player_down": {
+      "file": "sfx_player_down",
+      "channels": "mono",
+      "when": "The player is downed",
+      "lengthMs": 600
+    },
+    "sfx_player_revive": {
+      "file": "sfx_player_revive",
+      "channels": "mono",
+      "when": "A downed player is revived",
+      "lengthMs": 500
+    },
+    "sfx_player_knife": {
+      "file": "sfx_player_knife",
+      "channels": "mono",
+      "when": "Melee / knife hit",
+      "lengthMs": 160
+    },
+    "sfx_zombie_hit": {
+      "file": "sfx_zombie_hit",
+      "channels": "mono",
+      "when": "A bullet hits a zombie body",
+      "lengthMs": 80
+    },
+    "sfx_zombie_hit_head": {
+      "file": "sfx_zombie_hit_head",
+      "channels": "mono",
+      "when": "A bullet hits a zombie head",
+      "lengthMs": 100
+    },
+    "sfx_zombie_kill": {
+      "file": "sfx_zombie_kill",
+      "channels": "mono",
+      "when": "A zombie dies (body shot / knife)",
+      "lengthMs": 220
+    },
+    "sfx_zombie_kill_head": {
+      "file": "sfx_zombie_kill_head",
+      "channels": "mono",
+      "when": "A zombie dies to a headshot",
+      "lengthMs": 260
+    },
+    "sfx_bullet_impact_wall": {
+      "file": "sfx_bullet_impact_wall",
+      "channels": "mono",
+      "when": "A bullet hits a wall or solid prop",
+      "lengthMs": 100
+    },
+    "sfx_explode": {
+      "file": "sfx_explode",
+      "channels": "mono",
+      "when": "An explosive weapon detonates",
+      "lengthMs": 450
+    },
+    "sfx_explode_big": {
+      "file": "sfx_explode_big",
+      "channels": "mono",
+      "when": "A Big Boom (nuke) power-up detonates",
+      "lengthMs": 700
+    },
+    "sfx_zombie_groan_1": {
+      "file": "sfx_zombie_groan_1",
+      "channels": "mono",
+      "when": "A walker or brute groan (variant 1)",
+      "lengthMs": 750
+    },
+    "sfx_zombie_groan_2": {
+      "file": "sfx_zombie_groan_2",
+      "channels": "mono",
+      "when": "A walker or brute groan (variant 2)",
+      "lengthMs": 800
+    },
+    "sfx_zombie_groan_3": {
+      "file": "sfx_zombie_groan_3",
+      "channels": "mono",
+      "when": "A walker or brute groan (variant 3)",
+      "lengthMs": 850
+    },
+    "sfx_zombie_groan_4": {
+      "file": "sfx_zombie_groan_4",
+      "channels": "mono",
+      "when": "A walker or brute groan (variant 4)",
+      "lengthMs": 900
+    },
+    "sfx_zombie_tear": {
+      "file": "sfx_zombie_tear",
+      "channels": "mono",
+      "when": "A zombie tears a window board",
+      "lengthMs": 200
+    },
+    "sfx_zombie_attack": {
+      "file": "sfx_zombie_attack",
+      "channels": "mono",
+      "when": "A zombie swipe hits or winds up",
+      "lengthMs": 220
+    },
+    "sfx_zombie_enter": {
+      "file": "sfx_zombie_enter",
+      "channels": "mono",
+      "when": "A zombie climbs in through a window",
+      "lengthMs": 300
+    },
+    "sfx_dog_bark_1": {
+      "file": "sfx_dog_bark_1",
+      "channels": "mono",
+      "when": "A dog barks (variant 1)",
+      "lengthMs": 320
+    },
+    "sfx_dog_bark_2": {
+      "file": "sfx_dog_bark_2",
+      "channels": "mono",
+      "when": "A dog barks (variant 2)",
+      "lengthMs": 380
+    },
+    "sfx_dog_attack": {
+      "file": "sfx_dog_attack",
+      "channels": "mono",
+      "when": "A dog leap / bite",
+      "lengthMs": 240
+    },
+    "sfx_window_board": {
+      "file": "sfx_window_board",
+      "channels": "mono",
+      "when": "The player nails a board onto a window",
+      "lengthMs": 120
+    },
+    "sfx_door_open": {
+      "file": "sfx_door_open",
+      "channels": "mono",
+      "when": "A buyable door or debris is cleared",
+      "lengthMs": 350
+    },
+    "sfx_buy": {
+      "file": "sfx_buy",
+      "channels": "mono",
+      "when": "Spending points on a door, wall gun, or machine",
+      "lengthMs": 200
+    },
+    "sfx_ammo_buy": {
+      "file": "sfx_ammo_buy",
+      "channels": "mono",
+      "when": "Buying ammo for a carried wall gun",
+      "lengthMs": 180
+    },
+    "sfx_power_on": {
+      "file": "sfx_power_on",
+      "channels": "mono",
+      "when": "The power switch is flipped",
+      "lengthMs": 700
+    },
+    "sfx_perk_ironhide_jingle": {
+      "file": "sfx_perk_ironhide_jingle",
+      "channels": "mono",
+      "when": "Buying the Ironhide perk machine",
+      "lengthMs": 1100
+    },
+    "sfx_perk_quickhands_jingle": {
+      "file": "sfx_perk_quickhands_jingle",
+      "channels": "mono",
+      "when": "Buying the Quick Hands perk machine",
+      "lengthMs": 1000
+    },
+    "sfx_perk_rapidpulse_jingle": {
+      "file": "sfx_perk_rapidpulse_jingle",
+      "channels": "mono",
+      "when": "Buying the Rapid Pulse perk machine",
+      "lengthMs": 1050
+    },
+    "sfx_perk_secondwind_jingle": {
+      "file": "sfx_perk_secondwind_jingle",
+      "channels": "mono",
+      "when": "Buying the Second Wind perk machine",
+      "lengthMs": 1150
+    },
+    "sfx_box_open": {
+      "file": "sfx_box_open",
+      "channels": "mono",
+      "when": "Paying to spin the Mystery Box",
+      "lengthMs": 250
+    },
+    "sfx_box_spin": {
+      "file": "sfx_box_spin",
+      "channels": "mono",
+      "when": "The Mystery Box is cycling guns",
+      "lengthMs": 400
+    },
+    "sfx_box_ready": {
+      "file": "sfx_box_ready",
+      "channels": "mono",
+      "when": "The Mystery Box presents a gun to take",
+      "lengthMs": 300
+    },
+    "sfx_teddy_laugh": {
+      "file": "sfx_teddy_laugh",
+      "channels": "mono",
+      "when": "The teddy bear appears and steals the box",
+      "lengthMs": 700
+    },
+    "sfx_box_move": {
+      "file": "sfx_box_move",
+      "channels": "mono",
+      "when": "The Mystery Box lands at a new location",
+      "lengthMs": 400
+    },
+    "sfx_pap_start": {
+      "file": "sfx_pap_start",
+      "channels": "mono",
+      "when": "Starting a Pack-a-Lunch upgrade",
+      "lengthMs": 350
+    },
+    "sfx_pap_done": {
+      "file": "sfx_pap_done",
+      "channels": "mono",
+      "when": "Pack-a-Lunch finishes and returns the gun",
+      "lengthMs": 500
+    },
+    "sfx_powerup_spawn": {
+      "file": "sfx_powerup_spawn",
+      "channels": "mono",
+      "when": "A power-up drop appears",
+      "lengthMs": 300
+    },
+    "sfx_powerup_fullclip": {
+      "file": "sfx_powerup_fullclip",
+      "channels": "mono",
+      "when": "Picking up Full Clip (max ammo)",
+      "lengthMs": 700
+    },
+    "sfx_powerup_twicenice": {
+      "file": "sfx_powerup_twicenice",
+      "channels": "mono",
+      "when": "Picking up Twice as Nice (double points)",
+      "lengthMs": 650
+    },
+    "sfx_powerup_bigboom": {
+      "file": "sfx_powerup_bigboom",
+      "channels": "mono",
+      "when": "Picking up Big Boom (nuke)",
+      "lengthMs": 800
+    },
+    "sfx_powerup_onetap": {
+      "file": "sfx_powerup_onetap",
+      "channels": "mono",
+      "when": "Picking up One-Tap (insta-kill)",
+      "lengthMs": 650
+    },
+    "sfx_powerup_boardblitz": {
+      "file": "sfx_powerup_boardblitz",
+      "channels": "mono",
+      "when": "Picking up Board Blitz (carpenter)",
+      "lengthMs": 650
+    },
+    "sfx_powerup_firesale": {
+      "file": "sfx_powerup_firesale",
+      "channels": "mono",
+      "when": "Picking up Fire Sale (cheap Mystery Box)",
+      "lengthMs": 700
+    },
+    "sfx_trap_buy": {
+      "file": "sfx_trap_buy",
+      "channels": "mono",
+      "when": "Buying an electric trap (switch click + hum start)",
+      "lengthMs": 250
+    },
+    "sfx_trap_start": {
+      "file": "sfx_trap_start",
+      "channels": "mono",
+      "when": "An electric trap turns on",
+      "lengthMs": 450
+    },
+    "sfx_trap_zap": {
+      "file": "sfx_trap_zap",
+      "channels": "mono",
+      "when": "The electric trap kills a zombie",
+      "lengthMs": 220
+    },
+    "sfx_trap_zap_player": {
+      "file": "sfx_trap_zap_player",
+      "channels": "mono",
+      "when": "The electric trap shocks the player",
+      "lengthMs": 350
+    },
+    "sfx_trap_end": {
+      "file": "sfx_trap_end",
+      "channels": "mono",
+      "when": "An electric trap shuts off",
+      "lengthMs": 300
+    },
+    "sfx_trap_ready": {
+      "file": "sfx_trap_ready",
+      "channels": "mono",
+      "when": "An electric trap finishes its cooldown",
+      "lengthMs": 280
+    },
+    "sfx_tele_link": {
+      "file": "sfx_tele_link",
+      "channels": "mono",
+      "when": "Starting a teleporter link at the stage booth",
+      "lengthMs": 500
+    },
+    "sfx_tele_ready": {
+      "file": "sfx_tele_ready",
+      "channels": "mono",
+      "when": "The lobby pad finishes the teleporter link",
+      "lengthMs": 450
+    },
+    "sfx_tele_use": {
+      "file": "sfx_tele_use",
+      "channels": "mono",
+      "when": "Riding the teleporter to Pack-a-Lunch",
+      "lengthMs": 700
+    },
+    "sfx_tele_return": {
+      "file": "sfx_tele_return",
+      "channels": "mono",
+      "when": "The 30-second Pack-a-Lunch visit ends; players return",
+      "lengthMs": 550
+    },
+    "sfx_tele_cool": {
+      "file": "sfx_tele_cool",
+      "channels": "mono",
+      "when": "The teleporter finishes cooling down",
+      "lengthMs": 300
+    },
+    "sfx_gremlin_gas": {
+      "file": "sfx_gremlin_gas",
+      "channels": "mono",
+      "when": "A Gas Gremlin dies and leaves a poison cloud",
+      "lengthMs": 550
+    },
+    "sfx_zombie_gremlin_groan": {
+      "file": "sfx_zombie_gremlin_groan",
+      "channels": "mono",
+      "when": "A Gas Gremlin calls / crawls",
+      "lengthMs": 550
+    },
+    "sfx_egg_hum": {
+      "file": "sfx_egg_hum",
+      "channels": "mono",
+      "when": "Holding USE on a Meteor-wright rock",
+      "lengthMs": 500
+    },
+    "sfx_egg_activate": {
+      "file": "sfx_egg_activate",
+      "channels": "mono",
+      "when": "A Meteor-wright rock finishes activating",
+      "lengthMs": 450
+    },
+    "sfx_egg_complete": {
+      "file": "sfx_egg_complete",
+      "channels": "mono",
+      "when": "All Meteor-wright rocks are found (before the song)",
+      "lengthMs": 900
+    },
+    "mus_egg_placeholder": {
+      "file": "mus_egg_placeholder",
+      "channels": "stereo",
+      "when": "Default song after every Meteor-wright is found (no uploaded track)",
+      "lengthMs": 10000
+    },
+    "sfx_gun_m1911_fire": {
+      "file": "sfx_gun_m1911_fire",
+      "channels": "mono",
+      "when": "Firing the m1911",
+      "lengthMs": 147
+    },
+    "sfx_gun_m1911_reload": {
+      "file": "sfx_gun_m1911_reload",
+      "channels": "mono",
+      "when": "Reloading the m1911",
+      "lengthMs": 396
+    },
+    "sfx_gun_python_fire": {
+      "file": "sfx_gun_python_fire",
+      "channels": "mono",
+      "when": "Firing the python",
+      "lengthMs": 157
+    },
+    "sfx_gun_python_reload": {
+      "file": "sfx_gun_python_reload",
+      "channels": "mono",
+      "when": "Reloading the python",
+      "lengthMs": 405
+    },
+    "sfx_gun_cz75_fire": {
+      "file": "sfx_gun_cz75_fire",
+      "channels": "mono",
+      "when": "Firing the cz75",
+      "lengthMs": 177
+    },
+    "sfx_gun_cz75_reload": {
+      "file": "sfx_gun_cz75_reload",
+      "channels": "mono",
+      "when": "Reloading the cz75",
+      "lengthMs": 349
+    },
+    "sfx_gun_m14_fire": {
+      "file": "sfx_gun_m14_fire",
+      "channels": "mono",
+      "when": "Firing the m14",
+      "lengthMs": 213
+    },
+    "sfx_gun_m14_reload": {
+      "file": "sfx_gun_m14_reload",
+      "channels": "mono",
+      "when": "Reloading the m14",
+      "lengthMs": 380
+    },
+    "sfx_gun_m16_fire": {
+      "file": "sfx_gun_m16_fire",
+      "channels": "mono",
+      "when": "Firing the m16",
+      "lengthMs": 198
+    },
+    "sfx_gun_m16_reload": {
+      "file": "sfx_gun_m16_reload",
+      "channels": "mono",
+      "when": "Reloading the m16",
+      "lengthMs": 261
+    },
+    "sfx_gun_commando_fire": {
+      "file": "sfx_gun_commando_fire",
+      "channels": "mono",
+      "when": "Firing the commando",
+      "lengthMs": 215
+    },
+    "sfx_gun_commando_reload": {
+      "file": "sfx_gun_commando_reload",
+      "channels": "mono",
+      "when": "Reloading the commando",
+      "lengthMs": 423
+    },
+    "sfx_gun_famas_fire": {
+      "file": "sfx_gun_famas_fire",
+      "channels": "mono",
+      "when": "Firing the famas",
+      "lengthMs": 185
+    },
+    "sfx_gun_famas_reload": {
+      "file": "sfx_gun_famas_reload",
+      "channels": "mono",
+      "when": "Reloading the famas",
+      "lengthMs": 380
+    },
+    "sfx_gun_aug_fire": {
+      "file": "sfx_gun_aug_fire",
+      "channels": "mono",
+      "when": "Firing the aug",
+      "lengthMs": 198
+    },
+    "sfx_gun_aug_reload": {
+      "file": "sfx_gun_aug_reload",
+      "channels": "mono",
+      "when": "Reloading the aug",
+      "lengthMs": 350
+    },
+    "sfx_gun_galil_fire": {
+      "file": "sfx_gun_galil_fire",
+      "channels": "mono",
+      "when": "Firing the galil",
+      "lengthMs": 207
+    },
+    "sfx_gun_galil_reload": {
+      "file": "sfx_gun_galil_reload",
+      "channels": "mono",
+      "when": "Reloading the galil",
+      "lengthMs": 422
+    },
+    "sfx_gun_fnfal_fire": {
+      "file": "sfx_gun_fnfal_fire",
+      "channels": "mono",
+      "when": "Firing the fnfal",
+      "lengthMs": 220
+    },
+    "sfx_gun_fnfal_reload": {
+      "file": "sfx_gun_fnfal_reload",
+      "channels": "mono",
+      "when": "Reloading the fnfal",
+      "lengthMs": 288
+    },
+    "sfx_gun_g11_fire": {
+      "file": "sfx_gun_g11_fire",
+      "channels": "mono",
+      "when": "Firing the g11",
+      "lengthMs": 194
+    },
+    "sfx_gun_g11_reload": {
+      "file": "sfx_gun_g11_reload",
+      "channels": "mono",
+      "when": "Reloading the g11",
+      "lengthMs": 231
+    },
+    "sfx_gun_enfield_fire": {
+      "file": "sfx_gun_enfield_fire",
+      "channels": "mono",
+      "when": "Firing the enfield",
+      "lengthMs": 205
+    },
+    "sfx_gun_enfield_reload": {
+      "file": "sfx_gun_enfield_reload",
+      "channels": "mono",
+      "when": "Reloading the enfield",
+      "lengthMs": 364
+    },
+    "sfx_gun_mp5k_fire": {
+      "file": "sfx_gun_mp5k_fire",
+      "channels": "mono",
+      "when": "Firing the mp5k",
+      "lengthMs": 120
+    },
+    "sfx_gun_mp5k_reload": {
+      "file": "sfx_gun_mp5k_reload",
+      "channels": "mono",
+      "when": "Reloading the mp5k",
+      "lengthMs": 373
+    },
+    "sfx_gun_ak74u_fire": {
+      "file": "sfx_gun_ak74u_fire",
+      "channels": "mono",
+      "when": "Firing the ak74u",
+      "lengthMs": 115
+    },
+    "sfx_gun_ak74u_reload": {
+      "file": "sfx_gun_ak74u_reload",
+      "channels": "mono",
+      "when": "Reloading the ak74u",
+      "lengthMs": 396
+    },
+    "sfx_gun_mpl_fire": {
+      "file": "sfx_gun_mpl_fire",
+      "channels": "mono",
+      "when": "Firing the mpl",
+      "lengthMs": 100
+    },
+    "sfx_gun_mpl_reload": {
+      "file": "sfx_gun_mpl_reload",
+      "channels": "mono",
+      "when": "Reloading the mpl",
+      "lengthMs": 284
+    },
+    "sfx_gun_pm63_fire": {
+      "file": "sfx_gun_pm63_fire",
+      "channels": "mono",
+      "when": "Firing the pm63",
+      "lengthMs": 105
+    },
+    "sfx_gun_pm63_reload": {
+      "file": "sfx_gun_pm63_reload",
+      "channels": "mono",
+      "when": "Reloading the pm63",
+      "lengthMs": 329
+    },
+    "sfx_gun_spectre_fire": {
+      "file": "sfx_gun_spectre_fire",
+      "channels": "mono",
+      "when": "Firing the spectre",
+      "lengthMs": 115
+    },
+    "sfx_gun_spectre_reload": {
+      "file": "sfx_gun_spectre_reload",
+      "channels": "mono",
+      "when": "Reloading the spectre",
+      "lengthMs": 302
+    },
+    "sfx_gun_kiparis_fire": {
+      "file": "sfx_gun_kiparis_fire",
+      "channels": "mono",
+      "when": "Firing the kiparis",
+      "lengthMs": 111
+    },
+    "sfx_gun_kiparis_reload": {
+      "file": "sfx_gun_kiparis_reload",
+      "channels": "mono",
+      "when": "Reloading the kiparis",
+      "lengthMs": 247
+    },
+    "sfx_gun_olympia_fire": {
+      "file": "sfx_gun_olympia_fire",
+      "channels": "mono",
+      "when": "Firing the olympia",
+      "lengthMs": 266
+    },
+    "sfx_gun_olympia_reload": {
+      "file": "sfx_gun_olympia_reload",
+      "channels": "mono",
+      "when": "Reloading the olympia",
+      "lengthMs": 326
+    },
+    "sfx_gun_stakeout_fire": {
+      "file": "sfx_gun_stakeout_fire",
+      "channels": "mono",
+      "when": "Firing the stakeout",
+      "lengthMs": 291
+    },
+    "sfx_gun_stakeout_reload": {
+      "file": "sfx_gun_stakeout_reload",
+      "channels": "mono",
+      "when": "Reloading the stakeout",
+      "lengthMs": 332
+    },
+    "sfx_gun_spas12_fire": {
+      "file": "sfx_gun_spas12_fire",
+      "channels": "mono",
+      "when": "Firing the spas12",
+      "lengthMs": 279
+    },
+    "sfx_gun_spas12_reload": {
+      "file": "sfx_gun_spas12_reload",
+      "channels": "mono",
+      "when": "Reloading the spas12",
+      "lengthMs": 429
+    },
+    "sfx_gun_hs10_fire": {
+      "file": "sfx_gun_hs10_fire",
+      "channels": "mono",
+      "when": "Firing the hs10",
+      "lengthMs": 279
+    },
+    "sfx_gun_hs10_reload": {
+      "file": "sfx_gun_hs10_reload",
+      "channels": "mono",
+      "when": "Reloading the hs10",
+      "lengthMs": 227
+    },
+    "sfx_gun_hk21_fire": {
+      "file": "sfx_gun_hk21_fire",
+      "channels": "mono",
+      "when": "Firing the hk21",
+      "lengthMs": 229
+    },
+    "sfx_gun_hk21_reload": {
+      "file": "sfx_gun_hk21_reload",
+      "channels": "mono",
+      "when": "Reloading the hk21",
+      "lengthMs": 254
+    },
+    "sfx_gun_rpk_fire": {
+      "file": "sfx_gun_rpk_fire",
+      "channels": "mono",
+      "when": "Firing the rpk",
+      "lengthMs": 227
+    },
+    "sfx_gun_rpk_reload": {
+      "file": "sfx_gun_rpk_reload",
+      "channels": "mono",
+      "when": "Reloading the rpk",
+      "lengthMs": 442
+    },
+    "sfx_gun_stoner63_fire": {
+      "file": "sfx_gun_stoner63_fire",
+      "channels": "mono",
+      "when": "Firing the stoner63",
+      "lengthMs": 219
+    },
+    "sfx_gun_stoner63_reload": {
+      "file": "sfx_gun_stoner63_reload",
+      "channels": "mono",
+      "when": "Reloading the stoner63",
+      "lengthMs": 372
+    },
+    "sfx_gun_dragunov_fire": {
+      "file": "sfx_gun_dragunov_fire",
+      "channels": "mono",
+      "when": "Firing the dragunov",
+      "lengthMs": 339
+    },
+    "sfx_gun_dragunov_reload": {
+      "file": "sfx_gun_dragunov_reload",
+      "channels": "mono",
+      "when": "Reloading the dragunov",
+      "lengthMs": 346
+    },
+    "sfx_gun_l96a1_fire": {
+      "file": "sfx_gun_l96a1_fire",
+      "channels": "mono",
+      "when": "Firing the l96a1",
+      "lengthMs": 349
+    },
+    "sfx_gun_l96a1_reload": {
+      "file": "sfx_gun_l96a1_reload",
+      "channels": "mono",
+      "when": "Reloading the l96a1",
+      "lengthMs": 267
+    },
+    "sfx_gun_china_lake_fire": {
+      "file": "sfx_gun_china_lake_fire",
+      "channels": "mono",
+      "when": "Firing the china_lake",
+      "lengthMs": 394
+    },
+    "sfx_gun_china_lake_reload": {
+      "file": "sfx_gun_china_lake_reload",
+      "channels": "mono",
+      "when": "Reloading the china_lake",
+      "lengthMs": 303
+    },
+    "sfx_gun_m72_law_fire": {
+      "file": "sfx_gun_m72_law_fire",
+      "channels": "mono",
+      "when": "Firing the m72_law",
+      "lengthMs": 427
+    },
+    "sfx_gun_m72_law_reload": {
+      "file": "sfx_gun_m72_law_reload",
+      "channels": "mono",
+      "when": "Reloading the m72_law",
+      "lengthMs": 292
+    },
+    "sfx_gun_crossbow_fire": {
+      "file": "sfx_gun_crossbow_fire",
+      "channels": "mono",
+      "when": "Firing the crossbow",
+      "lengthMs": 174
+    },
+    "sfx_gun_crossbow_reload": {
+      "file": "sfx_gun_crossbow_reload",
+      "channels": "mono",
+      "when": "Reloading the crossbow",
+      "lengthMs": 323
+    },
+    "sfx_gun_ballistic_knife_fire": {
+      "file": "sfx_gun_ballistic_knife_fire",
+      "channels": "mono",
+      "when": "Firing the ballistic_knife",
+      "lengthMs": 199
+    },
+    "sfx_gun_ballistic_knife_reload": {
+      "file": "sfx_gun_ballistic_knife_reload",
+      "channels": "mono",
+      "when": "Reloading the ballistic_knife",
+      "lengthMs": 336
+    },
+    "sfx_gun_raygum_fire": {
+      "file": "sfx_gun_raygum_fire",
+      "channels": "mono",
+      "when": "Firing the raygum",
+      "lengthMs": 276
+    },
+    "sfx_gun_raygum_reload": {
+      "file": "sfx_gun_raygum_reload",
+      "channels": "mono",
+      "when": "Reloading the raygum",
+      "lengthMs": 231
+    },
+    "sfx_gun_thundergunk_fire": {
+      "file": "sfx_gun_thundergunk_fire",
+      "channels": "mono",
+      "when": "Firing the thundergunk",
+      "lengthMs": 305
+    },
+    "sfx_gun_thundergunk_reload": {
+      "file": "sfx_gun_thundergunk_reload",
+      "channels": "mono",
+      "when": "Reloading the thundergunk",
+      "lengthMs": 261
+    },
+    "sfx_gun_wunderwaffle_fire": {
+      "file": "sfx_gun_wunderwaffle_fire",
+      "channels": "mono",
+      "when": "Firing the wunderwaffle",
+      "lengthMs": 305
+    },
+    "sfx_gun_wunderwaffle_reload": {
+      "file": "sfx_gun_wunderwaffle_reload",
+      "channels": "mono",
+      "when": "Reloading the wunderwaffle",
+      "lengthMs": 431
+    },
+    "sfx_gun_winters_growl_fire": {
+      "file": "sfx_gun_winters_growl_fire",
+      "channels": "mono",
+      "when": "Firing the winters_growl",
+      "lengthMs": 278
+    },
+    "sfx_gun_winters_growl_reload": {
+      "file": "sfx_gun_winters_growl_reload",
+      "channels": "mono",
+      "when": "Reloading the winters_growl",
+      "lengthMs": 240
+    }
+  }
+}

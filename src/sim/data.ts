@@ -22,7 +22,7 @@ export const UPGRADED_AMMO_COST = 2500;
 export const CRATE_COST = PRICES.box;
 export const CRATE_SPIN = 2.4;
 export const CRATE_WAIT = 8;
-export const UPGRADE_SECONDS = 2.5;
+export const UPGRADE_SECONDS = 5;
 export const DEFAULT_TEDDY_MIN = 5;
 export const DEFAULT_TEDDY_CHANCE = 0.08;
 
@@ -62,7 +62,8 @@ export const POWERS: Record<string, PowerDef> = {
   twicenice:  { name: 'Double Points', desc: 'Double points for 30 seconds', dur: 30 },
   bigboom:    { name: 'Nuke',         desc: 'Every zombie goes pop!' },
   onetap:     { name: 'Insta-Kill',   desc: 'One hit takes any zombie down for 30 seconds', dur: 30 },
-  boardblitz: { name: 'Carpenter',    desc: 'Every window boarded up again' }
+  boardblitz: { name: 'Carpenter',    desc: 'Every window boarded up again' },
+  firesale:   { name: 'Fire Sale',    desc: 'Every Mystery Box is 10 points for 30 seconds', dur: 30 }
 };
 export const POWER_IDS = Object.keys(POWERS);
 export const BOX_NAME = 'Mystery Box';

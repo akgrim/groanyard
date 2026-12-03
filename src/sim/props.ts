@@ -1,0 +1,142 @@
+/* Placeable props and floor decor. Collision presets: solid (blocks body + bullets),
+   low (blocks walking, bullets pass), none (flat carpets, decals, overlays). */
+import { CELL as C } from './data';
+import { Poly, rotatedRectPoly, pointInPoly } from './collide';
+
+export type PropCover = 'none' | 'low' | 'solid';
+export type PropGroup = 'furniture' | 'cover' | 'outdoor' | 'appliance' | 'decor' | 'overlay';
+
+export interface PropDef {
+  id: string; name: string; group: PropGroup;
+  w: number; h: number; cover: PropCover;
+  color: number; // placeholder tint
+  tile?: number; // index on starter-pack/props.png (64px)
+}
+
+export interface MapProp {
+  kind: string; x: number; y: number; // world units, centre
+  rot?: number; scale?: number;
+  cover?: PropCover;
+  block?: boolean; // false = force no collision
+}
+
+export const PROP_TILE = 64;
+
+const D = (id: string, name: string, group: PropGroup, w: number, h: number, cover: PropCover, color: number, tile: number): PropDef =>
+  ({ id, name, group, w, h, cover, color, tile });
+
+export const PROP_DEFS: Record<string, PropDef> = {};
+const add = (d: PropDef) => { PROP_DEFS[d.id] = d; };
+let t = 0;
+const next = () => t++;
+// furniture
+add(D('table', 'Table', 'furniture', 36, 22, 'solid', 0x6b4f33, next()));
+add(D('chair', 'Chair', 'furniture', 14, 14, 'low', 0x5a3f2a, next()));
+add(D('couch', 'Couch', 'furniture', 48, 20, 'solid', 0x4a3a5a, next()));
+add(D('bed', 'Bed', 'furniture', 44, 24, 'solid', 0x5a4a3a, next()));
+add(D('desk', 'Desk', 'furniture', 40, 20, 'solid', 0x5c4030, next()));
+add(D('shelf', 'Shelf', 'furniture', 16, 32, 'solid', 0x4a3828, next()));
+add(D('bookcase', 'Bookcase', 'furniture', 20, 36, 'solid', 0x3a2a1c, next()));
+add(D('cabinet', 'Cabinet', 'furniture', 22, 18, 'solid', 0x4a4030, next()));
+add(D('counter', 'Counter', 'furniture', 48, 16, 'solid', 0x6a5a48, next()));
+add(D('piano', 'Piano', 'furniture', 40, 18, 'solid', 0x1a1410, next()));
+// cover
+add(D('crate_wood', 'Crate', 'cover', 18, 18, 'solid', 0x7a5a32, next()));
+add(D('barrel', 'Barrel', 'cover', 16, 16, 'solid', 0x5a4030, next()));
+add(D('sandbag', 'Sandbags', 'cover', 28, 14, 'low', 0x7a6a40, next()));
+// outdoor
+add(D('car', 'Car', 'outdoor', 52, 24, 'solid', 0x3a4a5a, next()));
+add(D('wreck', 'Wreck', 'outdoor', 48, 22, 'solid', 0x4a3a30, next()));
+add(D('fence', 'Fence', 'outdoor', 36, 8, 'low', 0x6a5a40, next()));
+add(D('lamp', 'Lamp', 'outdoor', 10, 10, 'low', 0xc8b060, next()));
+add(D('tree', 'Tree', 'outdoor', 22, 22, 'solid', 0x2a5a28, next()));
+add(D('bush', 'Bush', 'outdoor', 18, 16, 'low', 0x3a6a30, next()));
+add(D('rock', 'Rock', 'outdoor', 16, 14, 'solid', 0x6a6a60, next()));
+// appliance
+add(D('fridge', 'Fridge', 'appliance', 18, 16, 'solid', 0xc8c8c0, next()));
+// flat decor
+add(D('carpet', 'Carpet', 'decor', 48, 32, 'none', 0x6a2030, next()));
+add(D('rug', 'Rug', 'decor', 28, 20, 'none', 0x4a3040, next()));
+add(D('blood_pool', 'Blood pool', 'decor', 22, 16, 'none', 0x5a1010, next()));
+add(D('debris', 'Debris', 'decor', 20, 16, 'none', 0x5a5040, next()));
+add(D('papers', 'Papers', 'decor', 16, 12, 'none', 0xe8e0c8, next()));
+add(D('puddle', 'Puddle', 'decor', 22, 14, 'none', 0x3a5060, next()));
+add(D('glass', 'Broken glass', 'decor', 18, 14, 'none', 0xc0d0d8, next()));
+// tile-break overlays
+add(D('crack', 'Crack', 'overlay', 28, 10, 'none', 0x2a2a28, next()));
+add(D('grime', 'Grime', 'overlay', 32, 24, 'none', 0x3a3828, next()));
+add(D('dirt_patch', 'Dirt patch', 'overlay', 26, 20, 'none', 0x4a3a28, next()));
+
+export const PROP_IDS = Object.keys(PROP_DEFS);
+export const PROP_GROUPS: { title: string; group: PropGroup }[] = [
+  { title: 'Furniture', group: 'furniture' },
+  { title: 'Cover', group: 'cover' },
+  { title: 'Outdoor', group: 'outdoor' },
+  { title: 'Appliances', group: 'appliance' },
+  { title: 'Decor (flat)', group: 'decor' },
+  { title: 'Overlays', group: 'overlay' }
+];
+
+export function propDef(kind: string): PropDef | null { return PROP_DEFS[kind] || null; }
+
+export function parseProps(raw: any): MapProp[] {
+  if (!Array.isArray(raw)) return [];
+  const out: MapProp[] = [];
+  for (const p of raw.slice(0, 800)) {
+    if (!p || !PROP_DEFS[p.kind]) continue;
+    const x = Number(p.x), y = Number(p.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const o: MapProp = { kind: String(p.kind), x, y };
+    if (p.rot) o.rot = Number(p.rot) || 0;
+    if (p.scale && Number(p.scale) > 0) o.scale = Math.max(0.3, Math.min(3, Number(p.scale)));
+    if (p.cover === 'none' || p.cover === 'low' || p.cover === 'solid') o.cover = p.cover;
+    if (p.block === false) o.block = false;
+    out.push(o);
+  }
+  return out;
+}
+
+export function propCoverOf(p: MapProp): PropCover {
+  if (p.block === false) return 'none';
+  if (p.cover) return p.cover;
+  return PROP_DEFS[p.kind]?.cover || 'none';
+}
+
+export function propSize(p: MapProp): { w: number; h: number; rot: number } {
+  const d = PROP_DEFS[p.kind];
+  const s = p.scale || 1;
+  return { w: (d?.w || C) * s, h: (d?.h || C) * s, rot: p.rot || 0 };
+}
+
+export function propPolys(props: MapProp[] | undefined, kind: 'body' | 'bullet'): Poly[] {
+  const out: Poly[] = [];
+  for (const p of props || []) {
+    const c = propCoverOf(p);
+    if (c === 'none') continue;
+    if (kind === 'bullet' && c !== 'solid') continue;
+    const { w, h, rot } = propSize(p);
+    out.push(rotatedRectPoly(p.x, p.y, w, h, rot));
+  }
+  return out;
+}
+
+export function stampPropsOnNav(navWalk: Uint8Array, cols: number, rows: number, cell: number, props: MapProp[] | undefined, doorOf?: Int16Array, stairSkip?: (x: number, y: number) => boolean) {
+  const body = propPolys(props, 'body');
+  if (!body.length) return;
+  for (const p of body) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [vx, vy] of p.verts) { if (vx < minX) minX = vx; if (vy < minY) minY = vy; if (vx > maxX) maxX = vx; if (vy > maxY) maxY = vy; }
+    const x0 = Math.max(0, Math.floor(minX / cell)), y0 = Math.max(0, Math.floor(minY / cell));
+    const x1 = Math.min(cols - 1, Math.floor(maxX / cell)), y1 = Math.min(rows - 1, Math.floor(maxY / cell));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * cols + x;
+      if (doorOf && doorOf[i] >= 0) continue;
+      if (stairSkip && stairSkip((x + 0.5) * cell, (y + 0.5) * cell)) continue;
+      if (pointInPoly((x + 0.5) * cell, (y + 0.5) * cell, p.verts)) navWalk[i] = 0;
+    }
+  }
+}
+
+export function cellProp(kind: string, cx: number, cy: number, rot = 0, scale = 1, extra?: Partial<MapProp>): MapProp {
+  return { kind, x: (cx + 0.5) * C, y: (cy + 0.5) * C, rot, scale, ...extra };
+}

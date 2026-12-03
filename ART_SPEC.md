@@ -16,7 +16,7 @@ A sprite sheet is one PNG holding all frames in a grid, **left to right, then to
 
 | Slot | Frame size | Shown at | Animations (frame numbers in the default manifest) |
 | --- | --- | --- | --- |
-| `player` | 64 × 64 | ~32 units | `idle` [0], `walk` [1–4], `shoot` [5], `reload` [6–7], `down` [8] |
+| `player` | 64 × 64 | ~32 units | Top-down person (head, shoulders, arms, legs, facing RIGHT). `idle` [0], `walk` [1–4] (leg/arm swing + bob), `shoot` [5], `reload` [6–7], `down` [8]. Do **not** draw a gun on the sheet — the game attaches the current weapon separately. |
 | `zombie_walker` | 64 × 64 | ~26 units | `walk` [0–3], `tear` (pulling boards) [4–5], `attack` (swipe) [6–7] |
 | `zombie_brute` | 96 × 96 | ~42 units | `walk` [0–3], `tear` [4–5], `attack` [6–7] |
 | `zombie_skitter` | 48 × 48 | ~18 units | `walk` [0–3], `tear` [0–1], `attack` [4–5] |
@@ -65,3 +65,19 @@ You can change the frame numbers, speeds (`fps`) and looping in the manifest to 
 ## Keep it original
 
 Use your own names, characters and art. Don't copy logos, characters, maps or sounds from other games.
+
+
+## Blood, props and easter egg
+
+| Slot | Frame / size | What it is |
+| --- | --- | --- |
+| `fx_blood` | 16 × 16 sheet (8 frames) | Blood spray droplets |
+| `fx_blood_decal` | 32 × 32 sheet (6 frames) | Floor blood stains that fade |
+| `props` | 64 × 64 sheet | Furniture, cover, outdoor, decor and overlay tiles, left to right, then down. Order matches `src/sim/props.ts` (`table`, `chair`, `couch`…). |
+| `egg_meteor` | 48 × 48 image | Meteor-wright rock (glowing stone). Top-down, original art. |
+
+Guns you upload in the editor become the held sprite and the wall-buy picture. Built-in class silhouettes are used when a gun has no PNG.
+
+## Sounds
+
+See `SOUNDS.md`. Replace `public/assets/sounds/<id>.ogg` and `.mp3` with your own recordings, same file name.

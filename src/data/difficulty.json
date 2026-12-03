@@ -81,6 +81,18 @@
         150,
         175
       ]
+    },
+    "gremlin": {
+      "radius": 10,
+      "damage": 40,
+      "points": 60,
+      "pressure": 0.8,
+      "tearSeconds": 0.9,
+      "hpMult": 0.45,
+      "speed": [
+        55,
+        75
+      ]
     }
   },
   "specials": {
