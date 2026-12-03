@@ -12,6 +12,8 @@ export interface SoundSlot {
   proc?: string;
   /** a group-default slot: lists the slots it covers (the "Set to all" button copies its uploads to them) */
   covers?: string[];
+  /** shipped default file ids (public/audio/...): beat the older built-in sounds, lose to any upload */
+  shipped?: string[];
 }
 export const SECTION_TITLES: Record<SoundSection, string> = { sfx: 'General SFX', groans: 'Zombie groans', music: 'Music & ambience', guns: 'Gun sounds' };
 const KB = 1024, SFX_MAX = 2 * 1024 * KB, MUSIC_MAX = 8 * 1024 * KB;
@@ -66,7 +68,7 @@ const ROOM_AMB_IDS = ['ambience_title_room', ...KENO_ROOMS.flatMap((rooms, f) =>
 function roomSlotIdOf(floor: number, name: string) { return 'ambience_' + (floor === 0 ? '' : 'f' + floor + '_') + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
 export const roomSlotId = (floor: number, name: string) => roomSlotIdOf(floor, name);
 export const MUSIC_SLOTS: SoundSlot[] = [
-  M('music_round_start', 'Round start', ['sfx_round_start']), M('music_round_end', 'Round end', ['sfx_round_end']),
+  M('music_round_start', 'Round start', ['sfx_round_start'], { shipped: ['music_round_start_01'] }), M('music_round_end', 'Round end', ['sfx_round_end']),
   M('music_swarm_round_start', 'Swarm round start', ['sfx_dog_round_start']), M('music_swarm_round_end', 'Swarm round end', ['sfx_dog_round_end']),
   M('music_game_over', 'Game over', ['sfx_game_over']), M('music_egg_song', 'Easter egg song (3 Meteor-wright rocks)', ['sfx_egg_complete']),
   M('ambience_default', 'Default room ambience (every room with no ambience of its own)', [], { loop: true, freq: { min: 0, max: 0 }, proc: 'ambience', covers: ROOM_AMB_IDS }),
@@ -76,14 +78,16 @@ export const MUSIC_SLOTS: SoundSlot[] = [
 const GUN_EVENTS = ['fire', 'reload', 'empty'] as const;
 const evLabel = (ev: string) => ev === 'empty' ? 'hammer click (empty)' : ev;
 export const gunClassOf = (id: string) => gunClass(id, WEAPONS[id]);
+/** Artur's default gun sounds, shipped for every gun (see SOUNDS.md credits) */
+const SHIPPED_GUN: Record<string, string | undefined> = { fire: 'gun_fire_default_01', reload: 'gun_reload_default_01' };
 const PER_GUN: SoundSlot[] = Object.keys(WEAPONS).flatMap(id => GUN_EVENTS.map(ev => ({
   id: `gun_${id}_${ev}`, label: `${WEAPONS[id].name}: ${evLabel(ev)}`, section: 'guns' as SoundSection,
   legacy: ev === 'empty' ? [] : [`sfx_gun_${id}_${ev}`], maxBytes: SFX_MAX,
-  fallback: `gunclass_${gunClassOf(id)}_${ev}`, proc: `gun:${gunClassOf(id)}:${ev}`
+  fallback: `gunclass_${gunClassOf(id)}_${ev}`, proc: `gun:${gunClassOf(id)}:${ev}`, ...(SHIPPED_GUN[ev] ? { shipped: [SHIPPED_GUN[ev]!] } : {})
 })));
 const CLASS_SLOTS: SoundSlot[] = GUN_CLASSES.flatMap(cls => GUN_EVENTS.map(ev => ({
   id: `gunclass_${cls}_${ev}`, label: `Class default, ${cls}: ${evLabel(ev)}`, section: 'guns' as SoundSection, legacy: [], maxBytes: SFX_MAX,
-  proc: `gun:${cls}:${ev}`, covers: PER_GUN.filter(g => g.fallback === `gunclass_${cls}_${ev}`).map(g => g.id)
+  proc: `gun:${cls}:${ev}`, ...(SHIPPED_GUN[ev] ? { shipped: [SHIPPED_GUN[ev]!] } : {}), covers: PER_GUN.filter(g => g.fallback === `gunclass_${cls}_${ev}`).map(g => g.id)
 }))).filter(s => s.covers!.length);
 export const GUN_SLOTS: SoundSlot[] = [...PER_GUN, ...CLASS_SLOTS];
 export const SOUND_SLOTS: SoundSlot[] = [...GENERAL, ...GROAN_SLOTS, ...MUSIC_SLOTS, ...GUN_SLOTS];
@@ -120,6 +124,7 @@ export type Resolved = { from: 'upload'; slot: string } | { from: 'builtin'; ids
 export function resolveSound(slotId: string, hasUpload: (slot: string) => boolean, hasBuiltin: (id: string) => boolean): Resolved {
   const s = SLOT_BY_ID.get(slotId); if (!s) return { from: 'none' };
   if (hasUpload(s.id)) return { from: 'upload', slot: s.id };
+  const sh = (s.shipped || []).filter(hasBuiltin); if (sh.length) return { from: 'builtin', ids: sh };
   const ids = s.legacy.filter(hasBuiltin); if (ids.length) return { from: 'builtin', ids };
   if (s.fallback) {
     const fb = SLOT_BY_ID.get(s.fallback);

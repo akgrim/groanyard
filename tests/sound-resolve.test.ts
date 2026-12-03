@@ -39,3 +39,14 @@ describe('sound resolution order: upload > built-in > class/group default > proc
     expect(resolveSound('box_open', none, none)).toEqual({ from: 'none' });
   });
 });
+
+describe('shipped defaults', () => {
+  it('shipped gun sounds beat the older built-ins but lose to any upload', () => {
+    const has = (id: string) => id === 'gun_fire_default_01' || id === 'sfx_gun_m14_fire';
+    expect(resolveSound('gun_m14_fire', none, has)).toEqual({ from: 'builtin', ids: ['gun_fire_default_01'] });
+    expect(resolveSound('gun_m14_fire', s => s === 'gun_m14_fire', has)).toEqual({ from: 'upload', slot: 'gun_m14_fire' });
+    expect(resolveSound('gun_m14_fire', none, id => id === 'sfx_gun_m14_fire')).toEqual({ from: 'builtin', ids: ['sfx_gun_m14_fire'] });
+    expect(resolveSound('gun_m14_reload', none, id => id === 'gun_reload_default_01')).toEqual({ from: 'builtin', ids: ['gun_reload_default_01'] });
+    expect(resolveSound('music_round_start', none, id => id === 'music_round_start_01')).toEqual({ from: 'builtin', ids: ['music_round_start_01'] });
+  });
+});

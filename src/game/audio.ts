@@ -2,6 +2,7 @@ import { spatialGain, spatialPan, pickVariant, voiceToDrop, SPATIAL_MIN_GAIN } f
 import { SLOT_OF_LEGACY, SLOT_BY_ID, clampFreq, Freq, resolveSound } from './soundSlots';
 import { allSounds } from './soundStore';
 import { gunClass } from './gunClass';
+import { stealPlan, shotVariation, STEAL_FADE_MS, ShotVoice } from './voices';
 /* Sound loader and playback. Prefers OGG, falls back to MP3, then a tiny live blip
    if a file is missing. Every event ID maps to its own unique sample — nothing is reused. */
 let ctx: AudioContext | null = null, master: GainNode | null = null, muted = false;
@@ -14,7 +15,10 @@ let eggPlaying = false;
 export function initAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
   try {
-    ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = muted ? 0 : 0.35; master.connect(ctx.destination);
+    ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = muted ? 0 : 0.35;
+    // one shared bus: a gentle compressor / limiter so overlapping shots, music and zombies cannot clip
+    const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.knee.value = 18; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.18;
+    master.connect(comp); comp.connect(ctx.destination);
     // iOS starts the context suspended until a touch; uploads decoded before that are decoded again once it runs
     ctx.onstatechange = () => { if (ctx?.state === 'running' && needRedecode) { needRedecode = false; reloadCustomSounds().catch(() => {}); } };
   } catch { ctx = null; }
@@ -107,7 +111,7 @@ export function play(name: string, arg?: string) {
   initAudio();
   let id = name;
   switch (name) {
-    case 'shot': if (arg && playSlot(gunSlotFor(arg, 'fire'))) return; id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
+    case 'shot': if (arg && playShot(arg, gunSlotFor(arg, 'fire'))) return; id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
     case 'reload': if (arg && playSlot(gunSlotFor(arg, 'reload'))) return; id = reloadId(arg) || 'sfx_gun_m1911_reload'; break;
     case 'hit': id = arg === 'head' ? 'sfx_zombie_hit_head' : 'sfx_zombie_hit'; break;
     case 'kill': id = arg === 'head' ? 'sfx_zombie_kill_head' : 'sfx_zombie_kill'; break;
@@ -121,7 +125,7 @@ export function play(name: string, arg?: string) {
     case 'door': id = 'sfx_door_open'; break;
     case 'buy': id = arg === 'ammo' ? 'sfx_ammo_buy' : 'sfx_buy'; break;
     case 'deny': id = 'ui_deny'; break;
-    case 'round': id = arg === 'swarm' ? 'sfx_dog_round_start' : 'sfx_round_start'; break;
+    case 'round': if (arg !== 'swarm' && playSlot('music_round_start')) return; id = arg === 'swarm' ? 'sfx_dog_round_start' : 'sfx_round_start'; break;
     case 'roundEnd': id = arg === 'swarm' ? 'sfx_dog_round_end' : 'sfx_round_end'; break;
     case 'gameover': id = 'sfx_game_over'; break;
     case 'power': id = 'sfx_power_on'; break;
@@ -221,6 +225,13 @@ export function isPowerHumOn() { return !!humTimer; }
 const tearBufs: AudioBuffer[] = []; let tearLoading = false; const tearLast: number[] = [];
 const tearVoices: { src: AudioBufferSourceNode; d: number }[] = [];
 export const TEAR_FILES = ['zombie_barrier_tear_01', 'zombie_barrier_tear_02'];
+/** Shipped default sounds (Artur's own files). Decoded once into `buffers`, where the resolver's built-in tier finds them. */
+export const SHIPPED_FILES: Record<string, string> = { gun_fire_default_01: 'audio/sfx/gun_fire_default_01.m4a', gun_reload_default_01: 'audio/sfx/gun_reload_default_01.m4a', music_round_start_01: 'audio/music/music_round_start_01.m4a' };
+export async function loadShippedSounds() {
+  initAudio(); if (!ctx) return;
+  const root = (import.meta as any).env?.BASE_URL || './';
+  await Promise.all(Object.entries(SHIPPED_FILES).map(async ([id, path]) => { if (buffers.has(id)) return; const b = await fetchBuf(root + path); if (b) buffers.set(id, b); }));
+}
 export async function loadTearSounds() {
   if (tearLoading || !ctx) return; tearLoading = true;
   const root = ((import.meta as any).env?.BASE_URL || './') + 'audio/sfx/';
@@ -298,6 +309,30 @@ export function playSlot(slot: string, at?: { x: number; y: number }, vol = 1): 
   if (r.from === 'builtin') { logPlay(slot, 'builtin'); const s = ctx.createBufferSource(); s.buffer = buffers.get(r.ids[pickSlot(slot, r.ids.length)])!; route(s, gain, pan); s.start(); return true; }
   if (r.from === 'procedural') { logPlay(slot, 'procedural'); return procSound(r.proc, gain, pan); }
   return false;
+}
+/* Gunshots: voice stealing (the previous shot of the same gun fades out in ~60 ms), caps, small pitch / volume variation. */
+interface LiveShot extends ShotVoice { src: AudioBufferSourceNode; g: GainNode }
+const liveShots: LiveShot[] = [];
+export const shotStats = { started: 0, faded: 0, dropped: 0 };
+export function playShot(gun: string, slot: string, at?: { x: number; y: number }, vol = 1): boolean {
+  if (!ctx || !master || muted) return false;
+  let gain = vol, pan: number | undefined;
+  if (at) { const dx = at.x - listenerX, d = Math.hypot(dx, at.y - listenerY); gain *= spatialGain(d); if (gain < SPATIAL_MIN_GAIN) return false; pan = spatialPan(dx); }
+  const r = resolveSound(slot, hasCustom, id => buffers.has(id));
+  let buf: AudioBuffer | undefined;
+  if (r.from === 'upload' || r.from === 'class') { const l = customBufs.get(r.slot); if (l?.length) buf = l[pickSlot(r.slot, l.length)].buf; }
+  else if (r.from === 'builtin') buf = buffers.get(r.ids[pickSlot(slot, r.ids.length)]);
+  if (!buf) return playSlot(slot, at, vol);
+  const now = ctx.currentTime, plan = stealPlan(liveShots, gun);
+  for (const v of plan.fade) { v.fading = true; shotStats.faded++; v.g.gain.cancelScheduledValues(now); v.g.gain.setValueAtTime(v.g.gain.value, now); v.g.gain.linearRampToValueAtTime(0, now + STEAL_FADE_MS / 1000); try { v.src.stop(now + STEAL_FADE_MS / 1000 + 0.01); } catch { /* ended */ } }
+  for (const v of plan.drop) { shotStats.dropped++; try { v.src.stop(); } catch { /* ended */ } liveShots.splice(liveShots.indexOf(v), 1); }
+  const vr = shotVariation(), src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf; src.playbackRate.value = vr.rate; g.gain.value = gain * vr.gain; src.connect(g);
+  if (pan != null && typeof (ctx as any).createStereoPanner === 'function') { const p = ctx.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(master); } else g.connect(master);
+  const v: LiveShot = { gun, start: now, src, g }; liveShots.push(v);
+  src.onended = () => { const k = liveShots.indexOf(v); if (k >= 0) liveShots.splice(k, 1); };
+  src.start(); shotStats.started++; logPlay(slot, r.from === 'upload' ? 'upload' : r.from);
+  return true;
 }
 /* Procedural defaults (code-made, original): gun classes, groans per type, a soft room bed. */
 let noiseBuf: AudioBuffer | null = null;

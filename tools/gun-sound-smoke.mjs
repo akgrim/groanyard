@@ -26,11 +26,17 @@ const up = async (slot, b64, name, type) => page.evaluate(async ([slot, b64, nam
 }, [slot, b64, name, type]);
 const wid = await page.evaluate(() => { const s = window.__gy.sim(), p = s.world.players[window.__gy.me()]; return p.weapons[p.cur].id; });
 console.log('equipped gun', wid);
+await page.evaluate(() => { const sc = window.__gy.scene, o = sc.input2.sample; sc.input2.sample = function (...a) { return { ...o.apply(this, a), fire: window.__hold ? 1 : 0, reload: window.__rl ? 1 : 0 }; }; window.__hold = true; });
+await sleep(1500); await page.evaluate(() => { window.__hold = false; });
+{ const L0 = await log(), st = await page.evaluate(() => ({ ...window.__gyAU.shotStats }));
+  ok(L0.includes(`gun_${wid}_fire:builtin`), 'before any upload the shipped default gunshot plays ' + [...new Set(L0)].join(','));
+  ok(st.faded > 0 && st.started > 3, 'rapid fire fades the previous shot of the same gun ' + JSON.stringify(st)); }
+await page.evaluate(() => { window.__gyAU.playLog.length = 0; });
 ok(await up(`gun_${wid}_fire`, m4a, 'bang.m4a', 'audio/mp4'), 'm4a upload decodes and is live at once (no reload)');
 ok(await up(`gun_${wid}_reload`, wav, 'rl.wav', 'audio/wav'), 'wav upload decodes and is live at once');
 ok(await up(`gun_${wid}_empty`, wav, 'click.wav', 'audio/wav'), 'hammer click upload decodes');
 // make the player hold fire for a while
-await page.evaluate(() => { const sc = window.__gy.scene, o = sc.input2.sample; sc.input2.__o = o; sc.input2.sample = function (...a) { return { ...o.apply(this, a), fire: window.__hold ? 1 : 0, reload: window.__rl ? 1 : 0 }; }; window.__hold = true; });
+await page.evaluate(() => { window.__hold = true; });
 await sleep(1200); await page.evaluate(() => { window.__hold = false; });
 let L = await log();
 ok(L.includes(`gun_${wid}_fire:upload`), 'firing plays the uploaded fire sound ' + [...new Set(L)].join(','));

@@ -203,3 +203,25 @@ What plays for a slot: its upload, else the built-in sound(s), else the class / 
 (gun-class shots, reload clicks, hammer click, per-type groans, a soft room bed). A default never overrides an upload or a
 built-in. "Set to all" on a default copies its uploads into every slot it covers.
 Idle groans (per zombie type) and ambience have min / max seconds between plays (ambience 0 to 0 = continuous loop).
+
+## Shipped default sounds from Artur (batch F)
+
+| File | Plays when | Length | Format | Size |
+|---|---|---|---|---|
+| `public/audio/sfx/gun_fire_default_01.m4a` | every gun's shot, unless an admin upload exists | 1.00 s | mono AAC 56 kbps, 32 kHz | 8,268 B |
+| `public/audio/sfx/gun_reload_default_01.m4a` | every gun's reload, unless an admin upload exists | 2.64 s | mono AAC 56 kbps, 32 kHz | 20,391 B |
+| `public/audio/music/music_round_start_01.m4a` | a normal round starts (slot `music_round_start`) | 10.83 s | stereo AAC 96 kbps | 132,774 B |
+
+Order for these slots: admin upload, then these shipped files, then the older per-gun built-ins, then the class default
+upload, then the procedural sound. All three are precached by the service worker and decoded once.
+
+Gunshots go through voice stealing (`src/game/voices.ts`): the previous shot of the same gun fades out over 60 ms, at most
+3 shots per gun and 6 overall, random pitch +-4 % and volume +-1.5 dB, and the whole mix runs through one shared
+DynamicsCompressor on the master bus.
+
+### Credits
+
+- `gun_fire_default_01`: from "Freesound" (originally `gun_fire_default_freesound_01.mp3`). **Freesound, license TBD from Artur.**
+  If it is CC-BY we need the author name and source link here. Trimmed to 1.0 s, mono, loudness-normalised.
+- `gun_reload_default_01`: from "Squarebun" (originally `gun_reload_default_squarebun_01.mp3`). **Creator and license TBD from Artur.**
+- `music_round_start_01`: supplied by Artur (originally `music_round_start_01.mp3`). **Source and license TBD from Artur.**

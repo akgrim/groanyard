@@ -113,7 +113,7 @@ addEventListener('resize', queueSync); addEventListener('orientationchange', que
 
 async function boot() {
   manifest = await fetchManifest();
-  AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {});
+  AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.loadShippedSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {});
   game.scene.add('boot', BootScene, true);
   game.scene.add('game', GameScene, false);
 }
