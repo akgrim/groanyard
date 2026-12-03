@@ -1,0 +1,458 @@
+/* Map editor UI (plain placeholder styling). Draws on its own 2D canvas; all edits go through EditorModel. */
+import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV } from '../sim';
+import { EditorModel, PAINT_CODES, PaintCode, LABEL, OBJ_TYPES, ObjType, CLASSES, legendOf, hexRgb, newMap, bbox } from './model';
+import { saveAutosave, loadAutosave } from './store';
+
+type Tool = 'select' | 'paint' | 'place' | 'pan';
+const MAX_IMG = 2048;
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, kids: (Node | string | null)[] = []) => {
+  const d = document.createElement(tag);
+  for (const k in attrs) { const v = attrs[k]; if (k === 'text') d.textContent = v; else if (k.startsWith('on')) d.addEventListener(k.slice(2), v); else if (v !== false && v != null) d.setAttribute(k, String(v)); }
+  for (const c of kids) if (c != null) d.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  return d;
+};
+const OBJ_LOOK: Record<string, [string, string]> = { gun: ['#b08a4a', 'G'], perk: ['#c0504d', 'T'], power: ['#4f8fbf', 'P'], crate: ['#7a5a32', '?'], bench: ['#8a63c5', 'O'], zspawn: ['#ff00ff', 'Z'], pspawn: ['#00e0e0', 'S'] };
+
+export class EditorUI {
+  root: HTMLElement; canvas!: HTMLCanvasElement; ctx!: CanvasRenderingContext2D; side!: HTMLElement; statusEl!: HTMLElement;
+  model: EditorModel; tool: Tool = 'select'; paintCode: PaintCode = 'wall'; brush = 1; place: ObjType | 'window' | 'door' | 'stairs' = 'gun';
+  cam = { x: 0, y: 0, z: 1 }; overlayAlpha = 0.45; showGrid = true;
+  bgCache = new Map<string, HTMLImageElement | null>(); overlay = document.createElement('canvas'); overlayDirty = true;
+  ptrs = new Map<number, { x: number; y: number }>(); stroke: any = null; pinch: any = null; hover: { x: number; y: number } | null = null; spaceDown = false;
+  saveT: any = null; status = ''; lastSavedAt = 0;
+  onPlaytest: (map: GMap) => void = () => {};
+  onExit: () => void = () => {};
+  private raf = 0; private needsDraw = true;
+
+  constructor(root: HTMLElement) {
+    this.root = root; this.model = new EditorModel();
+    this.build();
+    this.attach(this.model);
+    (window as any).__ed = this;
+  }
+
+  // ---------- lifecycle ----------
+  async open() {
+    this.root.classList.remove('hidden');
+    if (!(this as any)._loaded) {
+      (this as any)._loaded = true;
+      const saved = await loadAutosave();
+      if (saved) { try { this.attach(EditorModel.fromJSON(saved.json)); this.setStatus('Picked up where you left off (saved on this device).'); } catch { this.setStatus('The saved map could not be read, so this is a new map.', true); } }
+      else this.setStatus('New map. Load a background picture and a colour collision picture, or paint walls.');
+    }
+    this.resize(); this.fit(); this.refresh(); this.loop();
+  }
+  close() { this.root.classList.add('hidden'); cancelAnimationFrame(this.raf); }
+  attach(m: EditorModel) {
+    this.model = m; m.onChange = () => { this.overlayDirty = true; this.refresh(); this.scheduleSave(); };
+    this.overlayDirty = true; this.fit(); this.refresh();
+  }
+  scheduleSave() {
+    clearTimeout(this.saveT);
+    this.saveT = setTimeout(async () => { try { await saveAutosave(this.model.toJSON()); this.lastSavedAt = Date.now(); this.setSaved('Saved on this device'); } catch (e) { this.setSaved('Could not autosave: ' + (e as Error).message); } }, 800);
+  }
+  async saveNow() { clearTimeout(this.saveT); await saveAutosave(this.model.toJSON()); this.lastSavedAt = Date.now(); this.setSaved('Saved on this device'); }
+  setStatus(t: string, bad = false) { this.status = t; if (this.statusEl) { this.statusEl.textContent = t; this.statusEl.classList.toggle('bad', bad); } }
+  setSaved(t: string) { const s = this.root.querySelector('#ed-saved'); if (s) s.textContent = t; }
+
+  // ---------- DOM ----------
+  build() {
+    this.root.textContent = '';
+    const bar = el('div', { class: 'ed-bar' }, [
+      el('button', { id: 'ed-exit', text: 'Exit', onclick: () => { this.saveNow().catch(() => {}); this.onExit(); } }),
+      el('select', { id: 'ed-floor', onchange: (e: Event) => { this.model.setFloor(+(e.target as HTMLSelectElement).value); this.overlayDirty = true; this.refresh(); } }),
+      el('button', { text: '+ Floor', onclick: () => { this.model.push(); this.model.addFloor(); this.model.changed(false); } }),
+      el('button', { text: '− Floor', onclick: () => { if (this.model.map.floors.length < 2) return this.setStatus('A map needs at least one floor.', true); if (!confirm('Delete this floor?')) return; this.model.push(); this.model.removeFloor(); this.model.changed(false); } }),
+      el('span', { class: 'sep' }),
+      ...(['select', 'paint', 'place', 'pan'] as Tool[]).map(t => el('button', { id: 'ed-t-' + t, class: 'tool', text: t[0].toUpperCase() + t.slice(1), onclick: () => { this.tool = t; this.refresh(); } })),
+      el('span', { class: 'sep' }),
+      el('button', { id: 'ed-undo', text: 'Undo', onclick: () => this.model.undo() }),
+      el('button', { id: 'ed-redo', text: 'Redo', onclick: () => this.model.redo() }),
+      el('span', { class: 'sep' }),
+      el('button', { id: 'ed-play', class: 'go', text: '▶ Play test', onclick: () => this.playtest() }),
+      el('span', { id: 'ed-saved', class: 'saved' })
+    ]);
+    const wrap = el('div', { class: 'ed-canvaswrap' });
+    this.canvas = el('canvas', { id: 'ed-canvas' }); this.ctx = this.canvas.getContext('2d')!;
+    wrap.appendChild(this.canvas);
+    this.side = el('div', { class: 'ed-side', id: 'ed-side' });
+    this.root.appendChild(bar);
+    this.root.appendChild(el('div', { class: 'ed-main' }, [wrap, this.side]));
+    // input
+    const cv = this.canvas;
+    cv.addEventListener('pointerdown', e => this.onDown(e));
+    cv.addEventListener('pointermove', e => this.onMove(e));
+    cv.addEventListener('pointerup', e => this.onUp(e));
+    cv.addEventListener('pointercancel', e => this.onUp(e));
+    cv.addEventListener('pointerleave', () => { this.hover = null; this.needsDraw = true; });
+    cv.addEventListener('wheel', e => this.onWheel(e), { passive: false });
+    cv.addEventListener('contextmenu', e => e.preventDefault());
+    addEventListener('keydown', e => this.onKey(e, true));
+    addEventListener('keyup', e => this.onKey(e, false));
+    addEventListener('resize', () => { if (!this.root.classList.contains('hidden')) { this.resize(); this.needsDraw = true; } });
+  }
+
+  refresh() {
+    const m = this.model, fsel = this.root.querySelector('#ed-floor') as HTMLSelectElement;
+    fsel.textContent = '';
+    m.map.floors.forEach((f, i) => { const o = el('option', { value: i, text: `${i + 1}. ${f.name}` }); if (i === m.fi) (o as HTMLOptionElement).selected = true; fsel.appendChild(o); });
+    for (const t of ['select', 'paint', 'place', 'pan']) this.root.querySelector('#ed-t-' + t)!.classList.toggle('on', this.tool === t);
+    (this.root.querySelector('#ed-undo') as HTMLButtonElement).disabled = !m.undoStack.length;
+    (this.root.querySelector('#ed-redo') as HTMLButtonElement).disabled = !m.redoStack.length;
+    this.renderSide();
+    this.needsDraw = true;
+  }
+
+  renderSide() {
+    const m = this.model, s = this.side, f = m.floor(), leg = legendOf(m.map);
+    s.textContent = '';
+    const sec = (title: string, kids: (Node | null)[], open = true) => { const d = el('details', { class: 'sec', open: open ? 'open' : false }, [el('summary', { text: title }), ...kids]); s.appendChild(d); return d; };
+    const chip = (text: string, on: boolean, fn: () => void, color?: string) => { const b = el('button', { class: 'chip' + (on ? ' on' : ''), text, onclick: (e: Event) => { e.preventDefault(); fn(); } }); if (color) b.style.borderColor = color; return b; };
+    // tool options
+    const opts: Node[] = [];
+    if (this.tool === 'select') opts.push(el('p', { class: 'hint', text: 'Tap something to select it; drag it to move it. Drag empty space to scroll. Pinch or mouse wheel to zoom. Keys: Del delete, R rotate, arrows move, Ctrl+Z / Ctrl+Y.' }));
+    if (this.tool === 'pan') opts.push(el('p', { class: 'hint', text: 'Drag to scroll. Pinch or mouse wheel to zoom.' }));
+    if (this.tool === 'paint') {
+      opts.push(el('div', { class: 'chips' }, PAINT_CODES.map(p => chip(LABEL[p], this.paintCode === p, () => { this.paintCode = p; this.refresh(); }, p === 'walk' ? '#fff' : (leg as any)[p]))));
+    }
+    if (this.tool === 'place') {
+      const all: [string, string][] = [...OBJ_TYPES, ['window', 'Window'], ['door', 'Buyable door'], ['stairs', 'Stairs']];
+      opts.push(el('div', { class: 'chips' }, all.map(([k, n]) => chip(n, this.place === k, () => { this.place = k as any; this.refresh(); }))));
+      if (this.place === 'stairs') opts.push(el('p', { class: 'hint', text: 'Drag a rectangle over the stairs. Walking past the orange middle line changes floor. A second floor is added if there is none.' }));
+      else if (this.place === 'window' || this.place === 'door') opts.push(el('p', { class: 'hint', text: 'Paint over a wall. Touching cells join into one window or door.' }));
+      else opts.push(el('p', { class: 'hint', text: 'Tap a cell to place it, then set its details below.' }));
+    }
+    if (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door')))
+      opts.push(el('div', { class: 'chips' }, ['Brush:', ...[1, 2, 3, 5].map(n => chip(String(n), this.brush === n, () => { this.brush = n; this.refresh(); }))] as any));
+    sec('Tool', opts);
+    // properties
+    const it = m.selItem();
+    if (it && m.sel) sec('Selected: ' + this.selName(), this.propSheet(it));
+    // pictures and files
+    sec('Pictures and files', [
+      el('div', { class: 'chips' }, [
+        this.fileBtn('Background picture', 'image/*', 'ed-in-bg', f2 => this.importBg(f2)),
+        this.fileBtn('Collision picture', 'image/*', 'ed-in-col', f2 => this.importCol(f2)),
+        this.fileBtn('Load map (.json)', '.json,application/json', 'ed-in-json', f2 => this.importJSON(f2)),
+        el('button', { id: 'ed-export', text: 'Save map (.json)', onclick: () => this.exportJSON() }),
+        el('button', { text: 'Download colour template', onclick: () => this.downloadTemplate() }),
+        el('button', { text: "Download this floor's collision PNG", onclick: () => this.downloadCollision() }),
+        el('button', { text: 'New map', onclick: () => { if (!confirm('Start a new empty map? (Save this one first if you want to keep it.)')) return; this.attach(new EditorModel(newMap())); this.scheduleSave(); } })
+      ]),
+      el('p', { class: 'hint', text: `Floor size: ${f.cols} × ${f.rows} cells. ${f.bg ? 'Has a background picture.' : 'No background picture.'} Draw the collision picture the same size as the background.` })
+    ], !it);
+    // map settings
+    const name = el('input', { type: 'text', maxlength: 40, value: m.map.name, onchange: (e: Event) => { m.push(); m.map.name = (e.target as HTMLInputElement).value.slice(0, 40) || 'My map'; m.changed(false); } });
+    const fname = el('input', { type: 'text', maxlength: 30, value: f.name, onchange: (e: Event) => { m.push(); f.name = (e.target as HTMLInputElement).value.slice(0, 30) || 'Floor'; m.changed(false); } });
+    const cellPx = el('input', { type: 'number', min: 4, max: 256, value: m.map.cellPx, onchange: (e: Event) => { m.push(); m.map.cellPx = Math.max(4, Math.min(256, +(e.target as HTMLInputElement).value | 0)); m.changed(false); this.setStatus('Tile size changed. It applies the next time you load a picture.'); } });
+    const alpha = el('input', { type: 'range', min: 0, max: 100, value: Math.round(this.overlayAlpha * 100), oninput: (e: Event) => { this.overlayAlpha = +(e.target as HTMLInputElement).value / 100; this.needsDraw = true; } });
+    sec('Map settings', [this.field('Map name', name), this.field('Floor name', fname), this.field('Tile size (picture pixels per cell)', cellPx), this.field('Colour overlay', alpha),
+      this.field('Grid', el('input', { type: 'checkbox', checked: this.showGrid ? 'checked' : false, onchange: (e: Event) => { this.showGrid = (e.target as HTMLInputElement).checked; this.needsDraw = true; } }))], false);
+    // legend
+    const legKids: Node[] = CLASSES.map(k => this.field(LABEL[k as PaintCode], el('input', { type: 'color', value: (leg as any)[k], onchange: (e: Event) => { m.push(); m.setLegend(k, (e.target as HTMLInputElement).value); m.changed(false); } })));
+    legKids.push(this.field('Colour tolerance', el('input', { type: 'number', min: 10, max: 200, value: leg.tol, onchange: (e: Event) => { m.push(); m.setLegend('tol', Math.max(10, Math.min(200, +(e.target as HTMLInputElement).value | 0))); m.changed(false); } })));
+    legKids.push(el('p', { class: 'hint', text: 'Black, white or any other colour counts as walkable. Changing a colour re-reads the collision picture.' }));
+    sec('Colour legend', legKids, false);
+    // warnings and status
+    const warn = m.warnings();
+    if (warn.length) sec('Before you play', warn.map(w => el('p', { class: 'warn', text: w })));
+    this.statusEl = el('p', { class: 'status', id: 'ed-status', text: this.status });
+    s.appendChild(this.statusEl);
+  }
+  field(label: string, input: Node) { return el('label', { class: 'fld' }, [el('span', { text: label }), input]); }
+  fileBtn(text: string, accept: string, id: string, cb: (f: File) => void) {
+    const inp = el('input', { type: 'file', accept, id }) as HTMLInputElement;
+    inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; inp.value = ''; if (f) cb(f); });
+    return el('label', { class: 'filebtn' }, [text, inp]);
+  }
+  selName() { const s = this.model.sel!, it = this.model.selItem(); if (s.kind === 'obj') return (OBJ_TYPES.find(o => o[0] === it.t) || ['', it.t])[1]; return s.kind === 'window' ? 'Window' : s.kind === 'door' ? 'Buyable door' : 'Stairs'; }
+  propSheet(it: any): Node[] {
+    const m = this.model, s = m.sel!, out: Node[] = [];
+    const set = (k: string, v: any) => { m.push(); m.setProp(k, v); m.changed(false); };
+    const num = (v: number, fn: (n: number) => void) => el('input', { type: 'number', inputmode: 'numeric', min: 0, step: 50, value: v ?? 0, onchange: (e: Event) => fn(Math.max(0, +(e.target as HTMLInputElement).value | 0)) });
+    const sel = (opts: [string | number, string][], v: any, fn: (x: string) => void) => { const d = el('select', { onchange: (e: Event) => fn((e.target as HTMLSelectElement).value) }); for (const [k, n] of opts) { const o = el('option', { value: k, text: n }); if (String(k) === String(v)) (o as HTMLOptionElement).selected = true; d.appendChild(o); } return d; };
+    const dirs = (v: Dir, fn: (d: Dir) => void) => el('div', { class: 'chips' }, ([['n', '↑ N'], ['e', '→ E'], ['s', '↓ S'], ['w', '← W']] as [Dir, string][]).map(([d, t]) => { const b = el('button', { class: 'chip' + (v === d ? ' on' : ''), text: t, onclick: () => fn(d) }); return b; }));
+    const check = (v: boolean, fn: (b: boolean) => void) => el('input', { type: 'checkbox', checked: v ? 'checked' : false, onchange: (e: Event) => fn((e.target as HTMLInputElement).checked) });
+    if (s.kind === 'window') out.push(this.field('Zombies come from', dirs(it.dir, d => set('dir', d))));
+    if (s.kind === 'door') {
+      out.push(this.field('Name', el('input', { type: 'text', maxlength: 24, value: it.name, onchange: (e: Event) => set('name', (e.target as HTMLInputElement).value.slice(0, 24) || 'Door') })));
+      out.push(this.field('Price', num(it.cost, v => set('cost', v))));
+      const links = m.doorLinks()[s.i] || [];
+      out.push(el('p', { class: 'hint', id: 'ed-door-links', text: links.length >= 2 ? 'Opens the way between: ' + links.join(' ↔ ') : 'This door only touches ' + (links[0] || 'nothing') + '. Put it in a wall between two areas.' }));
+    }
+    if (s.kind === 'stairs') {
+      out.push(this.field('Walk this way to go up', dirs(it.dir, d => set('dir', d))));
+      const floors = m.map.floors.map((f, i) => [i, `${i + 1}. ${f.name}`] as [number, string]).filter(o => o[0] !== m.fi);
+      out.push(this.field('Leads to', floors.length ? sel(floors, it.to, v => set('to', +v)) : el('span', { text: 'Add a floor first' })));
+      out.push(el('p', { class: 'hint', text: `${it.w} × ${it.h} cells. The same spot on the other floor becomes the landing.` }));
+    }
+    if (s.kind === 'obj') {
+      if (it.t === 'gun') {
+        out.push(this.field('Weapon', sel(Object.keys(WEAPONS).filter(k => k !== 'popper').map(k => [k, WEAPONS[k].name]), it.weapon, v => set('weapon', v))));
+        out.push(this.field('Price', num(it.cost, v => set('cost', v))));
+        out.push(this.field('Ammo price', num(it.ammo, v => set('ammo', v))));
+      } else if (it.t === 'perk') {
+        out.push(this.field('Tonic', sel(Object.keys(PERKS).map(k => [k, `${PERKS[k].name} (${PERKS[k].desc})`]), it.perk, v => set('perk', v))));
+        out.push(this.field('Price', num(it.cost, v => set('cost', v))));
+        out.push(this.field('Needs power', check(!!it.power, b => set('power', b))));
+      } else if (it.t === 'bench') {
+        out.push(this.field('Price', num(it.cost, v => set('cost', v))));
+        out.push(this.field('Needs power', check(!!it.power, b => set('power', b))));
+      } else if (it.t === 'power') out.push(this.field('Price (0 = free)', num(it.cost || 0, v => set('cost', v))));
+      else if (it.t === 'crate') out.push(el('p', { class: 'hint', text: 'Each game the Lucky Locker appears at one of its spots.' }));
+      else out.push(el('p', { class: 'hint', text: it.t === 'pspawn' ? 'Where the player starts (one per map).' : 'Zombies can also appear here (handy on maps with no windows).' }));
+    }
+    const mv = (dx: number, dy: number) => () => { m.push(); if (m.moveSel(dx, dy)) m.changed(false); else m.undoStack.pop(); };
+    out.push(el('div', { class: 'chips' }, [
+      el('button', { text: '←', onclick: mv(-1, 0) }), el('button', { text: '↑', onclick: mv(0, -1) }), el('button', { text: '↓', onclick: mv(0, 1) }), el('button', { text: '→', onclick: mv(1, 0) }),
+      it.dir ? el('button', { text: 'Rotate', onclick: () => { m.push(); m.rotateSel(); m.changed(false); } }) : null,
+      el('button', { id: 'ed-delete', text: 'Delete', onclick: () => { m.push(); m.deleteSel(); m.changed(true); } }),
+      el('button', { text: 'Done', onclick: () => { m.sel = null; this.refresh(); } })
+    ]));
+    return out;
+  }
+
+  // ---------- files ----------
+  async fileImage(file: File): Promise<HTMLImageElement> {
+    const url = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('Could not read that file')); r.readAsDataURL(file); });
+    return await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('That file is not a picture this browser can read')); im.src = url; });
+  }
+  toCanvas(img: HTMLImageElement, max = MAX_IMG) {
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
+    const x = c.getContext('2d')!; x.imageSmoothingEnabled = false; x.drawImage(img, 0, 0, c.width, c.height); return c;
+  }
+  async importBg(file: File) {
+    try {
+      const im = await this.fileImage(file), c = this.toCanvas(im);
+      let url = c.toDataURL('image/webp', 0.82); if (!url.startsWith('data:image/webp')) url = c.toDataURL('image/jpeg', 0.82);
+      this.model.push(); this.model.setBackground(url, im.naturalWidth, im.naturalHeight); this.model.changed(false); this.fit();
+      this.setStatus(`Background loaded (${im.naturalWidth} × ${im.naturalHeight}). Now load the colour collision picture.`);
+    } catch (e) { this.setStatus((e as Error).message, true); }
+  }
+  async importCol(file: File) {
+    try {
+      const im = await this.fileImage(file), c = this.toCanvas(im, 4096), data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height);
+      this.model.push(); const n = this.model.importCollision(data); this.model.changed(false); this.fit();
+      const f = this.model.floor();
+      this.setStatus(`Read the collision picture: ${n.wall} wall cells, ${f.windows.length} windows, ${f.doors.length} doors, ${f.stairs.length} stairs. Check window arrows and door prices.`);
+    } catch (e) { this.setStatus((e as Error).message, true); }
+  }
+  async importJSON(file: File) {
+    try { const m = EditorModel.fromJSON(await file.text()); this.attach(m); this.scheduleSave(); this.setStatus(`Loaded "${m.map.name}" (${m.map.floors.length} floor${m.map.floors.length > 1 ? 's' : ''}).`); }
+    catch (e) { this.setStatus((e as Error).message || 'That is not a Groanyard map file.', true); }
+  }
+  download(name: string, blob: Blob) { const a = el('a', { href: URL.createObjectURL(blob), download: name }) as HTMLAnchorElement; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+  exportJSON() {
+    const json = this.model.toJSON(), safe = this.model.map.name.replace(/[^\w-]+/g, '_').slice(0, 40) || 'map';
+    this.download(safe + '.groanyard.json', new Blob([json], { type: 'application/json' }));
+    this.setStatus(`Saved ${safe}.groanyard.json (${Math.round(json.length / 1024)} KB). It opens here and in the PocketOS editor.`);
+    return json;
+  }
+  collisionCanvas(fi = this.model.fi) {
+    const img = this.model.collisionImageData(fi), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    c.getContext('2d')!.putImageData(new ImageData(img.data as any, img.width, img.height), 0, 0); return c;
+  }
+  downloadCollision() { this.collisionCanvas().toBlob(b => b && this.download(`${this.model.floor().name.replace(/[^\w-]+/g, '_')}_collision.png`, b), 'image/png'); this.setStatus('Downloaded this floor\'s collision picture. Paint over it in any art app and load it back.'); }
+  templateCanvas() {
+    const leg = legendOf(this.model.map), c = document.createElement('canvas'); c.width = 960; c.height = 640;
+    const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, 960, 640);
+    x.fillStyle = '#000'; x.font = 'bold 26px sans-serif'; x.fillText('Groanyard collision picture colours', 24, 40); x.font = '18px sans-serif';
+    const rows: [string, string][] = [['wall', 'Wall (blocks everyone and bullets)'], ['window', 'Window (zombies tear boards and climb in)'], ['door', 'Buyable door (costs points to open)'], ['stairs', 'Stairs (go to another floor)'], ['zspawn', 'Zombie spawn zone (outside)'], ['pspawn', 'Player start'], ['walk', 'Black, white or any other colour = walkable']];
+    rows.forEach(([k, t], i) => { x.fillStyle = k === 'walk' ? '#fff' : (leg as any)[k]; x.fillRect(24, 62 + i * 40, 32, 32); x.strokeStyle = '#000'; x.strokeRect(24, 62 + i * 40, 32, 32); x.fillStyle = '#000'; x.fillText((k === 'walk' ? '' : String((leg as any)[k]).toUpperCase() + '  ') + t, 70, 84 + i * 40); });
+    const plan = ['MMMMMMMMMMMMMMMMMMMM', 'MRRRRRRGRRRRRRGRRRRM', 'MR.................RM', 'MG.......C........RM', 'MR.................GM', 'MRRRRRBBRRRRRR.YY.RM', 'MR............R.YY.RM', 'MR............R....RM', 'MRRRRRRGRRRRRRRRGRRRM', 'MMMMMMMMMMMMMMMMMMMMM'];
+    const map: Record<string, string> = { R: leg.wall, G: leg.window, B: leg.door, Y: leg.stairs, M: leg.zspawn, C: leg.pspawn, '.': '#ffffff' };
+    plan.forEach((row, yy) => { for (let xx = 0; xx < row.length; xx++) { x.fillStyle = map[row[xx]] || '#fff'; x.fillRect(520 + xx * 20, 70 + yy * 20, 20, 20); } });
+    x.fillStyle = '#000'; x.font = '16px sans-serif';
+    x.fillText(`Example: one square = one cell = ${this.model.map.cellPx} picture pixels.`, 520, 300);
+    ['Draw the collision picture the same size as your', 'background picture. Paint solid colours, no blur.', 'Stairs: paint yellow on the lower floor, then set', 'their direction and floor in the editor.', 'Walk past the middle of the stairs to change floor.'].forEach((t, i) => x.fillText(t, 24, 380 + i * 26));
+    return c;
+  }
+  downloadTemplate() { this.templateCanvas().toBlob(b => b && this.download('groanyard_colour_template.png', b), 'image/png'); }
+
+  // ---------- play test ----------
+  playtest() {
+    const w = this.model.warnings();
+    this.saveNow().catch(() => {});
+    if (w.length) this.setStatus(w.join(' '), true);
+    this.onPlaytest(parseMap(this.model.toJSON()));
+  }
+
+  // ---------- view ----------
+  resize() {
+    const r = this.canvas.parentElement!.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+    this.canvas.width = Math.max(10, Math.round(r.width * dpr)); this.canvas.height = Math.max(10, Math.round(r.height * dpr));
+    this.canvas.style.width = r.width + 'px'; this.canvas.style.height = r.height + 'px';
+  }
+  view() { const dpr = this.canvas.width / Math.max(1, this.canvas.clientWidth); return { W: this.canvas.clientWidth, H: this.canvas.clientHeight, dpr }; }
+  fit() {
+    const f = this.model.floor(), { W, H } = this.view();
+    if (!W || !H) return;
+    this.cam.z = Math.max(0.05, Math.min(4, Math.min(W / (f.cols * C), H / (f.rows * C)) * 0.92));
+    this.cam.x = f.cols * C / 2; this.cam.y = f.rows * C / 2; this.needsDraw = true;
+  }
+  toWorld(sx: number, sy: number) { const { W, H } = this.view(); return { x: (sx - W / 2) / this.cam.z + this.cam.x, y: (sy - H / 2) / this.cam.z + this.cam.y }; }
+  toCell(sx: number, sy: number) { const w = this.toWorld(sx, sy); return { x: Math.floor(w.x / C), y: Math.floor(w.y / C) }; }
+  /** screen position (CSS px, relative to the canvas) of a cell centre: used by tests */
+  cellToScreen(cx: number, cy: number) { const { W, H } = this.view(); return { x: ((cx + 0.5) * C - this.cam.x) * this.cam.z + W / 2, y: ((cy + 0.5) * C - this.cam.y) * this.cam.z + H / 2 }; }
+  zoomAt(sx: number, sy: number, k: number) { const a = this.toWorld(sx, sy); this.cam.z = Math.max(0.05, Math.min(6, this.cam.z * k)); const b = this.toWorld(sx, sy); this.cam.x += a.x - b.x; this.cam.y += a.y - b.y; this.needsDraw = true; }
+
+  // ---------- input ----------
+  local(e: PointerEvent | WheelEvent) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  onDown(e: PointerEvent) {
+    e.preventDefault(); try { this.canvas.setPointerCapture(e.pointerId); } catch { /* fine */ }
+    const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    if (this.ptrs.size === 2) { // pinch: stop any stroke, remember the starting spread
+      if (this.stroke && this.stroke.changed) this.model.changed(this.stroke.regroup);
+      this.stroke = null;
+      const [a, b] = [...this.ptrs.values()];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, z: this.cam.z };
+      return;
+    }
+    if (this.ptrs.size > 2) return;
+    const c = this.toCell(p.x, p.y), m = this.model;
+    const panBtn = e.button === 1 || e.button === 2 || this.spaceDown;
+    if (panBtn || this.tool === 'pan') { this.stroke = { pan: true, x: p.x, y: p.y }; return; }
+    if (this.tool === 'select') {
+      const hit = m.hitTest(c.x, c.y);
+      if (hit) { m.sel = hit; this.stroke = { move: true, cell: c, pushed: false }; this.refresh(); }
+      else this.stroke = { pan: true, x: p.x, y: p.y, deselect: true, sx: p.x, sy: p.y };
+      return;
+    }
+    if (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door'))) {
+      const code: PaintCode = this.tool === 'paint' ? this.paintCode : this.place as PaintCode;
+      m.push(); m.paint(c.x, c.y, code, this.brush); this.overlayDirty = true; this.needsDraw = true;
+      this.stroke = { paint: true, code, last: c, changed: true, regroup: true };
+      return;
+    }
+    if (this.tool === 'place') {
+      if (this.place === 'stairs') this.stroke = { rect: true, a: c, b: c };
+      else this.stroke = { tap: true, a: c, sx: p.x, sy: p.y };
+    }
+  }
+  onMove(e: PointerEvent) {
+    const p = this.local(e);
+    if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, p);
+    this.hover = this.toCell(p.x, p.y); this.needsDraw = true;
+    if (this.pinch && this.ptrs.size >= 2) {
+      const [a, b] = [...this.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const before = this.toWorld(this.pinch.mx, this.pinch.my);
+      this.cam.z = Math.max(0.05, Math.min(6, this.pinch.z * d / Math.max(1, this.pinch.d)));
+      const after = this.toWorld(mx, my); this.cam.x += before.x - after.x; this.cam.y += before.y - after.y;
+      this.pinch.mx = mx; this.pinch.my = my; return;
+    }
+    const s = this.stroke; if (!s || !this.ptrs.has(e.pointerId)) return;
+    const c = this.toCell(p.x, p.y), m = this.model;
+    if (s.pan) { this.cam.x -= (p.x - s.x) / this.cam.z; this.cam.y -= (p.y - s.y) / this.cam.z; s.x = p.x; s.y = p.y; }
+    else if (s.paint) { if (c.x !== s.last.x || c.y !== s.last.y) { m.paintLine(s.last, c, s.code, this.brush); s.last = c; this.overlayDirty = true; } }
+    else if (s.move) {
+      const dx = c.x - s.cell.x, dy = c.y - s.cell.y;
+      if (dx || dy) { if (!s.pushed) { m.push(); s.pushed = true; } if (m.moveSel(dx, dy)) { s.cell = c; this.overlayDirty = true; s.changed = true; } }
+    } else if (s.rect) s.b = c;
+  }
+  onUp(e: PointerEvent) {
+    const p = this.local(e); this.ptrs.delete(e.pointerId);
+    if (this.pinch) { if (this.ptrs.size < 2) this.pinch = null; this.stroke = null; return; }
+    const s = this.stroke; this.stroke = null; if (!s) return;
+    const m = this.model;
+    if (s.pan && s.deselect && Math.hypot(p.x - s.sx, p.y - s.sy) < 6) { m.sel = null; this.refresh(); }
+    else if (s.paint) {
+      m.changed(true);
+      if (this.tool === 'place') { const list = s.code === 'window' ? m.floor().windows : m.floor().doors, i = list.findIndex(w => w.cells.some(q => q[0] === s.last.x && q[1] === s.last.y)); if (i >= 0) { m.sel = { kind: s.code as any, i }; this.refresh(); } }
+    }
+    else if (s.move && s.changed) m.changed(false);
+    else if (s.rect) { m.push(); m.placeStairs(s.a.x, s.a.y, s.b.x, s.b.y); m.changed(false); }
+    else if (s.tap && Math.hypot(p.x - s.sx, p.y - s.sy) < 10) { m.push(); if (m.placeObject(this.place as ObjType, s.a.x, s.a.y) >= 0) m.changed(false); else m.undoStack.pop(); }
+  }
+  onWheel(e: WheelEvent) { e.preventDefault(); const p = this.local(e); this.zoomAt(p.x, p.y, Math.pow(1.0015, -e.deltaY)); }
+  onKey(e: KeyboardEvent, down: boolean) {
+    if (this.root.classList.contains('hidden')) return;
+    const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.key === ' ') { this.spaceDown = down; e.preventDefault(); return; }
+    if (!down) return;
+    const m = this.model, k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return; }
+    if (mod && k === 'y') { e.preventDefault(); m.redo(); return; }
+    if ((k === 'delete' || k === 'backspace') && m.sel) { m.push(); m.deleteSel(); m.changed(true); return; }
+    if (k === 'r' && m.sel) { m.push(); m.rotateSel(); m.changed(false); return; }
+    const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+    if (arrows[k] && m.sel) { e.preventDefault(); m.push(); if (m.moveSel(...arrows[k])) m.changed(false); else m.undoStack.pop(); return; }
+    const num = +k; if (num >= 1 && num <= PAINT_CODES.length && !mod) { this.tool = 'paint'; this.paintCode = PAINT_CODES[num - 1]; this.refresh(); }
+  }
+
+  // ---------- drawing ----------
+  loop() { this.raf = requestAnimationFrame(() => this.loop()); if (this.needsDraw) { this.needsDraw = false; this.draw(); } }
+  bgImage(src: string | null): HTMLImageElement | null {
+    if (!src) return null;
+    if (!this.bgCache.has(src)) { this.bgCache.set(src, null); const im = new Image(); im.onload = () => { this.bgCache.set(src, im); this.needsDraw = true; }; im.src = src; }
+    return this.bgCache.get(src) || null;
+  }
+  buildOverlay() {
+    const m = this.model, f = m.floor(), leg = legendOf(m.map), o = this.overlay;
+    o.width = f.cols; o.height = f.rows; const x = o.getContext('2d')!, im = x.createImageData(f.cols, f.rows);
+    const rgb: Record<number, [number, number, number]> = {}; CLASSES.forEach(k => { rgb[CODE[k]] = hexRgb((leg as any)[k]); });
+    for (let i = 0; i < f.cells.length; i++) { const q = rgb[f.cells[i]]; if (!q) continue; im.data[i * 4] = q[0]; im.data[i * 4 + 1] = q[1]; im.data[i * 4 + 2] = q[2]; im.data[i * 4 + 3] = 255; }
+    x.putImageData(im, 0, 0); this.overlayDirty = false;
+  }
+  draw() {
+    const c = this.ctx, m = this.model, f = m.floor(), { W, H, dpr } = this.view(), z = this.cam.z;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = '#15191a'; c.fillRect(0, 0, W, H);
+    c.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - this.cam.x * z), dpr * (H / 2 - this.cam.y * z));
+    const MW = f.cols * C, MH = f.rows * C;
+    const bg = this.bgImage(f.bg);
+    if (bg) c.drawImage(bg, 0, 0, MW, MH); else { c.fillStyle = '#2b2f2c'; c.fillRect(0, 0, MW, MH); }
+    if (this.overlayDirty) this.buildOverlay();
+    c.imageSmoothingEnabled = false; c.globalAlpha = this.overlayAlpha; c.drawImage(this.overlay, 0, 0, MW, MH); c.globalAlpha = 1; c.imageSmoothingEnabled = true;
+    if (this.showGrid && z * C >= 10) {
+      c.strokeStyle = 'rgba(255,255,255,0.08)'; c.lineWidth = 1 / z; c.beginPath();
+      for (let x = 0; x <= f.cols; x++) { c.moveTo(x * C, 0); c.lineTo(x * C, MH); }
+      for (let y = 0; y <= f.rows; y++) { c.moveTo(0, y * C); c.lineTo(MW, y * C); }
+      c.stroke();
+    }
+    c.strokeStyle = '#ffffff55'; c.lineWidth = 2 / z; c.strokeRect(0, 0, MW, MH);
+    const label = (t: string, x: number, y: number, size = 13, color = '#fff') => { c.font = `bold ${size / Math.max(0.6, z)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 3 / Math.max(0.6, z); c.strokeStyle = '#000'; c.strokeText(t, x, y); c.fillStyle = color; c.fillText(t, x, y); };
+    const arrow = (x0: number, y0: number, x1: number, y1: number, color: string, w = 3) => {
+      const a = Math.atan2(y1 - y0, x1 - x0), h = 10; c.strokeStyle = color; c.fillStyle = color; c.lineWidth = w;
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - Math.cos(a - 0.5) * h, y1 - Math.sin(a - 0.5) * h); c.lineTo(x1 - Math.cos(a + 0.5) * h, y1 - Math.sin(a + 0.5) * h); c.closePath(); c.fill();
+    };
+    // windows: arrow from outside toward the window = the way zombies come in
+    f.windows.forEach(w => { const bb = bbox(w.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C, [vx, vy] = DIRV[w.dir]; arrow(cx + vx * C * 1.6, cy + vy * C * 1.6, cx + vx * C * 0.55, cy + vy * C * 0.55, '#7dff7d'); });
+    // doors: price, name, linked areas
+    const links = m.doorLinks();
+    f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label('$' + d.cost, cx, cy - 7, 12); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
+    // stairs (this floor's, and landings of stairs from other floors)
+    m.map.floors.forEach((g, gi) => g.stairs.forEach(s => {
+      const mine = gi === m.fi, landing = s.to === m.fi; if (!mine && !landing) return;
+      const x = s.x * C, y = s.y * C, w = s.w * C, h = s.h * C, v = DIRV[s.dir];
+      c.setLineDash(mine ? [] : [6, 5]); c.strokeStyle = '#ffe27a'; c.lineWidth = 3 / z; c.strokeRect(x, y, w, h); c.setLineDash([]);
+      const cx = x + w / 2, cy = y + h / 2, len = (v[0] ? w : h) * 0.4;
+      arrow(cx - v[0] * len, cy - v[1] * len, cx + v[0] * len, cy + v[1] * len, '#ffe27a', 3);
+      c.strokeStyle = '#ff9a3c'; c.lineWidth = 2; c.beginPath(); if (v[0]) { c.moveTo(cx, y); c.lineTo(cx, y + h); } else { c.moveTo(x, cy); c.lineTo(x + w, cy); } c.stroke();
+      label(mine ? `to ${s.to + 1}. ${m.map.floors[s.to]?.name ?? '?'}` : `from ${gi + 1}. ${g.name}`, cx, y - 9, 11, '#ffe27a');
+    }));
+    // objects
+    for (const o of f.objects) {
+      const [col, ch] = OBJ_LOOK[o.t] || ['#888', '•'], x = o.x * C, y = o.y * C, ly = y + C + 6 + (o.x % 2) * 12;
+      c.fillStyle = col; c.fillRect(x + 5, y + 5, C - 10, C - 10); c.strokeStyle = '#000'; c.lineWidth = 2 / z; c.strokeRect(x + 5, y + 5, C - 10, C - 10);
+      label(ch, x + C / 2, y + C / 2, 16);
+      if (o.t === 'gun') label(`${WEAPONS[o.weapon || '']?.name ?? '?'} $${o.cost}`, x + C / 2, ly, 10, '#ffe9c7');
+      else if (o.t === 'perk') label(`${PERKS[o.perk || '']?.name ?? '?'} $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
+      else if (o.t === 'bench') label(`Overclocker $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
+      else if (o.t === 'power' && o.cost) label('$' + o.cost, x + C / 2, ly, 10, '#ffe9c7');
+    }
+    // selection
+    const it = m.selItem();
+    if (it && m.sel) {
+      c.strokeStyle = '#4fd1ff'; c.lineWidth = 3 / z; c.setLineDash([8 / z, 5 / z]);
+      if (m.sel.kind === 'obj') c.strokeRect(it.x * C + 1, it.y * C + 1, C - 2, C - 2);
+      else if (m.sel.kind === 'stairs') c.strokeRect(it.x * C - 3, it.y * C - 3, it.w * C + 6, it.h * C + 6);
+      else { const bb = bbox(it.cells); c.strokeRect(bb.x * C - 3, bb.y * C - 3, bb.w * C + 6, bb.h * C + 6); }
+      c.setLineDash([]);
+    }
+    // brush outline / stairs rectangle
+    if (this.stroke && this.stroke.rect) { const a = this.stroke.a, b = this.stroke.b; c.strokeStyle = '#ffe27a'; c.lineWidth = 2 / z; c.strokeRect(Math.min(a.x, b.x) * C, Math.min(a.y, b.y) * C, (Math.abs(b.x - a.x) + 1) * C, (Math.abs(b.y - a.y) + 1) * C); }
+    else if (this.hover && (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door')))) { const r = this.brush - 1; c.strokeStyle = '#ffffffaa'; c.lineWidth = 2 / z; c.strokeRect((this.hover.x - r) * C, (this.hover.y - r) * C, (r * 2 + 1) * C, (r * 2 + 1) * C); }
+    else if (this.hover && this.tool === 'place') { c.strokeStyle = '#ffffff88'; c.lineWidth = 2 / z; c.strokeRect(this.hover.x * C, this.hover.y * C, C, C); }
+  }
+}

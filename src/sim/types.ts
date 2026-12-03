@@ -1,0 +1,47 @@
+/* Plain-data types for the simulation. Everything in World is JSON-safe, so a world can be saved,
+   hashed, or sent over the network as-is. */
+
+/** One player's input for one tick. Small integers only, so it packs into a few bytes online. */
+export interface Cmd {
+  mx: number;      // move x, -100..100
+  my: number;      // move y, -100..100
+  aim: number;     // aim angle in milliradians (-3142..3142)
+  fire: number;    // 1 while firing
+  use: number;     // 1 while the use/buy button is held (press = buy, hold = rebuild)
+  reload: number;  // 1 on the tick reload was pressed
+  swap: number;    // 1 on the tick swap was pressed
+}
+export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0 };
+
+export interface WeaponSlot { id: string; up: boolean; mag: number; res: number; upT: number }
+export interface Player {
+  id: number; name: string; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
+  hp: number; maxhp: number; lastHurt: number; inv: number;
+  downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
+  weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; perks: Record<string, number>;
+  points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
+}
+export type ZType = 'walker' | 'brute' | 'skitter';
+export type ZState = 'out' | 'tear' | 'enter' | 'in';
+export interface Zombie {
+  id: number; type: ZType; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
+  hp: number; maxhp: number; speed: number; dmg: number; pts: number; pressure: number;
+  state: ZState; win: number; tear: number; tearT: number; attackT: number; swipe: number; hitT: number;
+  flank: boolean; stuckT: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
+}
+export interface Bullet { id: number; owner: number; x: number; y: number; f: number; vx: number; vy: number; dmg: number; pierce: number; splash: number; life: number; hits: number[]; up: boolean }
+export interface Drop { id: number; type: string; x: number; y: number; f: number; t: number }
+export interface SimEvent { type: string; x?: number; y?: number; f?: number; a?: number; s?: string; p?: number }
+
+export interface World {
+  version: 1; seed: number; rng: number; tick: number; time: number; mode: 'play' | 'over';
+  round: number; roundState: 'break' | 'active'; breakT: number; special: boolean;
+  toSpawn: number; spawned: number; brutesLeft: number; dropsRound: number;
+  dir: { phase: 'build' | 'peak' | 'relax'; phaseT: number; spawnCd: number; pressure: number; budget: number };
+  players: Player[]; zombies: Zombie[]; bullets: Bullet[]; drops: Drop[];
+  doorsOpen: boolean[]; boards: number[]; winActive: boolean[]; power: boolean;
+  crate: { station: number; state: 'idle' | 'spin' | 'ready'; t: number; weapon: string; icon: string; tick: number; owner: number };
+  fx: { twice: number; onetap: number };
+  nextId: number; navDirty: boolean; navT: number; navKey: string;
+  events: SimEvent[];
+}

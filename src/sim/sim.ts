@@ -1,0 +1,692 @@
+/* Groanyard simulation. Pure TypeScript: no Phaser, no DOM, no Math.random, no clock.
+   step() advances exactly one fixed tick (1/30 s) from a list of per-player commands.
+   Same map + same seed + same commands = same world, bit for bit, on the same JS engine.
+   That is what makes replays, tests, and a future server-authoritative co-op mode possible. */
+import { CELL as C, D, DT, WEAPONS, WEAPON_IDS, PERKS, POWERS, POWER_IDS, START_WEAPON, UPGRADED_AMMO_COST, CRATE_COST, CRATE_SPIN, CRATE_WAIT, UPGRADE_SECONDS, upgradedDef, WeaponDef } from './data';
+import { CODE } from './map';
+import { Floor, Level, Station, cellAt, cellOf } from './level';
+import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
+import { rand, randRange, randInt, pick } from './rng';
+import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, SimEvent } from './types';
+
+const BOARDS = D.windows.boards;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+
+export interface Prompt { kind: string; ref: number; cost: number; text: string; can: boolean; hold: boolean }
+
+export class Sim {
+  level: Level; world: World; nav: NavFloor[];
+  private navEvery: number;
+  constructor(level: Level, world: World) {
+    this.level = level; this.world = world; this.nav = makeNav(level);
+    const biggest = Math.max(...level.floors.map(F => F.cols * F.rows));
+    this.navEvery = biggest <= 8000 ? 1 : biggest <= 40000 ? 3 : 6;
+    this.refreshNav(true);
+  }
+
+  // ---------- creation ----------
+  static create(level: Level, seed: number, playerCount = 1): Sim {
+    const w: World = {
+      version: 1, seed: seed | 0, rng: seed | 0, tick: 0, time: 0, mode: 'play',
+      round: 0, roundState: 'break', breakT: D.firstBreakSeconds, special: false, toSpawn: 0, spawned: 0, brutesLeft: 0, dropsRound: 0,
+      dir: { phase: 'build', phaseT: 0, spawnCd: 0, pressure: 0, budget: 0 },
+      players: [], zombies: [], bullets: [], drops: [],
+      doorsOpen: level.doors.map(() => false), boards: level.windows.map(() => BOARDS), winActive: level.windows.map(() => false),
+      power: !level.hasPower,
+      crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1 },
+      fx: { twice: 0, onetap: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: []
+    };
+    const crates = level.stations.filter(s => s.kind === 'crate');
+    if (crates.length) w.crate.station = pick(w, crates).id;
+    for (let i = 0; i < Math.max(1, Math.min(4, playerCount)); i++) w.players.push(newPlayer(i, level, i));
+    const sim = new Sim(level, w);
+    sim.updateReach();
+    return sim;
+  }
+
+  // ---------- cell rules ----------
+  pWalk(F: Floor, i: number): boolean {
+    if (i < 0) return false; const k = F.grid[i];
+    return k === CODE.walk || k === CODE.stairs || k === CODE.zspawn || k === CODE.pspawn || (k === CODE.door && this.world.doorsOpen[F.doorOf[i]]);
+  }
+  bulletStop(F: Floor, i: number): boolean {
+    if (i < 0) return true; const k = F.grid[i];
+    return k === CODE.wall || (k === CODE.door && !this.world.doorsOpen[F.doorOf[i]]);
+  }
+  /** Light is blocked by walls and closed doors (windows let light through). */
+  lightBlock(f: number, cx: number, cy: number): boolean { const F = this.level.floors[f]; return this.bulletStop(F, cellAt(F, cx, cy)); }
+
+  /** Push a circle out of solid cells. */
+  collide(e: { x: number; y: number }, r: number, f: number, solid: (F: Floor, i: number) => boolean) {
+    const F = this.level.floors[f];
+    for (let pass = 0; pass < 2; pass++) {
+      const x0 = Math.floor((e.x - r) / C), x1 = Math.floor((e.x + r) / C), y0 = Math.floor((e.y - r) / C), y1 = Math.floor((e.y + r) / C);
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        if (!solid(F, cellAt(F, tx, ty))) continue;
+        const cx = clamp(e.x, tx * C, tx * C + C), cy = clamp(e.y, ty * C, ty * C + C);
+        const dx = e.x - cx, dy = e.y - cy, d2 = dx * dx + dy * dy;
+        if (d2 >= r * r) continue;
+        if (d2 > 1e-4) { const d = Math.sqrt(d2), k = (r - d) / d; e.x += dx * k; e.y += dy * k; }
+        else {
+          const l = e.x - tx * C, rr = tx * C + C - e.x, u = e.y - ty * C, b = ty * C + C - e.y, m = Math.min(l, rr, u, b);
+          if (m === l) e.x = tx * C - r; else if (m === rr) e.x = tx * C + C + r; else if (m === u) e.y = ty * C - r; else e.y = ty * C + C + r;
+        }
+      }
+    }
+  }
+  private pSolid = (F: Floor, i: number) => !this.pWalk(F, i);
+
+  // ---------- reach: which windows lead into space the players can get to ----------
+  updateReach() {
+    const lv = this.level, w = this.world;
+    const reach = lv.floors.map(F => new Uint8Array(F.cols * F.rows));
+    const st: [number, number][] = [];
+    for (const p of w.players) { const F = lv.floors[p.f], i = cellOf(F, p.x, p.y); if (i >= 0 && !reach[p.f][i]) { reach[p.f][i] = 1; st.push([p.f, i]); } }
+    while (st.length) {
+      const [f, c] = st.pop()!, F = lv.floors[f], cx = c % F.cols, cy = (c - cx) / F.cols;
+      if (F.stairOf[c] >= 0) { const s = lv.stairs[F.stairOf[c]], o = s.f === f ? s.to : s.f, FO = lv.floors[o], oi = cellAt(FO, cx, cy); if (oi >= 0 && !reach[o][oi]) { reach[o][oi] = 1; st.push([o, oi]); } }
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ni = cellAt(F, cx + dx, cy + dy); if (ni >= 0 && !reach[f][ni] && this.pWalk(F, ni)) { reach[f][ni] = 1; st.push([f, ni]); } }
+    }
+    lv.windows.forEach((win, i) => { const F = lv.floors[win.f], j = cellOf(F, win.inX, win.inY); w.winActive[i] = j >= 0 && !!reach[win.f][j]; });
+    this.reach = reach;
+  }
+  reach: Uint8Array[] = [];
+
+  // ---------- navigation ----------
+  refreshNav(force = false) {
+    const w = this.world, lv = this.level;
+    if (!force && w.tick % this.navEvery !== 0 && !w.navDirty) return;
+    w.navDirty = false;
+    const alive = w.players.filter(p => !p.out && !p.downed);
+    const targets = alive.length ? alive : w.players.filter(p => !p.out);
+    const zWalk = (F: Floor) => (i: number) => this.pWalk(F, i);
+    lv.floors.forEach((F, fi) => {
+      const nf = this.nav[fi], walk = zWalk(F);
+      computeNearWall(F, nf, walk);
+      nf.density.fill(0);
+      for (const z of w.zombies) if (z.f === fi && z.state === 'in') { const i = cellOf(F, z.x, z.y); if (i >= 0 && nf.density[i] < 250) nf.density[i] += z.type === 'brute' ? 3 : 1; }
+      const here = targets.filter(p => p.f === fi);
+      let sources: number[];
+      if (here.length) sources = here.map(p => cellOf(F, p.x, p.y));
+      else {
+        const pf = new Set(targets.map(p => p.f)); sources = [];
+        for (const s of lv.stairs) if ((s.f === fi && pf.has(s.to)) || (s.to === fi && pf.has(s.f)))
+          for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) sources.push(cellAt(F, x, y));
+      }
+      if (!sources.length) { nf.direct.fill(INF); nf.flank.fill(INF); return; }
+      const srcs: NavSource[] = here.map(p => ({ x: p.x, y: p.y, ang: p.ang }));
+      dijkstra(F, nf.direct, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 6);
+      dijkstra(F, nf.flank, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 20 + (srcs.length ? frontPenalty(F, i, srcs) : 0));
+    });
+  }
+
+  // ---------- events and points ----------
+  ev(e: SimEvent) { this.world.events.push(e); }
+  addPoints(p: Player, n: number) { const v = this.world.fx.twice > 0 ? n * 2 : n; p.points += v; p.score += v; }
+  banner(text: string, sub = '', color = '#ffe9c7') { this.ev({ type: 'banner', s: text + '|' + sub + '|' + color }); }
+
+  // ---------- main step ----------
+  step(cmds: Cmd[]) {
+    const w = this.world; w.events.length = 0;
+    if (w.mode !== 'play') return;
+    w.tick++; w.time = w.tick * DT;
+    for (let i = 0; i < w.players.length; i++) this.updatePlayer(w.players[i], cmds[i] || cmds[0]);
+    this.refreshNav();
+    this.updateRound();
+    this.updateZombies();
+    this.updateBullets();
+    this.updateDrops();
+    this.updateCrate();
+    if (w.fx.twice > 0) w.fx.twice = Math.max(0, w.fx.twice - DT);
+    if (w.fx.onetap > 0) w.fx.onetap = Math.max(0, w.fx.onetap - DT);
+    this.checkGameOver();
+  }
+
+  // ---------- rounds and the horde director ----------
+  zombieHp(r: number) { const h = D.health; return r < h.expFromRound ? h.base + h.perRound * (r - 1) : h.expStart * Math.pow(h.expGrowth, r - (h.expFromRound - 1)); }
+  roundCount(r: number) { const c = D.roundCount; return r <= 1 ? c.first : Math.min(c.max, Math.floor(c.base + r * c.linear + r * r * c.quad)); }
+  isSwarm(r: number) { return r >= D.specials.swarmFrom && r % D.specials.swarmEvery === 0; }
+  budget(r: number) { const d = D.director; return Math.min(d.budgetMax, d.budgetBase + d.budgetPerRound * r); }
+
+  startRound(r: number) {
+    const w = this.world, s = D.specials;
+    w.round = r; w.special = this.isSwarm(r);
+    w.toSpawn = w.special ? Math.floor(s.swarmCountBase + r * s.swarmCountPerRound) * Math.max(1, w.players.length) : Math.round(this.roundCount(r) * (1 + 0.5 * (w.players.length - 1)));
+    w.spawned = 0; w.dropsRound = 0; for (const p of w.players) p.repairPts = 0;
+    w.brutesLeft = !w.special && r >= s.bruteFrom && r % s.bruteEvery === 0 ? 1 + Math.floor((r - s.bruteFrom) / s.bruteExtraEvery) : 0;
+    w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0; w.dir.spawnCd = 1.2;
+    if (w.special) this.banner('ROUND ' + r, 'Skitter swarm! They squeeze through the boards!', '#d58cff');
+    else this.banner('ROUND ' + r, w.brutesLeft ? 'Something big is coming...' : r === 1 ? 'Hold the house!' : '', '#ff5d4d');
+    this.ev({ type: 'round', a: r, s: w.special ? 'swarm' : '' });
+  }
+  endRound() {
+    const w = this.world; w.roundState = 'break'; w.breakT = D.breakSeconds;
+    this.banner('Round ' + w.round + ' survived', 'Next round in a few seconds');
+    this.ev({ type: 'roundEnd', a: w.round });
+  }
+  updateRound() {
+    const w = this.world, d = D.director, dir = w.dir;
+    if (w.roundState === 'break') { w.breakT -= DT; if (w.breakT <= 0) this.startRound(w.round + 1); return; }
+    let alive = 0, pressure = 0;
+    for (const z of w.zombies) { alive++; pressure += z.pressure; }
+    dir.pressure = pressure;
+    // director phases: build up -> hold a peak -> short breather
+    let budget = this.budget(w.round);
+    dir.phaseT += DT;
+    if (dir.phase === 'build' && (pressure >= budget * 0.9 || dir.phaseT >= d.buildSeconds)) { dir.phase = 'peak'; dir.phaseT = 0; }
+    else if (dir.phase === 'peak' && dir.phaseT >= d.peakSeconds) { dir.phase = 'relax'; dir.phaseT = 0; this.ev({ type: 'relax' }); }
+    else if (dir.phase === 'relax' && dir.phaseT >= d.relaxSeconds) { dir.phase = 'build'; dir.phaseT = 0; }
+    if (dir.phase === 'relax') budget *= d.relaxFactor;
+    const hurt = w.players.some(p => !p.out && !p.downed && p.hp < p.maxhp * d.mercyHealth);
+    if (hurt) budget *= d.mercyFactor;
+    if (w.special) budget = d.budgetMax; // swarms are meant to overwhelm
+    dir.budget = budget;
+    if (w.spawned < w.toSpawn) {
+      dir.spawnCd -= DT;
+      if (dir.spawnCd <= 0 && alive < d.maxAlive && pressure < budget) {
+        const burst = !w.special && rand(w) < d.burstChance ? randInt(w, d.burstSize[1] - d.burstSize[0] + 1) + d.burstSize[0] : 1;
+        let made = 0;
+        for (let k = 0; k < burst && w.spawned < w.toSpawn && alive + made < d.maxAlive; k++) {
+          let type: ZType = 'walker';
+          if (w.special) type = 'skitter';
+          else if (w.brutesLeft > 0 && (rand(w) < 0.2 || w.toSpawn - w.spawned <= w.brutesLeft)) { type = 'brute'; w.brutesLeft--; }
+          else if (w.round >= D.specials.lateBruteFrom && rand(w) < D.specials.lateBruteChance) type = 'brute';
+          if (this.spawnZombie(type)) { w.spawned++; made++; } else break;
+        }
+        dir.spawnCd = w.special ? randRange(w, d.swarmGap[0], d.swarmGap[1]) : Math.max(d.spawnGapMin, d.spawnGapBase - w.round * d.spawnGapPerRound) * randRange(w, 0.6, 1.3) * (made > 1 ? 1.6 : 1);
+        if (!made) dir.spawnCd = 0.3;
+      }
+    } else if (alive === 0) this.endRound();
+  }
+
+  /** Pick a window: nearer is likelier, busy windows less likely (spread), flankers prefer windows behind a player. */
+  pickWindow(flank: boolean): number {
+    const w = this.world, lv = this.level, d = D.director;
+    const players = w.players.filter(p => !p.out);
+    const busy = new Int32Array(lv.windows.length);
+    for (const z of w.zombies) if (z.state !== 'in' && z.win >= 0) busy[z.win]++;
+    let total = 0; const weights: number[] = [];
+    lv.windows.forEach((win, i) => {
+      let wt = 0;
+      if (w.winActive[i]) {
+        let best = 0;
+        for (const p of players) {
+          const dx = win.cx - p.x, dy = win.cy - p.y, dist = Math.hypot(dx, dy);
+          let s = 1 / (1 + dist / (C * 7)) * (win.f === p.f ? 1 : 0.3);
+          if (flank) { const dot = (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / (dist || 1); s *= 1 + 2.5 * Math.max(0, -dot); }
+          best = Math.max(best, s);
+        }
+        wt = best * Math.pow(d.windowSpreadPenalty, busy[i]);
+      }
+      weights.push(wt); total += wt;
+    });
+    if (total <= 0) return -1;
+    let r = rand(w) * total;
+    for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0 && weights[i] > 0) return i; }
+    return weights.findIndex(x => x > 0);
+  }
+
+  spawnZombie(type: ZType): Zombie | null {
+    const w = this.world, lv = this.level, T = D.types[type], r = w.round;
+    const flank = type !== 'brute' && r >= D.director.flankFromRound && rand(w) < D.director.flankChance;
+    const wi = this.pickWindow(flank);
+    let x: number, y: number, f: number, state: Zombie['state'] = 'out';
+    if (wi >= 0) { const win = lv.windows[wi]; x = win.spX; y = win.spY; f = win.f; }
+    else {
+      // no windows: use spawn zones the zombies can walk from
+      const ok = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = cellOf(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
+      if (!ok.length) return null;
+      const z = pick(w, ok); x = z.x; y = z.y; f = z.f; state = 'in';
+    }
+    let hp = this.zombieHp(r), speed: number;
+    if (type === 'skitter') { const s = D.types.skitter; hp = s.hpBase + s.hpPerRound * r; speed = randRange(w, s.speed[0], s.speed[1]); }
+    else if (type === 'brute') { hp *= D.types.brute.hpMult; speed = D.types.brute.speed; }
+    else {
+      const S = D.speed, run = clamp((r - S.runChance.fromRound + 1) * S.runChance.perRound, 0, S.runChance.max), jog = clamp((r - S.jogChance.fromRound + 1) * S.jogChance.perRound, 0, S.jogChance.max), roll = rand(w);
+      speed = roll < run ? randRange(w, S.run[0], S.run[1]) : roll < jog ? randRange(w, S.jog[0], S.jog[1]) : randRange(w, S.walk[0], S.walk[1]);
+    }
+    hp = Math.round(hp * (1 + 0.25 * (w.players.length - 1)));
+    const z: Zombie = {
+      id: w.nextId++, type, x, y, f, r: T.radius, ang: 0, vx: 0, vy: 0, hp, maxhp: hp, speed, dmg: T.damage, pts: T.points, pressure: T.pressure,
+      state, win: wi, tear: T.tearSeconds, tearT: 0, attackT: 0, swipe: 0, hitT: 0, flank, stuckT: 0, jitterT: 0, jx: 0, jy: 0, kx: 0, ky: 0, lastX: x, lastY: y
+    };
+    w.zombies.push(z);
+    this.ev({ type: 'spawn', x, y, f, s: type });
+    return z;
+  }
+
+  // ---------- stairs ----------
+  stairAlong(s: { x: number; y: number; w: number; h: number; dir: string }, x: number, y: number) {
+    if (s.dir === 'n') return (s.y + s.h) * C - y;
+    if (s.dir === 's') return y - s.y * C;
+    if (s.dir === 'e') return x - s.x * C;
+    return (s.x + s.w) * C - x;
+  }
+  stairMid(s: { w: number; h: number; dir: string }) { return (s.dir === 'n' || s.dir === 's' ? s.h : s.w) * C / 2; }
+  /** New floor if the point crossed the middle of the stairs it is standing on, else the same floor. */
+  stairCross(x: number, y: number, f: number): number {
+    const F = this.level.floors[f], i = cellOf(F, x, y);
+    if (i < 0 || F.stairOf[i] < 0) return f;
+    const s = this.level.stairs[F.stairOf[i]], a = this.stairAlong(s, x, y), m = this.stairMid(s);
+    if (f === s.f && a >= m) return s.to;
+    if (f === s.to && a < m) return s.f;
+    return f;
+  }
+
+  // ---------- player ----------
+  wdef(ws: WeaponSlot): WeaponDef { return ws.up ? upgradedDef(ws.id) : WEAPONS[ws.id]; }
+  updatePlayer(p: Player, cmd: Cmd) {
+    const w = this.world;
+    if (p.out) return;
+    if (p.inv > 0) p.inv -= DT;
+    if (p.downed) { this.updateDowned(p); p.prevUse = cmd.use; return; }
+    // move
+    let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
+    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
+    const speed = 190;
+    p.vx = mx * speed; p.vy = my * speed; p.moving = ml > 0.1;
+    p.x += p.vx * DT; p.y += p.vy * DT;
+    this.collide(p, p.r, p.f, this.pSolid);
+    const nf = this.stairCross(p.x, p.y, p.f);
+    if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.banner(this.level.floors[nf].name, '', '#9fd0e8'); this.ev({ type: 'floor', a: nf, p: p.id }); }
+    p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
+    // weapon
+    const ws = p.weapons[p.cur], d = this.wdef(ws);
+    if (p.fireCd > 0) p.fireCd -= DT;
+    if (p.firedT > 0) p.firedT -= DT;
+    if (ws.upT > 0) { ws.upT -= DT; if (ws.upT <= 0) this.finishUpgrade(p, ws); }
+    if (p.reloadT > 0) { p.reloadT -= DT; if (p.reloadT <= 0) { const need = d.mag - ws.mag, take = Math.min(need, ws.res); ws.mag += take; ws.res -= take; this.ev({ type: 'reloaded', p: p.id }); } }
+    if (cmd.reload) this.startReload(p);
+    if (cmd.swap && p.weapons.length > 1 && ws.upT <= 0) { p.cur = (p.cur + 1) % p.weapons.length; p.reloadT = 0; p.fireCd = 0.25; this.ev({ type: 'swap', p: p.id }); }
+    const cw = p.weapons[p.cur], cd = this.wdef(cw);
+    if (cmd.fire && p.fireCd <= 0 && p.reloadT <= 0 && cw.upT <= 0) {
+      if (cw.mag > 0) { this.fire(p, cw, cd); p.fireCd = 1 / (cd.rate * (p.perks.rapidpulse ? 1.3 : 1)); if (cw.mag === 0 && cw.res > 0) this.startReload(p); }
+      else if (cw.res > 0) this.startReload(p);
+      else { p.fireCd = 0.4; this.ev({ type: 'empty', p: p.id }); }
+    }
+    // regen
+    if (w.time - p.lastHurt > D.player.regenDelay && p.hp < p.maxhp) p.hp = Math.min(p.maxhp, p.hp + D.player.regenPerSecond * DT);
+    // use: press buys, hold rebuilds / revives
+    const pressed = cmd.use && !p.prevUse;
+    const pr = this.prompt(p);
+    if (pr && pr.hold && cmd.use) this.holdAction(p, pr);
+    else { p.repT = 0; }
+    if (pr && !pr.hold && pressed) this.doAction(p, pr);
+    p.prevUse = cmd.use;
+    // pick up drops
+    for (let i = w.drops.length - 1; i >= 0; i--) { const dr = w.drops[i]; if (dr.f === p.f && Math.hypot(dr.x - p.x, dr.y - p.y) < 30) { w.drops.splice(i, 1); this.applyPower(p, dr.type, dr.x, dr.y); } }
+  }
+  startReload(p: Player) {
+    const ws = p.weapons[p.cur], d = this.wdef(ws);
+    if (p.reloadT > 0 || ws.mag >= d.mag || ws.res <= 0 || ws.upT > 0) return;
+    p.reloadT = d.reload * (p.perks.quickhands ? 0.5 : 1);
+    this.ev({ type: 'reload', p: p.id });
+  }
+  fire(p: Player, ws: WeaponSlot, d: WeaponDef) {
+    const w = this.world; ws.mag--; p.firedT = 0.06;
+    const n = d.pellets || 1;
+    const mx = p.x + Math.cos(p.ang) * (p.r + 8), my = p.y + Math.sin(p.ang) * (p.r + 8);
+    for (let k = 0; k < n; k++) {
+      const a = p.ang + randRange(w, -d.spread, d.spread);
+      const b: Bullet = { id: w.nextId++, owner: p.id, x: p.x + Math.cos(p.ang) * 6, y: p.y + Math.sin(p.ang) * 6, f: p.f, vx: Math.cos(a) * d.speed, vy: Math.sin(a) * d.speed, dmg: d.dmg, pierce: d.pierce, splash: d.splash || 0, life: d.life || 0.8, hits: [], up: ws.up };
+      w.bullets.push(b);
+    }
+    this.ev({ type: 'shot', x: mx, y: my, f: p.f, a: p.ang, s: d.snd, p: p.id });
+  }
+  hurtPlayer(p: Player, dmg: number, fromX: number, fromY: number) {
+    const w = this.world;
+    if (p.downed || p.inv > 0 || p.out) return;
+    p.hp -= dmg; p.lastHurt = w.time;
+    this.ev({ type: 'hurt', x: p.x, y: p.y, f: p.f, a: dmg, p: p.id });
+    const dx = p.x - fromX, dy = p.y - fromY, dl = Math.hypot(dx, dy) || 1;
+    p.x += dx / dl * 6; p.y += dy / dl * 6; this.collide(p, p.r, p.f, this.pSolid);
+    if (p.hp <= 0) this.downPlayer(p);
+  }
+  downPlayer(p: Player) {
+    p.hp = 0; p.downed = true; p.reloadT = 0;
+    if (p.perks.secondwind) { delete p.perks.secondwind; p.selfRevive = true; p.downT = D.player.reviveSeconds; this.banner('DOWN!', 'Second Wind is getting you back up...', '#6fdc7a'); }
+    else { p.selfRevive = false; p.bleedT = 30; this.banner('DOWN!', this.world.players.length > 1 ? 'A teammate can pick you up' : '', '#ff5d4d'); }
+    this.ev({ type: 'down', p: p.id, x: p.x, y: p.y, f: p.f });
+  }
+  updateDowned(p: Player) {
+    if (p.selfRevive) { p.downT -= DT; if (p.downT <= 0) this.revive(p); return; }
+    p.bleedT -= DT;
+    if (p.bleedT <= 0) { p.out = true; this.ev({ type: 'bledout', p: p.id }); }
+  }
+  revive(p: Player) {
+    p.downed = false; p.selfRevive = false; p.hp = p.maxhp; p.inv = D.player.reviveInvuln; p.lastHurt = this.world.time; p.reviveT = 0;
+    this.ev({ type: 'revive', p: p.id, x: p.x, y: p.y, f: p.f });
+  }
+  checkGameOver() {
+    const w = this.world;
+    const standing = w.players.some(p => !p.out && (!p.downed || p.selfRevive));
+    if (!standing) { w.mode = 'over'; this.ev({ type: 'gameover', a: w.round }); }
+  }
+
+  // ---------- prompts and buying ----------
+  prompt(p: Player): Prompt | null {
+    const w = this.world, lv = this.level;
+    let best: Prompt | null = null, bd = 1e9;
+    const offer = (d: number, max: number, pr: Prompt) => { if (d < max && d < bd) { bd = d; best = pr; } };
+    for (const s of lv.stations) {
+      if (s.f !== p.f) continue;
+      if (s.kind === 'crate' && s.id !== w.crate.station) continue;
+      const d = Math.hypot(s.x - p.x, s.y - p.y); if (d >= 60) continue;
+      offer(d, 60, this.stationPrompt(p, s));
+    }
+    for (const dr of lv.doors) {
+      if (dr.f !== p.f || w.doorsOpen[dr.id]) continue;
+      const d = Math.hypot(dr.cx - p.x, dr.cy - p.y) - 10;
+      offer(d, 70, { kind: 'door', ref: dr.id, cost: dr.cost, text: 'Open ' + dr.name, can: true, hold: false });
+    }
+    for (const win of lv.windows) {
+      if (win.f !== p.f || w.boards[win.id] >= BOARDS || !w.winActive[win.id]) continue;
+      const d = Math.hypot(win.inX - p.x, win.inY - p.y);
+      offer(d, 56, { kind: 'window', ref: win.id, cost: 0, text: 'Hold to rebuild the window', can: true, hold: true });
+    }
+    for (const o of w.players) {
+      if (o === p || !o.downed || o.selfRevive || o.out || o.f !== p.f) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      offer(d - 20, 50, { kind: 'revive', ref: o.id, cost: 0, text: 'Hold to pick up ' + o.name, can: true, hold: true });
+    }
+    return best;
+  }
+  stationPrompt(p: Player, s: Station): Prompt {
+    const w = this.world, pr: Prompt = { kind: s.kind, ref: s.id, cost: 0, text: '', can: true, hold: false };
+    const needPower = s.power && !w.power;
+    if (s.kind === 'gun') {
+      const W = WEAPONS[s.ref], have = p.weapons.find(x => x.id === s.ref);
+      if (have) { pr.cost = have.up ? UPGRADED_AMMO_COST : s.ammo; pr.text = 'Ammo for ' + (have.up ? upgradedDef(s.ref).name : W.name); }
+      else { pr.cost = s.cost; pr.text = 'Buy ' + W.name; }
+    } else if (s.kind === 'perk') {
+      const P = PERKS[s.ref];
+      if (p.perks[s.ref]) { pr.text = 'You have ' + P.name; pr.can = false; }
+      else if (needPower) { pr.text = P.name + ' needs the power on'; pr.can = false; }
+      else { pr.cost = s.cost; pr.text = 'Drink ' + P.name + ' (' + P.desc + ')'; }
+    } else if (s.kind === 'power') {
+      if (w.power) { pr.text = 'The power is on'; pr.can = false; } else { pr.cost = s.cost; pr.text = 'Turn the power on'; }
+    } else if (s.kind === 'crate') {
+      const c = w.crate;
+      if (c.state === 'idle') { pr.cost = CRATE_COST; pr.text = 'Lucky Locker: random weapon'; }
+      else if (c.state === 'spin') { pr.text = 'Lucky Locker is spinning...'; pr.can = false; }
+      else if (c.owner !== p.id) { pr.text = 'Not your Lucky Locker pick'; pr.can = false; }
+      else pr.text = 'Take the ' + WEAPONS[c.weapon].name;
+    } else if (s.kind === 'bench') {
+      const ws = p.weapons[p.cur];
+      if (needPower) { pr.text = 'The Overclocker needs the power on'; pr.can = false; }
+      else if (ws.upT > 0) { pr.text = 'Overclocking...'; pr.can = false; }
+      else if (ws.up) { pr.text = 'Already overclocked'; pr.can = false; }
+      else { pr.cost = s.cost; pr.text = 'Overclock your ' + WEAPONS[ws.id].name; }
+    }
+    return pr;
+  }
+  pay(p: Player, cost: number): boolean { if (p.points < cost) { this.ev({ type: 'deny', p: p.id }); return false; } p.points -= cost; this.ev({ type: 'buy', p: p.id, a: cost }); return true; }
+  giveWeapon(p: Player, id: string) {
+    const d = WEAPONS[id], slot: WeaponSlot = { id, up: false, mag: d.mag, res: d.reserve, upT: 0 };
+    if (p.weapons.length < 2) { p.weapons.push(slot); p.cur = p.weapons.length - 1; }
+    else p.weapons[p.cur] = slot;
+    p.reloadT = 0;
+  }
+  doAction(p: Player, pr: Prompt) {
+    const w = this.world, lv = this.level;
+    if (!pr.can) { this.ev({ type: 'deny', p: p.id }); return; }
+    if (pr.kind === 'door') {
+      if (!this.pay(p, pr.cost)) return;
+      w.doorsOpen[pr.ref] = true; w.navDirty = true; this.updateReach();
+      const dr = lv.doors[pr.ref]; this.ev({ type: 'door', x: dr.cx, y: dr.cy, f: dr.f, a: dr.id });
+    } else if (pr.kind === 'gun') {
+      const s = lv.stations[pr.ref], have = p.weapons.find(x => x.id === s.ref);
+      if (!this.pay(p, pr.cost)) return;
+      if (have) { const d = this.wdef(have); have.mag = d.mag; have.res = d.reserve; } else this.giveWeapon(p, s.ref);
+    } else if (pr.kind === 'perk') {
+      const s = lv.stations[pr.ref]; if (!this.pay(p, pr.cost)) return;
+      p.perks[s.ref] = 1;
+      if (s.ref === 'ironhide') { p.maxhp = D.player.ironHideHp; p.hp = p.maxhp; }
+      this.ev({ type: 'perk', s: s.ref, p: p.id });
+    } else if (pr.kind === 'power') {
+      if (!this.pay(p, pr.cost)) return;
+      w.power = true; this.banner('POWER ON', 'Machines that need power work now', '#9fd0e8'); this.ev({ type: 'power' });
+    } else if (pr.kind === 'crate') {
+      const c = w.crate;
+      if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; this.ev({ type: 'crate', s: 'spin' }); }
+      else if (c.state === 'ready' && c.owner === p.id) { this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
+    } else if (pr.kind === 'bench') {
+      const ws = p.weapons[p.cur]; if (!this.pay(p, pr.cost)) return;
+      ws.upT = UPGRADE_SECONDS; p.reloadT = 0; this.ev({ type: 'bench', s: ws.id });
+    }
+  }
+  holdAction(p: Player, pr: Prompt) {
+    const w = this.world;
+    if (pr.kind === 'window') {
+      p.repT += DT;
+      if (p.repT >= D.windows.repairSeconds) {
+        p.repT = 0;
+        if (w.boards[pr.ref] < BOARDS) {
+          w.boards[pr.ref]++;
+          if (p.repairPts < D.windows.repairPointsCapPerRound) { p.repairPts += D.windows.repairPoints; this.addPoints(p, D.windows.repairPoints); }
+          const win = this.level.windows[pr.ref]; this.ev({ type: 'board', x: win.cx, y: win.cy, f: win.f, a: pr.ref });
+        }
+      }
+    } else if (pr.kind === 'revive') {
+      const o = w.players.find(x => x.id === pr.ref); if (!o) return;
+      o.reviveT += DT; o.reviveBy = p.id;
+      if (o.reviveT >= 3) this.revive(o);
+    }
+  }
+  finishUpgrade(p: Player, ws: WeaponSlot) {
+    ws.up = true; ws.upT = 0; const d = this.wdef(ws); ws.mag = d.mag; ws.res = d.reserve;
+    this.banner(d.name.toUpperCase(), 'Overclocked!', '#c58bff'); this.ev({ type: 'upgraded', s: ws.id, p: p.id });
+  }
+
+  // ---------- crate ----------
+  updateCrate() {
+    const w = this.world, c = w.crate;
+    if (c.state === 'spin') {
+      c.t -= DT; c.tick -= DT;
+      if (c.tick <= 0) { c.tick = 0.09; c.icon = this.crateRoll(); }
+      if (c.t <= 0) {
+        const owner = w.players.find(p => p.id === c.owner);
+        const pool = WEAPON_IDS.filter(id => !owner || !owner.weapons.some(x => x.id === id));
+        c.weapon = pool.length ? pick(w, pool) : 'hailstorm'; c.icon = c.weapon; c.state = 'ready'; c.t = CRATE_WAIT;
+        this.ev({ type: 'crate', s: 'ready' });
+      }
+    } else if (c.state === 'ready') { c.t -= DT; if (c.t <= 0) { c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'gone' }); } }
+  }
+  crateRoll(): string { return pick(this.world, WEAPON_IDS); }
+
+  // ---------- zombies ----------
+  nearestPlayer(z: Zombie): Player | null {
+    let best: Player | null = null, bd = 1e18;
+    for (const p of this.world.players) {
+      if (p.out || (p.downed && this.world.players.some(q => !q.out && !q.downed))) continue;
+      const d = (p.x - z.x) ** 2 + (p.y - z.y) ** 2 + (p.f === z.f ? 0 : 1e9);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+  updateZombies() {
+    const w = this.world, lv = this.level;
+    for (const z of w.zombies) {
+      if (z.hitT > 0) z.hitT -= DT;
+      if (z.swipe > 0) z.swipe -= DT;
+      const p = this.nearestPlayer(z);
+      if (z.state !== 'in') { this.windowBehaviour(z, p); continue; }
+      const F = lv.floors[z.f], nf = this.nav[z.f], walk = (i: number) => this.pWalk(F, i);
+      const ci = cellOf(F, z.x, z.y);
+      let dx = 0, dy = 0;
+      const sameFloor = p && p.f === z.f;
+      const pd = p ? Math.hypot(p.x - z.x, p.y - z.y) : 1e9;
+      if (sameFloor && p && pd < C * 1.6) { dx = p.x - z.x; dy = p.y - z.y; }
+      else if (ci >= 0 && F.stairOf[ci] >= 0 && p && p.f !== z.f) {
+        // on stairs that lead toward the player's floor: keep walking across them
+        const s = lv.stairs[F.stairOf[ci]], v = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[s.dir]!;
+        const sign = z.f === s.f ? 1 : -1; dx = v[0] * sign; dy = v[1] * sign;
+      } else {
+        const field = z.flank && pd > C * 3 ? nf.flank : nf.direct;
+        const ni = ci >= 0 ? bestStep(F, field, ci, walk) : -1;
+        if (ni >= 0) { dx = (ni % F.cols + 0.5) * C - z.x; dy = (Math.floor(ni / F.cols) + 0.5) * C - z.y; }
+        else if (p && sameFloor) { dx = p.x - z.x; dy = p.y - z.y; }
+      }
+      let dl = Math.hypot(dx, dy);
+      if (dl > 1e-6) { dx /= dl; dy /= dl; }
+      // separation: steer away from close neighbours so they spread out instead of stacking
+      let sx = 0, sy = 0;
+      for (const o of w.zombies) {
+        if (o === z || o.f !== z.f || o.state !== 'in') continue;
+        const ox = z.x - o.x, oy = z.y - o.y, rr = z.r + o.r + 8, d2 = ox * ox + oy * oy;
+        if (d2 >= rr * rr || d2 < 1e-4) continue;
+        const d = Math.sqrt(d2), k = (rr - d) / rr * (o.type === 'brute' ? 1.6 : 1);
+        sx += ox / d * k; sy += oy / d * k;
+      }
+      if (z.jitterT > 0) { z.jitterT -= DT; dx += z.jx; dy += z.jy; }
+      dx += sx * 1.3; dy += sy * 1.3;
+      dl = Math.hypot(dx, dy);
+      const reach = p ? z.r + p.r + 4 : 0;
+      let speed = z.speed;
+      if (sameFloor && p && pd < reach - 2 && !p.downed) speed = 0;
+      // smooth turning
+      const tvx = dl > 1e-6 ? dx / dl * speed : 0, tvy = dl > 1e-6 ? dy / dl * speed : 0;
+      z.vx += (tvx - z.vx) * 0.35; z.vy += (tvy - z.vy) * 0.35;
+      z.x += (z.vx + z.kx * 4) * DT; z.y += (z.vy + z.ky * 4) * DT;
+      z.kx *= 0.8; z.ky *= 0.8;
+      if (p && sameFloor) z.ang = Math.atan2(p.y - z.y, p.x - z.x); else if (dl > 1e-6) z.ang = Math.atan2(dy, dx);
+      this.collide(z, z.r, z.f, this.pSolid);
+      const nfl = this.stairCross(z.x, z.y, z.f); if (nfl !== z.f) z.f = nfl;
+      // stuck check: barely moved for a second while trying to move -> wiggle
+      if (w.tick % 15 === 0) {
+        const moved = Math.hypot(z.x - z.lastX, z.y - z.lastY);
+        if (speed > 0 && moved < z.speed * 0.5 * 0.15) { z.stuckT += 0.5; if (z.stuckT >= 1) { const a = rand(w) * Math.PI * 2; z.jx = Math.cos(a) * 0.9; z.jy = Math.sin(a) * 0.9; z.jitterT = 0.6; z.stuckT = 0; } }
+        else z.stuckT = 0;
+        z.lastX = z.x; z.lastY = z.y;
+      }
+      if (p && sameFloor) this.attack(z, p, pd < z.r + p.r + 7);
+    }
+    // hard de-overlap so nobody ends up inside anybody
+    const zs = w.zombies;
+    for (let a = 0; a < zs.length; a++) {
+      const A = zs[a]; if (A.state === 'enter' || A.state === 'out') continue;
+      for (let b = a + 1; b < zs.length; b++) {
+        const B = zs[b]; if (B.f !== A.f || B.state === 'enter' || B.state === 'out') continue;
+        const ddx = B.x - A.x, ddy = B.y - A.y, rr = A.r + B.r - 2, d2 = ddx * ddx + ddy * ddy;
+        if (d2 >= rr * rr || d2 < 1e-4) continue;
+        const dd = Math.sqrt(d2), push = (rr - dd) / dd * 0.5, wa = A.type === 'brute' ? 0.2 : 1, wb = B.type === 'brute' ? 0.2 : 1;
+        if (A.state !== 'tear') { A.x -= ddx * push * wa; A.y -= ddy * push * wa; }
+        if (B.state !== 'tear') { B.x += ddx * push * wb; B.y += ddy * push * wb; }
+      }
+    }
+    for (const Z of zs) {
+      if (Z.state !== 'in') continue;
+      this.collide(Z, Z.r, Z.f, this.pSolid);
+      for (const p of w.players) {
+        if (p.f !== Z.f || p.out) continue;
+        const px = p.x - Z.x, py = p.y - Z.y, pr = Z.r + p.r - 3, pd2 = px * px + py * py;
+        if (pd2 < pr * pr && pd2 > 0.01) { const pdd = Math.sqrt(pd2), k2 = (pr - pdd) / pdd * 0.35; p.x += px * k2; p.y += py * k2; this.collide(p, p.r, p.f, this.pSolid); }
+      }
+    }
+    if (zs.length && rand(w) < DT * 0.25) this.ev({ type: 'groan' });
+  }
+  windowBehaviour(z: Zombie, p: Player | null) {
+    const w = this.world, win = this.level.windows[z.win];
+    if (!win) { z.state = 'in'; return; }
+    if (z.state === 'out') {
+      const dx = win.outX - z.x, dy = win.outY - z.y, d = Math.hypot(dx, dy);
+      if (d < 8) z.state = w.boards[z.win] > 0 && z.type !== 'skitter' ? 'tear' : 'enter';
+      else { const s = Math.min(d, z.speed * DT); z.x += dx / d * s; z.y += dy / d * s; z.ang = Math.atan2(dy, dx); }
+    } else if (z.state === 'tear') {
+      z.ang = Math.atan2(win.cy - z.y, win.cx - z.x);
+      if (w.boards[z.win] <= 0) z.state = 'enter';
+      else {
+        z.tearT += DT;
+        if (z.tearT >= z.tear) { z.tearT = 0; w.boards[z.win]--; this.ev({ type: 'tear', x: win.cx, y: win.cy, f: win.f, a: win.id }); }
+      }
+      if (p && p.f === z.f) this.attack(z, p, Math.hypot(p.x - z.x, p.y - z.y) < 64);
+    } else if (z.state === 'enter') {
+      const dx = win.inX - z.x, dy = win.inY - z.y, d = Math.hypot(dx, dy);
+      if (d < 6) z.state = 'in';
+      else { const s = Math.min(d, z.speed * 0.9 * DT + (z.type === 'skitter' ? 1 : 0)); z.x += dx / d * s; z.y += dy / d * s; z.ang = Math.atan2(dy, dx); }
+    }
+  }
+  attack(z: Zombie, p: Player, inReach: boolean) {
+    if (z.attackT < 0) { z.attackT += DT; return; }
+    if (!inReach || p.downed) { z.attackT = 0; return; }
+    z.attackT += DT;
+    if (z.attackT >= 0.45) { z.attackT = -0.65; z.swipe = 0.2; this.hurtPlayer(p, z.dmg, z.x, z.y); this.ev({ type: 'swipe', x: z.x, y: z.y, f: z.f }); }
+  }
+
+  // ---------- bullets ----------
+  updateBullets() {
+    const w = this.world, lv = this.level;
+    for (let bi = w.bullets.length - 1; bi >= 0; bi--) {
+      const b = w.bullets[bi]; let dead = false;
+      const F = lv.floors[b.f], sp = Math.hypot(b.vx, b.vy), steps = Math.max(1, Math.ceil(sp * DT / 14)), sdt = DT / steps;
+      for (let s = 0; s < steps && !dead; s++) {
+        b.x += b.vx * sdt; b.y += b.vy * sdt;
+        if (this.bulletStop(F, cellOf(F, b.x, b.y))) { if (b.splash) this.explode(b, b.x - b.vx * sdt, b.y - b.vy * sdt); this.ev({ type: 'impact', x: b.x - b.vx * sdt, y: b.y - b.vy * sdt, f: b.f }); dead = true; break; }
+        for (const z of w.zombies) {
+          if (z.f !== b.f || z.hp <= 0 || b.hits.includes(z.id)) continue;
+          const dx = z.x - b.x, dy = z.y - b.y;
+          if (dx * dx + dy * dy > (z.r + 3) * (z.r + 3)) continue;
+          b.hits.push(z.id);
+          if (b.splash) { this.explode(b, b.x, b.y); dead = true; break; }
+          this.damageZombie(z, b.dmg, b.owner, b.vx / sp, b.vy / sp);
+          if (b.pierce-- <= 0) { dead = true; break; }
+        }
+      }
+      b.life -= DT;
+      if (dead || b.life <= 0) w.bullets.splice(bi, 1);
+    }
+    for (let i = w.zombies.length - 1; i >= 0; i--) if (w.zombies[i].hp <= 0) w.zombies.splice(i, 1);
+  }
+  explode(b: Bullet, x: number, y: number) {
+    this.ev({ type: 'boom', x, y, f: b.f, a: b.splash });
+    for (const z of this.world.zombies) {
+      if (z.f !== b.f || z.hp <= 0) continue;
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d < b.splash + z.r) { const k = 1 - 0.5 * d / (b.splash + z.r); this.damageZombie(z, b.dmg * k, b.owner, (z.x - x) / (d || 1), (z.y - y) / (d || 1)); }
+    }
+  }
+  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number) {
+    const w = this.world, p = w.players.find(q => q.id === owner);
+    if (w.fx.onetap > 0) dmg = z.hp + 1;
+    z.hp -= dmg; z.hitT = 0.08; z.kx += nx * (z.type === 'brute' ? 4 : 18); z.ky += ny * (z.type === 'brute' ? 4 : 18);
+    this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type });
+    if (p) this.addPoints(p, 10);
+    if (z.hp <= 0) this.killZombie(z, p || null);
+  }
+  killZombie(z: Zombie, by: Player | null) {
+    const w = this.world; z.hp = 0;
+    this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type });
+    if (!by) return;
+    by.kills++; this.addPoints(by, z.pts);
+    let dx = z.x, dy = z.y;
+    if (z.state !== 'in') { const win = this.level.windows[z.win]; if (win) { dx = win.inX; dy = win.inY; } }
+    const remaining = w.zombies.filter(o => o.hp > 0).length;
+    const lastOfSwarm = w.special && w.spawned >= w.toSpawn && remaining === 0;
+    if (lastOfSwarm) this.spawnDrop('fullclip', dx, dy, z.f);
+    else if (w.dropsRound < D.drops.maxPerRound && rand(w) < D.drops.chance) { w.dropsRound++; this.spawnDrop(pick(w, POWER_IDS), dx, dy, z.f); }
+  }
+
+  // ---------- drops ----------
+  spawnDrop(type: string, x: number, y: number, f: number) { this.world.drops.push({ id: this.world.nextId++, type, x, y, f, t: 20 }); this.ev({ type: 'drop', x, y, f, s: type }); }
+  updateDrops() { const w = this.world; for (let i = w.drops.length - 1; i >= 0; i--) { w.drops[i].t -= DT; if (w.drops[i].t <= 0) w.drops.splice(i, 1); } }
+  applyPower(p: Player, type: string, x: number, y: number) {
+    const w = this.world, P = POWERS[type];
+    if (type === 'fullclip') for (const pl of w.players) for (const ws of pl.weapons) { const d = this.wdef(ws); ws.mag = d.mag; ws.res = d.reserve; }
+    else if (type === 'twicenice') w.fx.twice = P.dur || 30;
+    else if (type === 'onetap') w.fx.onetap = P.dur || 30;
+    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, 400); this.ev({ type: 'bigboom', x, y }); }
+    else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, 200); }
+    this.banner(P.name.toUpperCase(), P.desc, '#ffd84a');
+    this.ev({ type: 'power-up', s: type, x, y, p: p.id });
+  }
+}
+
+export function newPlayer(id: number, lv: Level, slot: number): Player {
+  const d = WEAPONS[START_WEAPON], off = [[0, 0], [30, 0], [0, 30], [30, 30]][slot] || [0, 0];
+  return {
+    id, name: 'Player ' + (id + 1), x: lv.pspawn.x + off[0], y: lv.pspawn.y + off[1], f: lv.pspawn.f, r: 14, ang: -Math.PI / 2, vx: 0, vy: 0,
+    hp: D.player.hp, maxhp: D.player.hp, lastHurt: -99, inv: 0, downed: false, downT: 0, selfRevive: false, bleedT: 0, reviveBy: -1, reviveT: 0, out: false,
+    weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, perks: {},
+    points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0
+  };
+}

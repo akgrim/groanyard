@@ -1,0 +1,67 @@
+# Groanyard — art spec (for Artur)
+
+The game ships with plain placeholder shapes. Every placeholder is a **slot**. You draw the art, drop the PNG in `public/assets/`, put its file name in `public/assets/manifest.json`, and reload. No code changes are needed. If a file is missing or broken, the game quietly uses the placeholder.
+
+## Golden rules
+
+- **PNG with a transparent background.**
+- **Top-down view, facing RIGHT (east).** The game rotates characters to aim, so draw each one once, facing right.
+- **Draw at 2× the in-game size.** The manifest's `scale: 0.5` shrinks it back down, so it stays sharp on phones and big screens.
+- **Same canvas size for every frame** of one character, and keep the character centred in it. The centre of the frame is where it stands.
+- One map cell = 40 game units. A normal zombie is about 26 units across. Draw it about 52 px across on a 64 px frame.
+
+## Characters (sprite sheets)
+
+A sprite sheet is one PNG holding all frames in a grid, **left to right, then top to bottom**, numbered from 0. Every frame is the same size. The manifest lists which frame numbers make each animation.
+
+| Slot | Frame size | Shown at | Animations (frame numbers in the default manifest) |
+| --- | --- | --- | --- |
+| `player` | 64 × 64 | ~32 units | `idle` [0], `walk` [1–4], `shoot` [5], `reload` [6–7], `down` [8] |
+| `zombie_walker` | 64 × 64 | ~26 units | `walk` [0–3], `tear` (pulling boards) [4–5], `attack` (swipe) [6–7] |
+| `zombie_brute` | 96 × 96 | ~42 units | `walk` [0–3], `tear` [4–5], `attack` [6–7] |
+| `zombie_skitter` | 48 × 48 | ~18 units | `walk` [0–3], `tear` [0–1], `attack` [4–5] |
+
+Example: a player sheet that is 3 frames wide × 3 tall at 64 px is a 192 × 192 PNG. Frame 0 is top-left, frame 3 starts the second row, and frame 8 is bottom-right.
+
+You can change the frame numbers, speeds (`fps`) and looping in the manifest to match what you drew. If you only draw `walk`, the game uses `walk` for everything that is missing.
+
+**Animation names the game asks for:** `idle`, `walk`, `shoot`, `reload`, `down` (player), and `walk`, `tear`, `attack` (zombies). Extra animations you add are simply unused until we hook them up.
+
+## Single images
+
+| Slot | Size | What it is |
+| --- | --- | --- |
+| `station_gun` | 64 × 64 | Wall gun board |
+| `station_perk` | 64 × 64 | Tonic machine |
+| `station_power` | 64 × 64 | Power switch |
+| `station_bench` | 64 × 64 | Overclocker |
+| `station_crate` | 64 × 64 | Lucky Locker |
+| `door_closed` | 80 × 80 | One cell of a closed buyable door |
+| `window_board` | 80 × 12 | One board across a window |
+| `drop_fullclip`, `drop_twicenice`, `drop_bigboom`, `drop_onetap`, `drop_boardblitz` | 56 × 56 | Power-up drops |
+| `fx_muzzle`, `fx_spark`, `fx_goo` | 48 × 48, 8 × 8, 32 × 32 | Effects |
+
+## Floor pictures (backgrounds)
+
+- **Your own maps:** load the background picture and the colour collision picture in the map editor. The picture is saved inside the map file.
+- **Built-in maps:** in `manifest.json` → `floorArt`, set `"farm/0"` (Cinder Farm ground floor), `"farm/1"` (hay loft) or `"house/0"`. Draw at **80 px per map cell**:
+  - Cinder Farm: 42 × 34 cells → **3360 × 2720 px** for each floor
+  - The House: 29 × 23 cells → **2320 × 1840 px**
+- The game shrinks anything over 4096 px on a side.
+- Lighting and shadows are added by the game. Draw the floor **fully lit**, and don't paint shadows or darkness into it.
+
+## File naming
+
+- Lowercase, no spaces: `player.png`, `zombie_brute.png`, `drop_onetap.png`, `floors/farm_ground.png`.
+- Put them anywhere under `public/assets/` (for example `public/assets/sprites/`). In the manifest, the path is written from `public/assets/`, like `"file": "sprites/player.png"`.
+
+## Example manifest entry
+
+```json
+"player": { "file": "sprites/player.png", "frameWidth": 64, "frameHeight": 64, "scale": 0.5,
+  "anims": { "idle": { "frames": [0], "fps": 1 }, "walk": { "frames": [1,2,3,4], "fps": 10, "loop": true } } }
+```
+
+## Keep it original
+
+Use your own names, characters and art. Don't copy logos, characters, maps or sounds from other games.

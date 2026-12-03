@@ -1,0 +1,122 @@
+/* The Groanyard map file format ("groanyard-map", version 1). It is the same file the PocketOS
+   level editor exports, so maps made there load here unchanged.
+   A map has floors. Each floor has a cell grid (read from the color collision image), an optional
+   background picture (a data: URL), and windows, doors, stairs and objects placed in cell units. */
+
+export const CODE = { walk: 0, wall: 1, window: 2, door: 3, stairs: 4, zspawn: 5, pspawn: 6 } as const;
+export const DEFAULT_LEGEND = { wall: '#ff0000', window: '#00ff00', door: '#0000ff', stairs: '#ffff00', zspawn: '#ff00ff', pspawn: '#00ffff', tol: 90 };
+export type Dir = 'n' | 's' | 'e' | 'w';
+export const DIRV: Record<Dir, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
+
+export interface MapWindow { cells: [number, number][]; dir: Dir }
+export interface MapDoor { cells: [number, number][]; cost: number; name: string }
+export interface MapStairs { x: number; y: number; w: number; h: number; dir: Dir; to: number; manual?: boolean }
+export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean }
+export interface MapFloor {
+  name: string; cols: number; rows: number; bg: string | null; bgStyle?: string | null;
+  cells: Uint8Array; windows: MapWindow[]; doors: MapDoor[]; stairs: MapStairs[]; objects: MapObject[];
+}
+export interface GMap { format: 'groanyard-map'; version: 1; name: string; cellPx: number; legend: typeof DEFAULT_LEGEND; floors: MapFloor[]; builtin?: boolean }
+
+export function rle(cells: ArrayLike<number>): string {
+  const out: string[] = []; let i = 0;
+  while (i < cells.length) { const c = cells[i]; let n = 1; while (i + n < cells.length && cells[i + n] === c) n++; out.push(n > 1 ? c + '*' + n : String(c)); i += n; }
+  return out.join('.');
+}
+export function unrle(s: string, len: number): Uint8Array {
+  const cells = new Uint8Array(len); let i = 0;
+  String(s || '').split('.').forEach(part => {
+    if (!part) return;
+    const a = part.split('*'), c = (+a[0]) | 0, n = a.length > 1 ? (+a[1]) | 0 : 1;
+    for (let k = 0; k < n && i < len; k++) cells[i++] = c;
+  });
+  return cells;
+}
+
+function legendOf(src: any) { const L: any = {}; const s = (src && src.legend) || {}; for (const k in DEFAULT_LEGEND) L[k] = s[k] != null ? s[k] : (DEFAULT_LEGEND as any)[k]; return L; }
+const isDir = (d: any): d is Dir => d === 'n' || d === 's' || d === 'e' || d === 'w';
+const cellList = (a: any): [number, number][] => Array.isArray(a) ? a.filter((c: any) => Array.isArray(c) && c.length >= 2).map((c: any) => [c[0] | 0, c[1] | 0] as [number, number]) : [];
+
+/** Read a map file (text or already-parsed JSON). Throws a friendly error for anything else. */
+export function parseMap(text: string | object): GMap {
+  const j: any = typeof text === 'string' ? JSON.parse(text) : text;
+  if (!j || j.format !== 'groanyard-map' || !Array.isArray(j.floors) || !j.floors.length) throw new Error('That is not a Groanyard map file.');
+  const map: GMap = { format: 'groanyard-map', version: 1, name: String(j.name || 'Map').slice(0, 40), cellPx: Math.max(4, Math.min(256, +j.cellPx || 32)), legend: legendOf(j), floors: [] };
+  j.floors.slice(0, 8).forEach((f: any, i: number) => {
+    const cols = Math.max(4, Math.min(512, f.cols | 0)), rows = Math.max(4, Math.min(512, f.rows | 0));
+    map.floors.push({
+      name: String(f.name || 'Floor ' + (i + 1)).slice(0, 30), cols, rows,
+      bg: typeof f.bg === 'string' && f.bg.indexOf('data:image/') === 0 ? f.bg : (typeof f.bg === 'string' && /^[\w./-]+\.(png|jpe?g|webp)$/i.test(f.bg) ? f.bg : null),
+      bgStyle: f.bgStyle || null,
+      cells: f.cells instanceof Uint8Array ? f.cells : unrle(f.cells, cols * rows),
+      windows: (f.windows || []).map((w: any) => ({ cells: cellList(w.cells), dir: isDir(w.dir) ? w.dir : 'n' })),
+      doors: (f.doors || []).map((d: any, k: number) => ({ cells: cellList(d.cells), cost: Math.max(0, d.cost | 0), name: String(d.name || 'Door ' + (k + 1)).slice(0, 30) })),
+      stairs: (f.stairs || []).map((s: any) => ({ x: s.x | 0, y: s.y | 0, w: Math.max(1, s.w | 0), h: Math.max(1, s.h | 0), dir: isDir(s.dir) ? s.dir : 'n', to: s.to | 0, ...(s.manual ? { manual: true } : {}) })),
+      objects: (f.objects || []).filter((o: any) => o && typeof o.t === 'string').map((o: any) => ({ ...o, x: o.x | 0, y: o.y | 0 }))
+    });
+  });
+  return map;
+}
+
+export function serializeMap(map: GMap): string {
+  return JSON.stringify({
+    format: 'groanyard-map', version: 1, name: map.name, cellPx: map.cellPx, legend: map.legend,
+    floors: map.floors.map(f => ({ name: f.name, cols: f.cols, rows: f.rows, bg: f.bg || null, bgStyle: f.bgStyle || null, cells: rle(f.cells), windows: f.windows, doors: f.doors, stairs: f.stairs, objects: f.objects }))
+  });
+}
+
+export function components(cells: ArrayLike<number>, cols: number, rows: number, code: number): [number, number][][] {
+  const seen = new Uint8Array(cells.length), out: [number, number][][] = [];
+  for (let i = 0; i < cells.length; i++) {
+    if (cells[i] !== code || seen[i]) continue;
+    const comp: [number, number][] = [], st = [i]; seen[i] = 1;
+    while (st.length) {
+      const c = st.pop()!, x = c % cols, y = (c - x) / cols; comp.push([x, y]);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const ni = ny * cols + nx; if (!seen[ni] && cells[ni] === code) { seen[ni] = 1; st.push(ni); }
+      }
+    }
+    out.push(comp);
+  }
+  return out;
+}
+
+/* ---------- built-in maps, written as text so they are easy to read and change ----------
+   Legend: '#' wall  '.' floor  'W' window (dir is guessed: the side facing outside ' ')  ' ' outside
+           'D' door (letters a..z after the map give names/prices)  'S' stairs  'P' player spawn
+           'o' furniture (solid)  and objects are listed separately in cell coordinates. */
+export interface AsciiFloor { name: string; rows: string[]; doors?: { name: string; cost: number }[]; stairs?: MapStairs[]; objects?: MapObject[] }
+
+export function mapFromAscii(name: string, floors: AsciiFloor[]): GMap {
+  const out: GMap = { format: 'groanyard-map', version: 1, name, cellPx: 40, legend: legendOf(null), floors: [], builtin: true };
+  for (const af of floors) {
+    const rows = af.rows.length, cols = Math.max(...af.rows.map(r => r.length));
+    const cells = new Uint8Array(cols * rows);
+    const ch = (x: number, y: number) => (y >= 0 && y < rows && x >= 0 && x < cols ? (af.rows[y][x] || ' ') : ' ');
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      const c = ch(x, y);
+      cells[y * cols + x] = c === '#' || c === 'o' ? CODE.wall : c === 'W' ? CODE.window : c === 'D' ? CODE.door : c === 'S' ? CODE.stairs : c === ' ' ? CODE.zspawn : 0;
+    }
+    // outside cells: keep magenta (spawn zone) only near windows, the rest just walkable ground
+    const f: MapFloor = { name: af.name, cols, rows, bg: null, bgStyle: 'placeholder', cells, windows: [], doors: [], stairs: af.stairs || [], objects: [...(af.objects || [])] };
+    for (const comp of components(cells, cols, rows, CODE.window)) {
+      let dir: Dir = 'n';
+      for (const d of ['n', 's', 'e', 'w'] as Dir[]) { const [vx, vy] = DIRV[d]; if (comp.every(([x, y]) => ch(x + vx, y + vy) === ' ')) { dir = d; break; } }
+      f.windows.push({ cells: comp, dir });
+    }
+    components(cells, cols, rows, CODE.door).forEach((comp, i) => {
+      const meta = (af.doors || [])[i] || { name: 'Door ' + (i + 1), cost: 750 + 250 * Math.min(i, 4) };
+      f.doors.push({ cells: comp, cost: meta.cost, name: meta.name });
+    });
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (ch(x, y) === 'P') f.objects.push({ t: 'pspawn', x, y });
+    // outside ground that is not right next to a window becomes plain walkable ground (0)
+    for (let i = 0; i < cells.length; i++) if (cells[i] === CODE.zspawn) {
+      const x = i % cols, y = (i - x) / cols; let near = false;
+      for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2; dx++) if (ch(x + dx, y + dy) === 'W') { near = true; break; }
+      if (!near) cells[i] = CODE.walk;
+    }
+    out.floors.push(f);
+  }
+  return out;
+}

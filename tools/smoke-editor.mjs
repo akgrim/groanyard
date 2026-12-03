@@ -1,0 +1,208 @@
+// Headless browser check of the map editor: real file uploads, painting, placing, pinch/wheel zoom,
+// undo, stairs, export/downloads, IndexedDB autosave, play-test and back. Screenshots go to qa/.
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const PORT = 4181, URL0 = `http://127.0.0.1:${PORT}/`;
+const CHROME = process.env.CHROME || '/usr/bin/google-chrome';
+const DL = resolve('qa/downloads'), FX = resolve('qa/fixtures');
+rmSync(DL, { recursive: true, force: true }); mkdirSync(DL, { recursive: true }); mkdirSync(FX, { recursive: true });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
+const stopServer = () => { try { process.kill(-server.pid); } catch {} };
+process.on('exit', stopServer);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const results = []; let failed = false;
+const check = (name, ok, extra = '') => { results.push(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  (' + extra + ')' : ''}`); if (!ok) failed = true; };
+async function waitServer() { for (let i = 0; i < 60; i++) { try { const r = await fetch(URL0); if (r.ok) return; } catch {} await sleep(250); } throw new Error('preview server did not start'); }
+
+// Draw a test background and a matching colour collision picture (24 x 16 cells at 32 px) in the browser.
+async function makePictures(page) {
+  const out = await page.evaluate(() => {
+    const K = 32, COLS = 24, ROWS = 16;
+    const mk = () => { const c = document.createElement('canvas'); c.width = COLS * K; c.height = ROWS * K; return [c, c.getContext('2d')]; };
+    const [bg, b] = mk(), [col, k] = mk();
+    b.fillStyle = '#3c4a2e'; b.fillRect(0, 0, bg.width, bg.height);                 // grass
+    b.fillStyle = '#6b4f33'; b.fillRect(2 * K, 2 * K, 20 * K, 12 * K);               // wood floor
+    for (let y = 2 * K; y < 14 * K; y += 12) { b.fillStyle = '#5d442b'; b.fillRect(2 * K, y, 20 * K, 2); }
+    b.fillStyle = '#857766'; b.fillRect(16 * K, 4 * K, 2 * K, 4 * K);                // stair boards
+    k.fillStyle = '#fff'; k.fillRect(0, 0, col.width, col.height);
+    const cell = (x, y, c) => { k.fillStyle = c; k.fillRect(x * K, y * K, K, K); };
+    for (let x = 2; x <= 21; x++) { cell(x, 2, '#ff0000'); cell(x, 13, '#ff0000'); b.fillStyle = '#2a2420'; b.fillRect(x * K, 2 * K, K, K); b.fillRect(x * K, 13 * K, K, K); }
+    for (let y = 2; y <= 13; y++) { cell(2, y, '#ff0000'); cell(21, y, '#ff0000'); cell(12, y, '#ff0000'); b.fillStyle = '#2a2420'; b.fillRect(2 * K, y * K, K, K); b.fillRect(21 * K, y * K, K, K); b.fillRect(12 * K, y * K, K, K); }
+    cell(2, 7, '#00ff00'); cell(2, 8, '#00ff00'); cell(7, 13, '#00ff00'); cell(21, 10, '#00ff00');
+    cell(12, 7, '#0000ff'); cell(12, 8, '#0000ff');
+    for (let y = 4; y <= 7; y++) { cell(16, y, '#ffff00'); cell(17, y, '#ffff00'); }
+    cell(6, 6, '#00ffff');
+    return { bg: bg.toDataURL('image/png').split(',')[1], col: col.toDataURL('image/png').split(',')[1] };
+  });
+  writeFileSync(FX + '/test-bg.png', Buffer.from(out.bg, 'base64'));
+  writeFileSync(FX + '/test-collision.png', Buffer.from(out.col, 'base64'));
+}
+const clickText = (page, text, scope = 'body') => page.evaluate((t, s) => { const b = [...document.querySelectorAll(s + ' button')].find(x => x.textContent.trim() === t); if (!b) return false; b.click(); return true; }, text, scope);
+async function cellXY(page, cx, cy) { return page.evaluate((a, b) => { const r = document.getElementById('ed-canvas').getBoundingClientRect(), p = window.__ed.cellToScreen(a, b); return { x: r.left + p.x, y: r.top + p.y }; }, cx, cy); }
+const st = page => page.evaluate(() => { const m = window.__ed.model, f = m.floor(); return { floors: m.map.floors.length, fi: m.fi, cols: f.cols, rows: f.rows, win: f.windows.length, doors: f.doors.length, stairs: f.stairs.length, objs: f.objects.map(o => o.t), walls: m.counts().wall, z: window.__ed.cam.z, undo: m.undoStack.length, bg: !!f.bg, sel: m.sel }; });
+
+async function run() {
+  await waitServer();
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  try {
+    // ---------- desktop ----------
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('dialog', d => d.accept());
+    const cdp = await page.createCDPSession(); await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL });
+    await page.setViewport({ width: 1366, height: 800 });
+    await page.goto(URL0, { waitUntil: 'load' });
+    await page.waitForFunction('window.__gyReady === true', { timeout: 20000 });
+    await makePictures(page);
+    await page.click('#t-editor');
+    await page.waitForFunction('window.__ed && !document.getElementById("editor").classList.contains("hidden")', { timeout: 10000 });
+    check('desktop: Map editor opens from the title screen', true);
+    const bgIn = await page.$('#ed-in-bg'); await bgIn.uploadFile(FX + '/test-bg.png');
+    await page.waitForFunction('window.__ed.model.floor().bg', { timeout: 10000 });
+    const colIn = await page.$('#ed-in-col'); await colIn.uploadFile(FX + '/test-collision.png');
+    await page.waitForFunction('window.__ed.model.counts().wall > 0', { timeout: 10000 });
+    let s = await st(page);
+    check('import: background picture sets the floor size', s.bg && s.cols === 24 && s.rows === 16, `${s.cols}x${s.rows}`);
+    check('import: collision picture auto-groups windows, door, stairs', s.win === 3 && s.doors === 1 && s.stairs === 1, `windows ${s.win}, doors ${s.doors}, stairs ${s.stairs}`);
+    const links = await page.evaluate(() => window.__ed.model.doorLinks()[0]);
+    check('import: the door links the two rooms', JSON.stringify(links) === '["Area 1","Area 2"]', JSON.stringify(links));
+    // place a wall gun and change its weapon in the property sheet
+    await clickText(page, 'Place'); await clickText(page, 'Wall gun', '#ed-side');
+    let p = await cellXY(page, 4, 4); await page.mouse.click(p.x, p.y);
+    s = await st(page);
+    check('place: tap places a wall gun and selects it', s.objs.includes('gun') && s.sel && s.sel.kind === 'obj', s.objs.join(','));
+    await page.evaluate(() => { const sel = [...document.querySelectorAll('#ed-side select')][0]; sel.value = 'buzzline'; sel.dispatchEvent(new Event('change')); });
+    const gun = await page.evaluate(() => window.__ed.model.floor().objects.find(o => o.t === 'gun'));
+    check('property sheet: weapon change updates price and ammo price', gun.weapon === 'buzzline' && gun.cost > 0 && gun.ammo === Math.ceil(gun.cost / 2), `${gun.weapon} $${gun.cost} ammo $${gun.ammo}`);
+    for (const [name, cx, cy] of [['Tonic machine', 8, 4], ['Power switch', 14, 11], ['Lucky Locker spot', 10, 11], ['Overclocker', 19, 11], ['Zombie spawn point', 0, 0]]) { await clickText(page, name, '#ed-side'); p = await cellXY(page, cx, cy); await page.mouse.click(p.x, p.y); }
+    // select the window and set its direction from the property sheet
+    await clickText(page, 'Select'); p = await cellXY(page, 2, 7); await page.mouse.click(p.x, p.y);
+    await clickText(page, '↓ S', '#ed-side');
+    const wdir = await page.evaluate(() => window.__ed.model.floor().windows.find(w => w.cells.some(c => c[0] === 2 && c[1] === 7)).dir);
+    check('select: window property sheet sets the spawn direction', wdir === 's', wdir);
+    await clickText(page, '↑ N', '#ed-side'); await clickText(page, 'Rotate', '#ed-side'); await clickText(page, 'Rotate', '#ed-side'); await clickText(page, 'Rotate', '#ed-side');
+    // drag-move the gun one cell right
+    p = await cellXY(page, 4, 4); const q = await cellXY(page, 5, 4);
+    await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(q.x, q.y, { steps: 5 }); await page.mouse.up();
+    const g2 = await page.evaluate(() => window.__ed.model.floor().objects.find(o => o.t === 'gun'));
+    check('select: dragging moves the selected object', g2.x === 5 && g2.y === 4, `${g2.x},${g2.y}`);
+    // paint a wall stroke, then undo it
+    const w0 = (await st(page)).walls;
+    await clickText(page, 'Paint'); await clickText(page, 'Wall', '#ed-side');
+    p = await cellXY(page, 4, 10); const p2 = await cellXY(page, 9, 10);
+    await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p2.x, p2.y, { steps: 8 }); await page.mouse.up();
+    const w1 = (await st(page)).walls;
+    check('paint: a dragged brush stroke paints a wall line', w1 - w0 === 6, `+${w1 - w0} wall cells`);
+    await page.click('#ed-undo');
+    check('undo: the stroke is undone', (await st(page)).walls === w0);
+    await page.click('#ed-redo'); await page.click('#ed-undo');
+    // erase brush
+    await clickText(page, 'Walkable / erase', '#ed-side'); p = await cellXY(page, 21, 10); await page.mouse.click(p.x, p.y);
+    check('erase: erasing a window cell removes that window', (await st(page)).win === 2);
+    await page.click('#ed-undo');
+    // wheel zoom
+    const z0 = (await st(page)).z; p = await cellXY(page, 12, 8); await page.mouse.move(p.x, p.y); await page.mouse.wheel({ deltaY: -400 }); await sleep(100);
+    const z1 = (await st(page)).z;
+    check('mouse wheel zooms in', z1 > z0 * 1.3, `${z0.toFixed(2)} -> ${z1.toFixed(2)}`);
+    await page.mouse.wheel({ deltaY: 400 }); await sleep(100);
+    // delete key
+    await clickText(page, 'Select'); p = await cellXY(page, 0, 0); await page.mouse.click(p.x, p.y); await page.keyboard.press('Delete');
+    check('Delete key removes the selected object', !(await st(page)).objs.includes('zspawn'));
+    await page.click('#ed-undo');
+    // stairs on a single-floor map add a second floor
+    await clickText(page, 'Place'); await clickText(page, 'Stairs', '#ed-side');
+    p = await cellXY(page, 4, 7); const p3 = await cellXY(page, 5, 9);
+    await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p3.x, p3.y, { steps: 4 }); await page.mouse.up();
+    s = await st(page);
+    check('stairs: dragging a stairs box adds them (and a floor if needed)', s.stairs === 2 && s.floors === 2, `stairs ${s.stairs}, floors ${s.floors}`);
+    await clickText(page, '→ E', '#ed-side');
+    await clickText(page, 'Done', '#ed-side');
+    await page.evaluate(() => window.__ed.fit()); await sleep(200);
+    await page.screenshot({ path: 'qa/editor-desktop.png' });
+    // upper floor shows the landings
+    await page.select('#ed-floor', '1'); await sleep(200);
+    check('floors: switching to floor 2 works', (await st(page)).fi === 1);
+    await page.screenshot({ path: 'qa/editor-desktop-floor2.png' });
+    await page.select('#ed-floor', '0');
+    // exports
+    await page.click('#ed-export'); await clickText(page, 'Download colour template'); await clickText(page, "Download this floor's collision PNG");
+    for (let i = 0; i < 40 && readdirSync(DL).filter(f => !f.endsWith('.crdownload')).length < 3; i++) await sleep(150);
+    const files = readdirSync(DL); const jf = files.find(f => f.endsWith('.json'));
+    let exported = null; try { exported = JSON.parse(readFileSync(DL + '/' + jf, 'utf8')); } catch {}
+    check('export: .json downloads in the groanyard-map format', exported && exported.format === 'groanyard-map' && exported.floors.length === 2, files.join(', '));
+    check('export: template and collision PNGs download', files.some(f => f.includes('template') && f.endsWith('.png')) && files.some(f => f.includes('collision') && f.endsWith('.png')));
+    // the downloaded collision PNG reads back into the same cells
+    const before = await page.evaluate(() => Array.from(window.__ed.model.floor().cells).join(''));
+    const cf = files.find(f => f.includes('collision'));
+    // autosave survives a reload (IndexedDB)
+    await sleep(1500);
+    await page.goto(URL0 + '?editor', { waitUntil: 'load' });
+    await page.waitForFunction('window.__ed && window.__ed.model.map.floors.length === 2', { timeout: 10000 }).catch(() => {});
+    s = await st(page);
+    check('autosave: the map is back after reloading the page', s.floors === 2 && s.objs.includes('gun') && s.bg, `floors ${s.floors}, objects ${s.objs.length}`);
+    // import JSON into a fresh map, then re-import the collision PNG
+    await page.evaluate(() => { window.__ed.attach(new window.__ed.model.constructor()); });
+    const ji = await page.$('#ed-in-json'); await ji.uploadFile(DL + '/' + jf);
+    await page.waitForFunction('window.__ed.model.map.floors.length === 2', { timeout: 10000 }).catch(() => {});
+    s = await st(page);
+    check('import: the exported .json loads back', s.floors === 2 && s.stairs === 2 && s.win === 3, `floors ${s.floors}, stairs ${s.stairs}`);
+    const ci = await page.$('#ed-in-col'); await ci.uploadFile(DL + '/' + cf); await sleep(500);
+    const after = await page.evaluate(() => Array.from(window.__ed.model.floor().cells).join(''));
+    check('import: the downloaded collision PNG reads back identically', after === before);
+    // play-test and back
+    await page.click('#ed-play');
+    await page.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
+    const pt = await page.evaluate(() => ({ cols: window.__gy.sim().level.floors[0].cols, stairs: window.__gy.sim().level.stairs.length, edit: !document.getElementById('h-edit').classList.contains('hidden') }));
+    check('play-test: the game runs the edited map', pt.cols === 24 && pt.stairs === 2, `cols ${pt.cols}, stairs ${pt.stairs}`);
+    check('play-test: Back to editor button shows', pt.edit);
+    await sleep(2500); await page.screenshot({ path: 'qa/editor-desktop-playtest.png' });
+    await page.click('#h-edit');
+    await page.waitForFunction('!document.getElementById("editor").classList.contains("hidden")', { timeout: 5000 });
+    s = await st(page);
+    check('play-test: Back to editor returns with the map intact', s.floors === 2 && s.objs.includes('gun'));
+    check('desktop editor: no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+    await page.close();
+
+    // ---------- phone portrait: touch tap, pinch zoom ----------
+    for (const [name, vw, vh] of [['portrait', 390, 844], ['landscape', 844, 390]]) {
+      const ph = await browser.newPage(), perr = [];
+      ph.on('pageerror', e => perr.push(String(e)));
+      await ph.setViewport({ width: vw, height: vh, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      await ph.goto(URL0 + '?editor', { waitUntil: 'load' });
+      await ph.waitForFunction('window.__ed && window.__ed.model.map.floors.length === 2', { timeout: 15000 }).catch(() => {});
+      await sleep(400);
+      const c = await cellXY(ph, 12, 8), z0p = (await st(ph)).z;
+      const cdp2 = await ph.createCDPSession();
+      const tp = (pts) => pts.map((q, i) => ({ x: q[0], y: q[1], id: i + 1 }));
+      await cdp2.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp([[c.x - 30, c.y], [c.x + 30, c.y]]) });
+      for (let i = 1; i <= 8; i++) await cdp2.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp([[c.x - 30 - i * 10, c.y], [c.x + 30 + i * 10, c.y]]) });
+      await cdp2.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const z1p = (await st(ph)).z;
+      check(`phone ${name}: pinch zooms in`, z1p > z0p * 1.5, `${z0p.toFixed(2)} -> ${z1p.toFixed(2)}`);
+      await ph.evaluate(() => window.__ed.fit()); await sleep(100);
+      // tap-select a window with a finger
+      const wpos = await cellXY(ph, 2, 7); await ph.touchscreen.tap(wpos.x, wpos.y); await sleep(150);
+      const sel = (await st(ph)).sel;
+      check(`phone ${name}: tap selects`, sel && sel.kind === 'window', JSON.stringify(sel));
+      await sleep(200); await ph.screenshot({ path: `qa/editor-phone-${name}.png` });
+      check(`phone ${name}: no page errors`, perr.length === 0, perr.slice(0, 2).join(' | '));
+      await ph.close();
+    }
+    // game HUD in portrait (touch controls laid out for thumbs)
+    const gp = await browser.newPage();
+    await gp.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await gp.goto(URL0, { waitUntil: 'load' }); await gp.waitForFunction('window.__gyReady === true', { timeout: 20000 });
+    await gp.screenshot({ path: 'qa/phone-portrait-title.png' });
+    await gp.evaluate(() => window.__gyStart('farm', 31)); await gp.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
+    await sleep(3000);
+    const overlap = await gp.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); const ids = ['t-use', 't-reload', 't-swap']; const rs = ids.map(r); let bad = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i], b = rs[j]; if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) bad++; } return { bad, inView: rs.every(a => !a.width || (a.right <= innerWidth && a.bottom <= innerHeight && a.left >= 0)) }; });
+    check('phone portrait game: touch buttons do not overlap and stay on screen', overlap.bad === 0 && overlap.inView, JSON.stringify(overlap));
+    await gp.screenshot({ path: 'qa/phone-portrait-play.png' });
+    await gp.close();
+  } finally { await browser.close(); stopServer(); }
+}
+run().then(() => { console.log(results.join('\n')); console.log(failed ? '\nEDITOR SMOKE: FAIL' : '\nEDITOR SMOKE: ALL PASS'); process.exit(failed ? 1 : 0); })
+  .catch(e => { console.error(results.join('\n')); console.error(e); stopServer(); process.exit(1); });

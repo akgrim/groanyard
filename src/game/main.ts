@@ -1,0 +1,122 @@
+/* Groanyard web edition: boot, title menu, map loading, saves, and the offline service worker. */
+import Phaser from 'phaser';
+import { BUILTIN_MAPS, GMap, buildLevel, parseMap } from '../sim';
+import { GameScene, GameInit } from './GameScene';
+import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
+import { makeFloorCanvases } from './floorArt';
+import * as AU from './audio';
+import { EditorUI } from '../editor/ui';
+
+const $ = (id: string) => document.getElementById(id)!;
+interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean }
+const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
+function safeJSON(s: string | null) { try { return s ? JSON.parse(s) : {}; } catch { return {}; } }
+function persist() { try { localStorage.setItem('groanyard_web_save', JSON.stringify(save)); } catch { /* private mode */ } }
+
+let manifest: Manifest = { version: 1, sprites: {}, images: {}, floorArt: {} };
+let lastStart: { map: GMap; mapId: string; fromEditor: boolean } | null = null;
+let editor: EditorUI | null = null;
+
+class BootScene extends Phaser.Scene {
+  constructor() { super('boot'); }
+  preload() { queueArt(this, manifest); this.load.on('loaderror', (f: any) => console.info('[art] using placeholder for', f.key)); }
+  create() { finishArt(this); ready(); }
+}
+
+function show(id: string | null) {
+  for (const s of ['scr-title', 'scr-how', 'scr-pause', 'scr-over']) $(s).classList.toggle('hidden', s !== id);
+}
+function updateTitle() {
+  $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
+  $('t-sound').textContent = 'Sound: ' + (save.muted ? 'off' : 'on');
+  $('t-quality').textContent = 'Lighting: ' + save.quality;
+}
+
+const game = new Phaser.Game({
+  type: Phaser.AUTO, parent: 'game', backgroundColor: '#0d1210',
+  scale: { mode: Phaser.Scale.RESIZE, width: innerWidth, height: innerHeight },
+  render: { antialias: true, powerPreference: 'high-performance' },
+  input: { mouse: { preventDefaultWheel: false }, touch: { capture: false } },
+  scene: []
+});
+
+async function boot() {
+  manifest = await fetchManifest();
+  game.scene.add('boot', BootScene, true);
+  game.scene.add('game', GameScene, false);
+}
+function ready() {
+  const list = $('t-maps'); list.textContent = '';
+  for (const m of BUILTIN_MAPS) {
+    const b = document.createElement('button'); b.className = 'mapbtn';
+    const made = m.make();
+    b.innerHTML = `Play <b>${made.name}</b><small>${m.blurb}</small>`;
+    b.onclick = () => start(m.make(), m.id);
+    list.appendChild(b);
+  }
+  updateTitle(); show('scr-title');
+  (window as any).__gyReady = true;
+  if (/[?&]editor/.test(location.search)) openEditor();
+  (window as any).__gyStart = (id: string, seed?: number) => { const m = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0]; return start(m.make(), m.id, seed); };
+}
+
+async function start(map: GMap, mapId: string, seed?: number, fromEditor = false) {
+  AU.initAudio(); AU.setMuted(save.muted);
+  $('t-err').classList.add('hidden');
+  let level;
+  try { level = buildLevel(map); } catch (e) { return fail('That map could not be loaded: ' + (e as Error).message); }
+  const extra = level.floors.map((_, i) => (art.real.has(`floor:${mapId}/${i}`) ? `assets/${manifest.floorArt[`${mapId}/${i}`]}` : null));
+  const floors = await makeFloorCanvases(level, extra);
+  lastStart = { map, mapId, fromEditor };
+  for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
+  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist } };
+  show(null);
+  if (game.scene.isActive('game')) game.scene.stop('game');
+  game.scene.start('game', init);
+  const sc = game.scene.getScene('game') as GameScene;
+  sc.onGameOver = r => {
+    save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();
+    $('o-round').textContent = String(r.round); $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
+    $('o-best').textContent = best ? 'New best round!' : 'Best round: ' + save.bestRound;
+    show('scr-over');
+  };
+  sc.onPause = () => show('scr-pause');
+}
+function fail(msg: string) { $('t-err').textContent = msg; $('t-err').classList.remove('hidden'); show('scr-title'); }
+
+// ---------- menu wiring ----------
+$('t-how').onclick = () => show('scr-how');
+$('how-back').onclick = () => show('scr-title');
+$('t-sound').onclick = () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); updateTitle(); };
+$('t-quality').onclick = () => { save.quality = save.quality === 'high' ? 'low' : 'high'; persist(); updateTitle(); };
+$('t-file').addEventListener('change', async e => {
+  const input = e.target as HTMLInputElement, file = input.files && input.files[0]; input.value = '';
+  if (!file) return;
+  if (file.size > 40 * 1024 * 1024) return fail('That file is too big for a map (over 40 MB).');
+  try { const map = parseMap(await file.text()); start(map, 'custom'); } catch (err) { fail((err as Error).message || 'That is not a Groanyard map file.'); }
+});
+$('h-pause').onclick = () => { const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over) sc.setPaused(true); };
+$('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameScene; show(null); sc.setPaused(false); };
+$('p-quit').onclick = () => { game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
+$('o-title').onclick = () => { game.scene.stop('game'); updateTitle(); show('scr-title'); };
+document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.over && !sc.paused) sc.setPaused(true); });
+
+// ---------- map editor ----------
+function getEditor(): EditorUI {
+  if (!editor) {
+    editor = new EditorUI($('editor'));
+    editor.onExit = () => { editor!.close(); updateTitle(); show('scr-title'); };
+    editor.onPlaytest = map => { editor!.close(); start(map, 'custom', undefined, true); };
+  }
+  return editor;
+}
+function openEditor() { if (game.scene.isActive('game')) game.scene.stop('game'); show(null); getEditor().open(); }
+$('t-editor').onclick = openEditor;
+for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).onclick = openEditor;
+(window as any).__gyEditor = openEditor;
+
+// ---------- offline (installable web app) ----------
+if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* offline mode is optional */ }));
+
+boot();

@@ -1,0 +1,305 @@
+/* Map editor model: every editing operation, with no DOM. The UI (ui.ts) only calls these.
+   Works on the same "groanyard-map" v1 format as the PocketOS editor, so files go both ways. */
+import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, components, parseMap, serializeMap } from '../sim/map';
+import { WEAPONS, PERKS, UPGRADE_COST } from '../sim/data';
+
+export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn';
+export const PAINT_CODES: PaintCode[] = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
+export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn'] as const;
+export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn' };
+export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn';
+export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Tonic machine'], ['power', 'Power switch'], ['crate', 'Lucky Locker spot'], ['bench', 'Overclocker'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start']];
+export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs'; i: number } | null;
+export interface ImageDataLike { width: number; height: number; data: ArrayLike<number> }
+export interface DoorExtra extends MapDoor { links?: string[] }
+
+export function hexRgb(h: string): [number, number, number] {
+  let s = String(h || '#000').replace('#', ''); if (s.length === 3) s = s.split('').map(c => c + c).join('');
+  const n = parseInt(s, 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+export function legendOf(m: { legend?: any } | null): typeof DEFAULT_LEGEND {
+  const L: any = {}, s = (m && m.legend) || {}; for (const k in DEFAULT_LEGEND) L[k] = s[k] != null ? s[k] : (DEFAULT_LEGEND as any)[k]; return L;
+}
+/** Nearest legend colour within tolerance; anything else (black, white, other colours) is walkable. */
+export function classifier(legend: typeof DEFAULT_LEGEND) {
+  const cols = CLASSES.map(c => ({ code: CODE[c], rgb: hexRgb((legend as any)[c]) })), tol2 = legend.tol * legend.tol;
+  return (r: number, g: number, b: number, a: number): number => {
+    if (a < 128) return 0;
+    let best = 0, bd = tol2 + 1;
+    for (const c of cols) { const dr = r - c.rgb[0], dg = g - c.rgb[1], db = b - c.rgb[2], d = dr * dr + dg * dg + db * db; if (d < bd) { bd = d; best = c.code; } }
+    return bd <= tol2 ? best : 0;
+  };
+}
+/** Read a collision picture into cells (cellPx picture pixels per cell). Majority vote, as in PocketOS. */
+export function gridFromImageData(img: ImageDataLike, cellPx: number, legend: typeof DEFAULT_LEGEND, cols?: number, rows?: number) {
+  const cls = classifier(legend), d = img.data, W = img.width, H = img.height;
+  cols = cols || Math.ceil(W / cellPx); rows = rows || Math.ceil(H / cellPx);
+  const cells = new Uint8Array(cols * rows), counts = new Int32Array(7);
+  const sxs = W / cols, sys = H / rows, n = Math.max(2, Math.min(8, Math.round(Math.min(sxs, sys))));
+  for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+    counts.fill(0);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const px = Math.min(W - 1, Math.floor(cx * sxs + (i + 0.5) * sxs / n)), py = Math.min(H - 1, Math.floor(cy * sys + (j + 0.5) * sys / n)), o = (py * W + px) * 4;
+      counts[cls(d[o], d[o + 1], d[o + 2], d[o + 3])]++;
+    }
+    let best = 0, bc = 0; for (let k = 1; k < 7; k++) if (counts[k] > bc) { bc = counts[k]; best = k; }
+    cells[cy * cols + cx] = bc >= n * n * 0.25 ? best : 0;
+  }
+  return { cols, rows, cells };
+}
+export function bbox(cells: [number, number][]) { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (const [x, y] of cells) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); } return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }; }
+const overlap = (a: [number, number][], b: [number, number][]) => { const s = new Set(a.map(c => c[0] + ',' + c[1])); return b.some(c => s.has(c[0] + ',' + c[1])); };
+const rectsOverlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+export function blankFloor(cols: number, rows: number, name: string): MapFloor { return { name, cols, rows, bg: null, bgStyle: null, cells: new Uint8Array(cols * rows), windows: [], doors: [], stairs: [], objects: [] }; }
+export function newMap(cols = 30, rows = 22): GMap { return { format: 'groanyard-map', version: 1, name: 'My map', cellPx: 32, legend: legendOf(null), floors: [blankFloor(cols, rows, 'Ground floor')] }; }
+
+export function defaults(t: ObjType): MapObject {
+  if (t === 'gun') return { t, x: 0, y: 0, weapon: 'longtom', cost: WEAPONS.longtom.cost, ammo: Math.ceil((WEAPONS.longtom.cost || 1000) / 2) };
+  if (t === 'perk') return { t, x: 0, y: 0, perk: 'quickhands', cost: PERKS.quickhands.cost, power: false };
+  if (t === 'bench') return { t, x: 0, y: 0, cost: UPGRADE_COST, power: true };
+  if (t === 'power') return { t, x: 0, y: 0, cost: 0 };
+  return { t, x: 0, y: 0 };
+}
+
+interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[] }
+const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)) });
+
+export class EditorModel {
+  map: GMap; fi = 0; sel: Sel = null;
+  undoStack: Snap[] = []; redoStack: Snap[] = [];
+  /** the collision picture each floor was read from, kept so a legend change can re-read it */
+  colSrc: (ImageDataLike | null)[] = [];
+  onChange: () => void = () => {};
+
+  constructor(map?: GMap) { this.map = map || newMap(); this.colSrc = this.map.floors.map(() => null); this.map.legend = legendOf(this.map); this.map.floors.forEach((f, i) => { if (!f.windows.length && !f.doors.length) this.regroup(i); }); }
+  static fromJSON(text: string | object) { return new EditorModel(parseMap(text)); }
+  toJSON(): string { this.map.floors.forEach((_, i) => this.storeLinks(i)); return serializeMap(this.map); }
+  floor(): MapFloor { return this.map.floors[this.fi]; }
+
+  // ---------- undo / redo ----------
+  private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor) }; }
+  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
+  push() { this.undoStack.push(this.snap()); if (this.undoStack.length > 80) this.undoStack.shift(); this.redoStack.length = 0; }
+  undo() { const s = this.undoStack.pop(); if (!s) return false; this.redoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
+  redo() { const s = this.redoStack.pop(); if (!s) return false; this.undoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
+  changed(regroup = true) { if (regroup) this.regroup(this.fi); this.onChange(); }
+
+  // ---------- painting ----------
+  paint(cx: number, cy: number, code: PaintCode, brush = 1) {
+    const f = this.floor(), r = brush - 1, v = CODE[code];
+    for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) f.cells[y * f.cols + x] = v;
+  }
+  paintLine(a: { x: number; y: number }, b: { x: number; y: number }, code: PaintCode, brush = 1) {
+    const steps = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y), 1);
+    for (let i = 0; i <= steps; i++) this.paint(Math.round(a.x + (b.x - a.x) * i / steps), Math.round(a.y + (b.y - a.y) * i / steps), code, brush);
+  }
+  fillRect(x0: number, y0: number, x1: number, y1: number, code: PaintCode) {
+    const f = this.floor(); for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) f.cells[y * f.cols + x] = CODE[code];
+  }
+
+  // ---------- auto-grouping: coloured cells -> windows, doors, stairs (keeps settings) ----------
+  playerSpawn(fi?: number): { x: number; y: number; f: number } | null {
+    for (let i = 0; i < this.map.floors.length; i++) {
+      const o = this.map.floors[i].objects.find(q => q.t === 'pspawn');
+      if (o && (fi == null || fi === i)) return { x: o.x + 0.5, y: o.y + 0.5, f: i };
+    }
+    for (let j = 0; j < this.map.floors.length; j++) {
+      const h = this.map.floors[j], comps = components(h.cells, h.cols, h.rows, CODE.pspawn);
+      if (comps.length && (fi == null || fi === j)) { const bb = bbox(comps[0]); return { x: bb.x + bb.w / 2, y: bb.y + bb.h / 2, f: j }; }
+    }
+    return null;
+  }
+  /** Which side of a window is "outside": the open side farther from the player start. */
+  guessDir(comp: [number, number][], f: MapFloor, spawn: { x: number; y: number } | null): Dir {
+    const bb = bbox(comp), cx = bb.x + bb.w / 2, cy = bb.y + bb.h / 2; let best: Dir = 'n', bs = -1e9;
+    for (const k of ['n', 's', 'e', 'w'] as Dir[]) {
+      const [vx, vy] = DIRV[k]; let open = 0;
+      for (const [x, y] of comp) { const nx = x + vx, ny = y + vy; if (nx >= 0 && ny >= 0 && nx < f.cols && ny < f.rows) { const v = f.cells[ny * f.cols + nx]; if (v !== CODE.wall && v !== CODE.window) open++; } }
+      if (!open) continue;
+      const score = open * 0.01 + (spawn ? Math.hypot(cx + vx * 3 - spawn.x, cy + vy * 3 - spawn.y) - Math.hypot(cx - spawn.x, cy - spawn.y) : 0);
+      if (score > bs) { bs = score; best = k; }
+    }
+    return best;
+  }
+  regroup(fi = this.fi) {
+    const f = this.map.floors[fi], spawn = this.playerSpawn(fi) || this.playerSpawn();
+    const oldW = f.windows, oldD = f.doors as DoorExtra[], oldS = f.stairs;
+    f.windows = components(f.cells, f.cols, f.rows, CODE.window).map(comp => {
+      const prev = oldW.find(w => overlap(w.cells, comp));
+      return { cells: comp, dir: prev ? prev.dir : this.guessDir(comp, f, spawn && spawn.f === fi ? spawn : null) } as MapWindow;
+    });
+    f.doors = components(f.cells, f.cols, f.rows, CODE.door).map((comp, i) => {
+      const prev = oldD.find(d => overlap(d.cells, comp));
+      return { cells: comp, cost: prev ? prev.cost : 750 + 250 * Math.min(i, 4), name: prev ? prev.name : 'Door ' + (i + 1) } as MapDoor;
+    });
+    // stairs: yellow groups; a group that is the landing of stairs from another floor is not new stairs
+    const landing: MapStairs[] = [];
+    this.map.floors.forEach((g, gi) => { if (gi !== fi) g.stairs.forEach(s => { if (s.to === fi) landing.push(s); }); });
+    f.stairs = components(f.cells, f.cols, f.rows, CODE.stairs).filter(comp => !landing.some(s => rectsOverlap(bbox(comp), s))).map(comp => {
+      const bb = bbox(comp), prev = oldS.find(s => rectsOverlap(bb, s));
+      const to = prev ? prev.to : (fi + 1 < this.map.floors.length ? fi + 1 : (fi > 0 ? fi - 1 : 1));
+      return { x: bb.x, y: bb.y, w: bb.w, h: bb.h, dir: prev ? prev.dir : (bb.h >= bb.w ? 'n' : 'e'), to } as MapStairs;
+    });
+    // hand-placed stairs survive
+    for (const s of oldS) if (s.manual && !f.stairs.some(t => t.x === s.x && t.y === s.y)) f.stairs.push(s);
+    if (this.sel && this.sel.kind !== 'obj') this.sel = null;
+  }
+
+  // ---------- door zone links: which walkable areas each door joins ----------
+  zones(fi = this.fi): { id: Int32Array; count: number; outside: Set<number> } {
+    const f = this.map.floors[fi], n = f.cols * f.rows, id = new Int32Array(n).fill(-1), outside = new Set<number>();
+    const open = (i: number) => { const v = f.cells[i]; return v === CODE.walk || v === CODE.pspawn || v === CODE.zspawn || v === CODE.stairs; };
+    let count = 0;
+    for (let s = 0; s < n; s++) {
+      if (id[s] >= 0 || !open(s)) continue;
+      const st = [s]; id[s] = count; let edge = false;
+      while (st.length) {
+        const c = st.pop()!, x = c % f.cols, y = (c - x) / f.cols;
+        if (x === 0 || y === 0 || x === f.cols - 1 || y === f.rows - 1) edge = true;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= f.cols || ny >= f.rows) continue; const j = ny * f.cols + nx; if (id[j] < 0 && open(j)) { id[j] = count; st.push(j); } }
+      }
+      if (edge) outside.add(count);
+      count++;
+    }
+    return { id, count, outside };
+  }
+  zoneName(z: number, outside: Set<number>, order: Map<number, number>) { return outside.has(z) ? 'Outside' : 'Area ' + (order.get(z)! + 1); }
+  /** Names of the areas a door connects, e.g. ["Area 1", "Area 2"]. */
+  doorLinks(fi = this.fi): string[][] {
+    const f = this.map.floors[fi], Z = this.zones(fi), order = new Map<number, number>(); let k = 0;
+    for (let z = 0; z < Z.count; z++) if (!Z.outside.has(z)) order.set(z, k++);
+    return f.doors.map(d => {
+      const set = new Set<number>();
+      for (const [x, y] of d.cells) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= f.cols || ny >= f.rows) continue; const z = Z.id[ny * f.cols + nx]; if (z >= 0) set.add(z); }
+      return [...set].map(z => this.zoneName(z, Z.outside, order)).sort();
+    });
+  }
+  storeLinks(fi: number) { const links = this.doorLinks(fi); (this.map.floors[fi].doors as DoorExtra[]).forEach((d, i) => { d.links = links[i]; }); }
+
+  // ---------- objects ----------
+  placeObject(t: ObjType, cx: number, cy: number, props: Partial<MapObject> = {}): number {
+    const f = this.floor(); if (cx < 0 || cy < 0 || cx >= f.cols || cy >= f.rows) return -1;
+    if (t === 'pspawn') this.map.floors.forEach(g => { g.objects = g.objects.filter(o => o.t !== 'pspawn'); });
+    const existing = f.objects.findIndex(o => o.x === cx && o.y === cy);
+    if (existing >= 0) f.objects.splice(existing, 1);
+    f.objects.push({ ...defaults(t), ...props, t, x: cx, y: cy });
+    this.sel = { kind: 'obj', i: f.objects.length - 1 };
+    return f.objects.length - 1;
+  }
+  placeStairs(x0: number, y0: number, x1: number, y1: number, dir?: Dir, to?: number): number {
+    const f = this.floor();
+    const x = Math.max(0, Math.min(x0, x1)), y = Math.max(0, Math.min(y0, y1)), w = Math.min(f.cols - x, Math.abs(x1 - x0) + 1), h = Math.min(f.rows - y, Math.abs(y1 - y0) + 1);
+    if (this.map.floors.length < 2) this.addFloor('Upper floor', false);
+    const target = to != null ? to : (this.fi + 1 < this.map.floors.length ? this.fi + 1 : this.fi - 1);
+    f.stairs = f.stairs.filter(s => !rectsOverlap(s, { x, y, w, h }));
+    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) f.cells[yy * f.cols + xx] = CODE.stairs;
+    f.stairs.push({ x, y, w, h, dir: dir || (h >= w ? 'n' : 'e'), to: target, manual: true });
+    this.sel = { kind: 'stairs', i: f.stairs.length - 1 };
+    return f.stairs.length - 1;
+  }
+
+  // ---------- selection ----------
+  hitTest(cx: number, cy: number): Sel {
+    const f = this.floor();
+    for (let i = f.objects.length - 1; i >= 0; i--) if (f.objects[i].x === cx && f.objects[i].y === cy) return { kind: 'obj', i };
+    const wi = f.windows.findIndex(w => w.cells.some(c => c[0] === cx && c[1] === cy)); if (wi >= 0) return { kind: 'window', i: wi };
+    const di = f.doors.findIndex(d => d.cells.some(c => c[0] === cx && c[1] === cy)); if (di >= 0) return { kind: 'door', i: di };
+    const si = f.stairs.findIndex(s => cx >= s.x && cy >= s.y && cx < s.x + s.w && cy < s.y + s.h); if (si >= 0) return { kind: 'stairs', i: si };
+    return null;
+  }
+  selItem(): any { const f = this.floor(), s = this.sel; if (!s) return null; return s.kind === 'obj' ? f.objects[s.i] : s.kind === 'window' ? f.windows[s.i] : s.kind === 'door' ? f.doors[s.i] : f.stairs[s.i]; }
+  private selCells(): [number, number][] {
+    const it = this.selItem(), s = this.sel; if (!it || !s) return [];
+    if (s.kind === 'obj') return [[it.x, it.y]];
+    if (s.kind === 'stairs') { const a: [number, number][] = []; for (let y = it.y; y < it.y + it.h; y++) for (let x = it.x; x < it.x + it.w; x++) a.push([x, y]); return a; }
+    return it.cells;
+  }
+  moveSel(dx: number, dy: number): boolean {
+    const f = this.floor(), s = this.sel, it = this.selItem(); if (!s || !it || (!dx && !dy)) return false;
+    const cells = this.selCells();
+    if (cells.some(([x, y]) => x + dx < 0 || y + dy < 0 || x + dx >= f.cols || y + dy >= f.rows)) return false;
+    if (s.kind === 'obj') { it.x += dx; it.y += dy; return true; }
+    const code = s.kind === 'window' ? CODE.window : s.kind === 'door' ? CODE.door : CODE.stairs;
+    for (const [x, y] of cells) if (f.cells[y * f.cols + x] === code) f.cells[y * f.cols + x] = 0;
+    for (const [x, y] of cells) f.cells[(y + dy) * f.cols + x + dx] = code;
+    if (s.kind === 'stairs') { it.x += dx; it.y += dy; } else it.cells = cells.map(([x, y]) => [x + dx, y + dy]);
+    return true;
+  }
+  deleteSel(): boolean {
+    const f = this.floor(), s = this.sel, it = this.selItem(); if (!s || !it) return false;
+    if (s.kind === 'obj') f.objects.splice(s.i, 1);
+    else { for (const [x, y] of this.selCells()) f.cells[y * f.cols + x] = 0; if (s.kind === 'stairs') f.stairs.splice(s.i, 1); }
+    this.sel = null; return true;
+  }
+  setProp(key: string, val: any) {
+    const it = this.selItem(); if (!it) return;
+    it[key] = val;
+    if (it.t === 'gun' && key === 'weapon' && WEAPONS[val]) { it.cost = WEAPONS[val].cost || 1000; it.ammo = Math.ceil(it.cost / 2); }
+    if (it.t === 'perk' && key === 'perk' && PERKS[val]) it.cost = PERKS[val].cost;
+  }
+  rotateSel() { const it = this.selItem(); if (!it || !it.dir) return; const o: Dir[] = ['n', 'e', 's', 'w']; it.dir = o[(o.indexOf(it.dir) + 1) % 4]; }
+
+  // ---------- floors ----------
+  addFloor(name?: string, select = true) {
+    const f0 = this.map.floors[0];
+    this.map.floors.push(blankFloor(f0.cols, f0.rows, name || 'Floor ' + (this.map.floors.length + 1)));
+    this.colSrc.push(null);
+    if (select) { this.fi = this.map.floors.length - 1; this.sel = null; }
+  }
+  removeFloor(i = this.fi): boolean {
+    if (this.map.floors.length <= 1) return false;
+    this.map.floors.splice(i, 1); this.colSrc.splice(i, 1);
+    for (const f of this.map.floors) { f.stairs = f.stairs.filter(s => s.to !== i); f.stairs.forEach(s => { if (s.to > i) s.to--; }); }
+    this.fi = Math.max(0, Math.min(this.fi, this.map.floors.length - 1)); this.sel = null; return true;
+  }
+  setFloor(i: number) { this.fi = Math.max(0, Math.min(this.map.floors.length - 1, i)); this.sel = null; }
+
+  // ---------- pictures and legend ----------
+  /** New background picture. An empty floor takes its size from the picture. */
+  setBackground(dataURL: string, pxW: number, pxH: number) {
+    const f = this.floor(), empty = !f.cells.some(v => v) && !f.objects.length;
+    f.bg = dataURL;
+    if (empty) this.resizeFloor(Math.max(4, Math.ceil(pxW / this.map.cellPx)), Math.max(4, Math.ceil(pxH / this.map.cellPx)));
+  }
+  resizeFloor(cols: number, rows: number) {
+    for (const f of this.map.floors) {
+      const nc = new Uint8Array(cols * rows);
+      for (let y = 0; y < Math.min(rows, f.rows); y++) for (let x = 0; x < Math.min(cols, f.cols); x++) nc[y * cols + x] = f.cells[y * f.cols + x];
+      f.cells = nc; f.cols = cols; f.rows = rows;
+      f.objects = f.objects.filter(o => o.x < cols && o.y < rows);
+    }
+    this.map.floors.forEach((_, i) => this.regroup(i));
+  }
+  /** Read a colour collision picture into the current floor. */
+  importCollision(img: ImageDataLike) {
+    this.colSrc[this.fi] = img;
+    const f = this.floor();
+    const g = gridFromImageData(img, this.map.cellPx, legendOf(this.map), f.bg ? f.cols : undefined, f.bg ? f.rows : undefined);
+    if (!f.bg && (g.cols !== f.cols || g.rows !== f.rows)) { for (const fl of this.map.floors) if (fl !== f && !fl.cells.some(v => v)) { fl.cols = g.cols; fl.rows = g.rows; fl.cells = new Uint8Array(g.cols * g.rows); } }
+    f.cols = g.cols; f.rows = g.rows; f.cells = g.cells;
+    f.objects = f.objects.filter(o => o.x < f.cols && o.y < f.rows);
+    this.regroup(this.fi);
+    return this.counts();
+  }
+  rereadAll() { this.colSrc.forEach((img, i) => { if (img) { const f = this.map.floors[i], g = gridFromImageData(img, this.map.cellPx, legendOf(this.map), f.cols, f.rows); f.cells = g.cells; this.regroup(i); } }); }
+  setLegend(key: string, value: string | number) { (this.map.legend as any)[key] = value; this.rereadAll(); }
+  /** This floor as a colour collision picture (RGBA, cellPx pixels per cell; white = walkable). */
+  collisionImageData(fi = this.fi): { width: number; height: number; data: Uint8ClampedArray } {
+    const f = this.map.floors[fi], k = this.map.cellPx, W = f.cols * k, H = f.rows * k, d = new Uint8ClampedArray(W * H * 4).fill(255), leg = legendOf(this.map);
+    const rgb: Record<number, [number, number, number]> = {}; CLASSES.forEach(n => { rgb[CODE[n]] = hexRgb((leg as any)[n]); });
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = rgb[f.cells[Math.floor(y / k) * f.cols + Math.floor(x / k)]]; if (q) { const o = (y * W + x) * 4; d[o] = q[0]; d[o + 1] = q[1]; d[o + 2] = q[2]; } }
+    return { width: W, height: H, data: d };
+  }
+  counts(f = this.floor()) { const n = { wall: 0, window: 0, door: 0, stairs: 0 }; for (const v of f.cells) { if (v === 1) n.wall++; else if (v === 2) n.window++; else if (v === 3) n.door++; else if (v === 4) n.stairs++; } return n; }
+
+  // ---------- checks before play-testing ----------
+  warnings(): string[] {
+    const out: string[] = [];
+    if (!this.playerSpawn()) out.push('No player start yet: the game will use the middle of the first floor.');
+    const anyWin = this.map.floors.some(f => f.windows.length), anyZ = this.map.floors.some(f => f.objects.some(o => o.t === 'zspawn') || f.cells.some(v => v === CODE.zspawn));
+    if (!anyWin && !anyZ) out.push('No windows or zombie spawns: zombies will have nowhere to come from.');
+    this.map.floors.forEach((f, i) => f.stairs.forEach(s => { if (s.to === i || s.to < 0 || s.to >= this.map.floors.length) out.push(`Stairs on "${f.name}" lead nowhere. Pick a floor in their settings.`); }));
+    return out;
+  }
+}
