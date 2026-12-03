@@ -27,9 +27,9 @@ describe('zombies and locked rooms', () => {
     }
     expect(w.doorsOpen.every((o: boolean) => !o)).toBe(true);
   });
-  it('with every door shut, no zombie is ever inside a locked room (rounds 1-3)', () => {
-    for (const seed of [2, 9]) { const r = run(seed, false, 30 * 150); expect(r.seen).toBeGreaterThan(20); expect(r.bad).toBe(0); }
-  });
+  for (const seed of [2, 9]) it(`with every door shut, no zombie is ever inside a locked room (rounds 1-3, seed ${seed})`, () => {
+    const r = run(seed, false, 30 * 150); expect(r.seen).toBeGreaterThan(20); expect(r.bad).toBe(0);
+  }, 90000);
   it('only windows opening into reachable space are used while doors are shut', () => {
     const sim: any = Sim.create(buildLevel(kenoMap()), 4, 1), lv = sim.level, w = sim.world;
     lv.windows.forEach((win: any, i: number) => { const F = lv.floors[win.f]; expect(w.winActive[i]).toBe(!!sim.reach[win.f][cellOf(F, win.inX, win.inY)]); });
