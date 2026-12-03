@@ -112,7 +112,8 @@ Sources: community Kino der Toten walkthroughs and map guides (Pack-a-Punch tele
 - The ride back from Pack-a-Lunch now follows the scripted 75% “eeroom” detour (4 seconds, ~30% power-up chance). See Teleporter (Keno) below.
 - Fire Sale uses one box state, moved to the spot you buy from, rather than every location spinning independently at once.
 - First dog-round window is rounds 5–8 (the design brief), not the source-read 5–7.
-- Gas Gremlins crawl and leave a damage cloud; they do not use a full-screen gas blur or a unique “crawler-only” round.
+- Gas Gremlins (parody of the BO1 nova crawlers, which are an Ascension / Cosmodrome enemy rather than a Kino one) are fast crawlers: speed 105 to 135, just under the sprint band, 45% of normal health. They burst into a gas cloud (5.5 s, radius 52, 22 damage per second) whoever or whatever kills them: player, trap, blast. A nuke or teleport wipe does not leave clouds. Speed, health and cloud numbers are community / design values, not from the leaked scripts. They do not use a full-screen gas blur or a unique “crawler-only” round.
+- Art: Gas Gremlins are skinny and gaunt, on all fours with a gallop and glowing gas sacs (own colour and animation). Explosion crawlers are legless torsos hauling themselves along (tools/build_crawlers.py).
 - The teleporter is a radius around the booth/pad, not a tight booth collision volume.
 - Traps are placed on the map (and in the editor) rather than being a countable “9 placeable traps” kit.
 - Quick Re-Vive is in the starting room and does not need power (as in Kino solo); other Keno perks that need power are marked on the machines.

@@ -1099,16 +1099,18 @@ export class Sim {
   killZombie(z: Zombie, by: Player | null, kind: string = 'torso') {
     const w = this.world; z.hp = 0; if (z.dieT <= 0) z.dieT = 0.5;
     this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type, p: kind === 'head' ? 1 : 0 });
-    if (!by) return;
-    by.kills++; this.addPoints(by, this.killPoints(kind));
     let dx = z.x, dy = z.y;
     if (z.state !== 'in') { const win = this.level.windows[z.win]; if (win) { dx = win.inX; dy = win.inY; } }
-    const remaining = w.zombies.filter(o => o.hp > 0).length;
-    const lastOfSwarm = w.special && w.spawned >= w.toSpawn && remaining === 0;
-    if (z.type === 'gremlin') {
+    // BO1 nova crawlers burst into a gas cloud whoever or whatever kills them (traps, blasts, players); not on a nuke or teleport wipe
+    if (z.type === 'gremlin' && !z.gassed && kind !== 'tele' && kind !== 'nuke') {
+      z.gassed = true;
       w.gases.push({ x: dx, y: dy, f: z.f, t: GAS_SECONDS, r: GAS_RADIUS });
       this.ev({ type: 'gas', x: dx, y: dy, f: z.f });
     }
+    if (!by) return;
+    by.kills++; this.addPoints(by, this.killPoints(kind));
+    const remaining = w.zombies.filter(o => o.hp > 0).length;
+    const lastOfSwarm = w.special && w.spawned >= w.toSpawn && remaining === 0;
     if (lastOfSwarm) this.spawnDrop('fullclip', dx, dy, z.f);
     else this.maybeDrop(dx, dy, z.f);
   }
@@ -1157,7 +1159,7 @@ export class Sim {
     }
     else if (type === 'twicenice') w.fx.twice = P.dur || 30;
     else if (type === 'onetap') w.fx.onetap = P.dur || 30;
-    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
+    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null, 'nuke'); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
     else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, ((D as any).points && (D as any).points.carpenter) || 200); }
     else if (type === 'firesale') w.fx.firesale = P.dur || 30;
     this.banner(P.name.toUpperCase(), P.desc, '#ffd84a');

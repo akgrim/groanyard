@@ -14,7 +14,7 @@ import { PROP_ART_KINDS, propArtKey, renderPropArt } from './propArt';
 const PROC_PROPS = true;
 const PROP_ART_META = new Map<string, { ox: number; oy: number; fw: number; fh: number }>();
 import { isTalking } from './voiceUI';
-import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass } from './gunArt';
+import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass, heldPlace, ensureSheetTexture, ensurePlaqueTexture } from './gunArt';
 import { bloodPlan, decalCap } from './blood';
 import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf } from '../sim/props';
 import * as Egg from '../sim/egg';
@@ -43,6 +43,12 @@ export class GameScene extends Phaser.Scene {
   zSprites = new Map<number, Phaser.GameObjects.Sprite>();
   pSprites: Phaser.GameObjects.Sprite[] = [];
   heldGuns: Phaser.GameObjects.Image[] = [];
+  bulletOrigin = new Map<number, { ox: number; oy: number; dx: number; dy: number }>();
+  /** Muzzle position relative to the player's centre, for the muzzle flash and tracers (any gun, any aim, remote players too). */
+  muzzleOf(pl: Player, id: string, def: any, cls: ReturnType<typeof gunClass>): { x: number; y: number } {
+    if (hasGunTex(this, id)) { const p = heldPose(pl.ang, cls, pl.firedT, pl.reloadT); return { x: p.bx, y: p.by }; }
+    const hp = heldPlace(id, cls, pl.ang, pl.firedT, pl.reloadT); return { x: hp.bx, y: hp.by };
+  }
   dropSprites = new Map<number, Phaser.GameObjects.Image>();
   dyn!: Phaser.GameObjects.Graphics; fxg!: Phaser.GameObjects.Graphics; decals!: Phaser.GameObjects.Graphics;
   parts: Part[] = []; rings: Ring[] = []; crateT = 0; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number; life?: number; max?: number }[] = [];
@@ -205,7 +211,11 @@ export class GameScene extends Phaser.Scene {
   applyGunArt() {
     for (const s of this.stationObjs) {
       const st = this.level.stations[s.id];
-      if (!st || st.kind !== 'gun' || !hasGunTex(this, st.ref)) continue;
+      if (!st || st.kind !== 'gun') continue;
+      if (!hasGunTex(this, st.ref)) { // our own side-profile picture, lying along the wall plaque
+        const def = this.sim.level.guns[st.ref] || WEAPONS[st.ref], pq = ensurePlaqueTexture(this, st.ref, gunClass(st.ref, def), st.wall ? 44 : 38, st.wall ? 15 : 20);
+        s.obj.setTexture(pq.key).setDisplaySize(pq.w, pq.h); continue;
+      }
       s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(st.wall ? 42 : 40, st.wall ? 42 : 40);
     }
   }
@@ -742,10 +752,16 @@ export class GameScene extends Phaser.Scene {
         held.setVisible(show && !this.menu);
         if (show && id) {
           const def = this.sim.level.guns[id] || WEAPONS[id];
-          const key = holdKeyFor(this, id, def);
-          if (held.texture.key !== key && this.textures.exists(key)) held.setTexture(key);
-          const pose = heldPose(pl.ang, gunClass(id, def), pl.firedT, pl.reloadT);
-          held.setPosition(q.x + pose.hx, q.y + pose.hy).setRotation(pose.rot).setDisplaySize(pose.w, pose.h);
+          if (hasGunTex(this, id)) { // a gun with its own uploaded picture keeps the simple placement
+            const key = holdKeyFor(this, id, def);
+            if (held.texture.key !== key && this.textures.exists(key)) held.setTexture(key);
+            const pose = heldPose(pl.ang, gunClass(id, def), pl.firedT, pl.reloadT);
+            held.setOrigin(0.5, 0.5).setFlipY(false).setPosition(q.x + pose.hx, q.y + pose.hy).setRotation(pose.rot).setDisplaySize(pose.w, pose.h);
+          } else {
+            const key = ensureSheetTexture(this, id, gunClass(id, def), !!ws.up), hp = heldPlace(id, gunClass(id, def), pl.ang, pl.firedT, pl.reloadT);
+            if (held.texture.key !== key) held.setTexture(key);
+            held.setOrigin(hp.ox, hp.oy).setFlipY(hp.flipY).setPosition(q.x + hp.hx, q.y + hp.hy).setRotation(hp.rot).setDisplaySize(hp.dw, hp.dh);
+          }
         }
       }
     });
@@ -779,7 +795,21 @@ export class GameScene extends Phaser.Scene {
     }
     // bullets, muzzle flashes, particles
     const fx = this.fxg; fx.clear();
-    for (const b of w.bullets) if (b.f === pf) { fx.lineStyle(b.up ? 3 : 2, b.up ? 0xc58bff : 0xffe27a, 1); fx.lineBetween(b.x, b.y, b.x - b.vx * 0.018, b.y - b.vy * 0.018); }
+    { // tracers start at the barrel of whoever fired and merge onto the true path within ~28 px
+      const keep = new Map<number, { ox: number; oy: number; dx: number; dy: number }>();
+      for (const b of w.bullets) {
+        if (b.f !== pf) continue;
+        let o = this.bulletOrigin.get(b.id);
+        if (!o) {
+          const own = w.players.find(pl => pl.id === b.owner); o = { ox: b.x, oy: b.y, dx: 0, dy: 0 };
+          if (own && own.f === pf && own.weapons[own.cur]) { const id = own.weapons[own.cur].id, def = this.sim.level.guns[id] || WEAPONS[id], q = this.lerpPos(-1 - own.id, own.x, own.y), mp = this.muzzleOf(own, id, def, gunClass(id, def)); o.dx = q.x + mp.x - b.x; o.dy = q.y + mp.y - b.y; }
+        }
+        keep.set(b.id, o);
+        const k = Math.max(0, 1 - Math.hypot(b.x - o.ox, b.y - o.oy) / 28), sx = o.dx * k, sy = o.dy * k;
+        fx.lineStyle(b.up ? 3 : 2, b.up ? 0xc58bff : 0xffe27a, 1); fx.lineBetween(b.x + sx, b.y + sy, b.x - b.vx * 0.018 + sx, b.y - b.vy * 0.018 + sy);
+      }
+      this.bulletOrigin = keep;
+    }
     for (const n of w.nades) if (n.f === pf) {
       const col = 0xff6a3d;
       fx.fillStyle(col, 1).fillCircle(n.x, n.y, 5);
@@ -808,8 +838,8 @@ export class GameScene extends Phaser.Scene {
       if (pl.firedT <= 0 || pl.f !== pf || pl.out) return;
       const ws = pl.weapons[pl.cur], id = ws && ws.id, def = id && (this.sim.level.guns[id] || WEAPONS[id]);
       const q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
-      const pose = heldPose(pl.ang, gunClass(id || 'm1911', def || null), pl.firedT, pl.reloadT);
-      const mx = q.x + pose.bx, my = q.y + pose.by;
+      const cls = gunClass(id || 'm1911', def || null), mp = this.muzzleOf(pl, id || 'm1911', def || null, cls);
+      const mx = q.x + mp.x, my = q.y + mp.y;
       fx.fillStyle(0xfff0b0, 0.9).fillCircle(mx, my, 7); fx.fillStyle(0xffffff, 1).fillCircle(mx, my, 3);
     });
     for (let i = this.parts.length - 1; i >= 0; i--) {
@@ -1090,6 +1120,7 @@ export function weaponName(p: Player, guns?: Record<string, { name: string } & a
 export { POWERS };
 
 function zombieSheetKey(z: Zombie): string {
+  if (z.type === 'gremlin') return 'zombie_gremlin';
   if (z.crawling || !z.hasLegs) return 'zombie_crawler';
   if (z.type === 'walker') return (['zombie_walker', 'zombie_walker_b', 'zombie_walker_c'] as const)[Math.abs(z.variant | 0) % 3];
   return 'zombie_' + z.type;

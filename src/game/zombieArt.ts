@@ -19,7 +19,7 @@ export const WALKER_PALETTES: ZPalette[] = [
   { skin: '#7a6a52', skinL: '#3a2e22', shirt: '#c8c0b0', shirtL: '#6a6258', pants: '#4a3a32', pantsL: '#221814', hair: '#181410', boot: '#12100c', stain: '#8a3028', eye: '#5a1010' }
 ];
 const CRAWLER_PAL: ZPalette = { skin: '#7a8a58', skinL: '#323e22', shirt: '#4a3a32', shirtL: '#241c18', pants: '#2a221c', pantsL: '#12100c', hair: '#1c1812', boot: '#100e0c', stain: '#6a2020', eye: '#5a0808' };
-const GREMLIN_PAL: ZPalette = { skin: '#c8e050', skinL: '#4a5a14', shirt: '#6a7a28', shirtL: '#323810', pants: '#3a4a14', pantsL: '#1a2208', hair: '#3a4810', boot: '#2a300c', stain: '#80a020', eye: '#204000' };
+export const GREMLIN_PAL = { skin: '#b9cf4a', skinL: '#3e4a10', bone: '#e6efb0', glow: '#e4ff5a', sac: '#8fd020', eye: '#fff870', mouth: '#2a1a08', stain: '#6f8f18' };
 const BRUTE_PAL: ZPalette = { skin: '#6a5a72', skinL: '#2a2230', shirt: '#3a2e48', shirtL: '#161018', pants: '#2a2430', pantsL: '#100c14', hair: '#141018', boot: '#100e12', stain: '#4a2030', eye: '#3a1020' };
 
 function ellipse(x: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, fill: string, line?: string) {
@@ -73,15 +73,21 @@ export function drawWalkerFrame(x: CanvasRenderingContext2D, ox: number, oy: num
   }
 
   if (noLegs) {
-    // legless drag: torso low, arms pulling east-forward / sides
-    const drag = walkPhase(frame) * 5;
-    const ly = cy + 8 * sc;
-    ellipse(x, cx - 2 * sc, ly, 10 * sc, 6.5 * sc, pal.shirt, pal.shirtL);
-    if (pal.stain) { x.globalAlpha = 0.5; ellipse(x, cx - 8 * sc, ly + 4 * sc, 5 * sc, 3 * sc, pal.stain); x.globalAlpha = 1; }
-    const pull = attack || tear ? 10 : 4;
-    limb(x, cx + 2 * sc, ly - 7 * sc, cx + (8 + pull) * sc, ly - 8 * sc + drag, 4 * sc, pal.skin);
-    limb(x, cx + 2 * sc, ly + 7 * sc, cx + (8 + pull) * sc, ly + 8 * sc - drag, 4 * sc, pal.skin);
-    const hx = cx + 9 * sc, hy = ly - 1 * sc + (hit ? 2 : 0);
+    // legless torso dragging itself: low torn body, a blood smear behind, arms haul in turns (one reaches while the other pulls)
+    const w4 = walkPhase(frame), ly = cy + 7 * sc + (hit ? 1.5 * sc : 0);
+    const pullA = attack || tear ? 11 : 5;
+    x.globalAlpha = 0.5; x.fillStyle = pal.stain || '#6a2020'; x.beginPath(); x.ellipse(cx - 17 * sc, ly + 1 * sc, 11 * sc, 3.4 * sc, 0, 0, 7); x.fill(); x.globalAlpha = 1;
+    // ragged waist stump
+    x.fillStyle = '#7a1c1c'; x.beginPath(); x.ellipse(cx - 11 * sc, ly, 3.4 * sc, 5.4 * sc, 0, 0, 7); x.fill();
+    x.fillStyle = pal.pants; x.beginPath(); x.moveTo(cx - 9 * sc, ly - 5 * sc); x.lineTo(cx - 12.5 * sc, ly - 2 * sc); x.lineTo(cx - 10 * sc, ly + 1 * sc); x.lineTo(cx - 12.5 * sc, ly + 4 * sc); x.lineTo(cx - 9 * sc, ly + 5 * sc); x.closePath(); x.fill();
+    ellipse(x, cx - 1 * sc, ly, 10 * sc, 6.3 * sc, pal.shirt, pal.shirtL);
+    if (pal.stain) { x.globalAlpha = 0.55; ellipse(x, cx - 7 * sc, ly + 2 * sc, 4.6 * sc, 3 * sc, pal.stain); x.globalAlpha = 1; }
+    // far arm hauls (planted forward), near arm reaches; they swap every step
+    const aF = w4 * 4.5 * sc, hxA = cx + (7 + pullA) * sc;
+    limb(x, cx + 3 * sc, ly - 6 * sc, hxA + (w4 > 0 ? 3 : -3) * sc, ly - 9 * sc - aF * 0.4, 3.8 * sc, pal.skin);
+    limb(x, cx + 3 * sc, ly + 6 * sc, hxA + (w4 > 0 ? -3 : 3) * sc, ly + 9 * sc + aF * 0.4, 3.8 * sc, pal.skin);
+    x.fillStyle = pal.skinL; for (const sd of [-1, 1]) { x.beginPath(); x.arc(hxA + (sd * w4 > 0 ? 3 : -3) * sc, ly + sd * (9 * sc + aF * 0.4 * sd), 1.5 * sc, 0, 7); x.fill(); }
+    const hx = cx + 10 * sc, hy = ly - 1 * sc + (hit ? 1.5 * sc : 0) + Math.abs(w4) * 0.8 * sc;
     ellipse(x, hx, hy, 6.4 * sc, 6 * sc, pal.skin, pal.skinL);
     ellipse(x, hx - 1 * sc, hy - 3 * sc, 5.8 * sc, 2.8 * sc, pal.hair);
     x.fillStyle = pal.eye || '#3a1010';
@@ -121,6 +127,57 @@ export function drawWalkerFrame(x: CanvasRenderingContext2D, ox: number, oy: num
   x.fillStyle = pal.eye || '#3a1010';
   x.beginPath(); x.arc(hx + 2.8 * sc, hy - 1.4 * sc, 1.2 * sc, 0, Math.PI * 2); x.fill();
   x.beginPath(); x.arc(hx + 2.8 * sc, hy + 2.1 * sc, 1.2 * sc, 0, Math.PI * 2); x.fill();
+}
+
+
+/** Gas Gremlin: skinny, gaunt, on all fours with a gallop. Facing right. Own silhouette (long thin spine, bent insect-like limbs, glowing gas sacs),
+ *  its own colour (sick yellow-green) and its own animation (4-frame gallop, lunge, claw-at-barrier, sac swell-and-pop on death). */
+export function drawGremlinFrame(x: CanvasRenderingContext2D, ox: number, oy: number, frame: number, size = Z_FRAME) {
+  const P = GREMLIN_PAL, s = size, sc = s / 64, pose = poseOf(frame);
+  const run = pose === 'run', gal = pose === 'walk' || pose === 'idle' || run, attack = pose === 'attack', tear = pose === 'tear', hit = pose === 'hit', death = pose === 'death';
+  const ph = [0, 1, 0, -1][frame % 4] * (run ? 1.4 : 1);
+  const cx = ox + s * 0.46, cy = oy + s * 0.5;
+  const arch = gal ? (frame % 2 ? 2.4 : 0.6) * sc : 0;       // spine flexes with the gallop
+  const bone = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, w: number) => {
+    x.strokeStyle = P.skin; x.lineWidth = w; x.lineCap = 'round'; x.lineJoin = 'round';
+    x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.lineTo(x2, y2); x.stroke();
+    x.fillStyle = P.bone; x.beginPath(); x.arc(x2, y2, w * 0.62, 0, Math.PI * 2); x.fill();      // claw tip
+  };
+  if (death) {
+    const k = frame - 12;                                    // 1 swell, 2 swell, 3 popped
+    x.fillStyle = P.skinL; x.beginPath(); x.ellipse(cx, cy + 3 * sc, (13 - k) * sc, (3.2 - 0.4 * k) * sc, 0, 0, 7); x.fill();
+    for (const [dx, dy] of [[-4, -1], [3, 0]] as const) { x.globalAlpha = k >= 3 ? 0.35 : 0.95; x.fillStyle = k >= 3 ? P.glow : P.sac; x.beginPath(); x.arc(cx + dx * sc, cy + (dy + 1) * sc, (3.4 + k * 2.6) * sc, 0, 7); x.fill(); }
+    x.globalAlpha = 0.28; x.fillStyle = P.glow; x.beginPath(); x.arc(cx, cy, (6 + k * 6) * sc, 0, 7); x.fill(); x.globalAlpha = 1;
+    return;
+  }
+  const lunge = attack ? 5 * sc : 0, squash = hit ? -1.4 * sc : 0;
+  const reach = tear ? [-4, 5][frame % 2] * sc : 0;
+  // four thin bent limbs (hind pair behind, fore pair ahead); opposite pairs alternate in the gallop
+  const hipX = cx - 9 * sc, shX = cx + 7 * sc + lunge * 0.5;
+  for (const side of [-1, 1]) {
+    const o = side * ph;
+    // hind leg: knee out and back, foot under
+    bone(hipX, cy + side * 3 * sc, hipX - 5 * sc - o * 3 * sc, cy + side * 10 * sc, hipX + 2 * sc + o * 6 * sc, cy + side * 13.5 * sc, 2.3 * sc);
+    // fore arm: elbow up and out, hand reaching
+    const reachX = attack ? 12 * sc : tear ? 8 * sc + reach : 7 * sc;
+    bone(shX, cy + side * 3 * sc, shX + 3 * sc - o * 2 * sc, cy + side * 10 * sc, shX + reachX - o * 5 * sc, cy + side * 12 * sc, 2.1 * sc);
+  }
+  // thin spine / ribcage
+  x.fillStyle = P.skin; x.beginPath(); x.ellipse(cx - 1 * sc, cy + arch * 0.3, 13.5 * sc, (3.6 + squash / sc * 0.3) * sc, 0, 0, 7); x.fill();
+  x.strokeStyle = P.skinL; x.lineWidth = 1.1 * sc; x.beginPath();
+  for (let i = -2; i <= 2; i++) { x.moveTo(cx + i * 3.2 * sc, cy - 3.3 * sc); x.lineTo(cx + i * 3.2 * sc, cy + 3.3 * sc); } x.stroke();
+  x.fillStyle = P.bone; for (let i = -3; i <= 3; i++) { x.beginPath(); x.arc(cx + i * 2.6 * sc, cy - 0.2 * sc, 0.8 * sc, 0, 7); x.fill(); }     // spine knobs
+  // glowing gas sacs on the back (pulse with the stride)
+  const pulse = 1 + 0.22 * (frame % 2) + (attack ? 0.25 : 0);
+  x.globalAlpha = 0.9; x.fillStyle = P.sac;
+  x.beginPath(); x.arc(cx - 5 * sc, cy + 0.6 * sc, 3.7 * sc * pulse, 0, 7); x.fill(); x.beginPath(); x.arc(cx + 2 * sc, cy - 0.2 * sc, 3.1 * sc * pulse, 0, 7); x.fill();
+  x.globalAlpha = 0.65; x.fillStyle = P.glow; x.beginPath(); x.arc(cx - 5.4 * sc, cy, 1.7 * sc, 0, 7); x.fill(); x.beginPath(); x.arc(cx + 1.6 * sc, cy - 0.6 * sc, 1.4 * sc, 0, 7); x.fill(); x.globalAlpha = 1;
+  // small narrow skull on a thin neck, jaw opens on the lunge
+  const hx = cx + 14.5 * sc + lunge, hy = cy + (hit ? 1.5 * sc : 0) + arch * 0.2;
+  x.strokeStyle = P.skin; x.lineWidth = 2.6 * sc; x.lineCap = 'round'; x.beginPath(); x.moveTo(cx + 9 * sc, cy); x.lineTo(hx - 2 * sc, hy); x.stroke();
+  x.fillStyle = P.skin; x.beginPath(); x.ellipse(hx + 1 * sc, hy, 6.2 * sc, 3.7 * sc, 0, 0, 7); x.fill();
+  x.fillStyle = P.mouth; x.beginPath(); x.ellipse(hx + 5 * sc, hy + (attack ? 1.2 : 0.4) * sc, 2.2 * sc, (attack ? 2.4 : 0.9) * sc, 0, 0, 7); x.fill();
+  x.fillStyle = P.eye; for (const sd of [-1, 1]) { x.beginPath(); x.arc(hx + 2.4 * sc, hy + sd * 2 * sc, 1.25 * sc, 0, 7); x.fill(); }
 }
 
 export function drawDogFrame(x: CanvasRenderingContext2D, ox: number, oy: number, frame: number, size = Z_DOG) {
@@ -170,6 +227,14 @@ export const CRAWLER_ANIMS: Record<string, { frames: number[]; fps: number; loop
   sprint: { frames: [0, 1, 2, 3], fps: 6, loop: true }
 };
 
+export const GREMLIN_ANIMS: Record<string, { frames: number[]; fps: number; loop?: boolean }> = {
+  ...ZOMBIE_ANIMS,
+  walk: { frames: [0, 1, 2, 3], fps: 10, loop: true },
+  run: { frames: [0, 1, 2, 3], fps: 13, loop: true },
+  sprint: { frames: [0, 1, 2, 3], fps: 16, loop: true },
+  attack: { frames: [10, 11], fps: 12 }
+};
+
 function sheetFor(draw: (x: CanvasRenderingContext2D, ox: number, oy: number, i: number) => void, size: number, frames = Z_FRAMES): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = size * frames; c.height = size;
@@ -183,10 +248,8 @@ export function registerZombieSheet(scene: Phaser.Scene, key: string, kind: 'wal
   let canvas: HTMLCanvasElement;
   const size = kind === 'brute' ? Z_BRUTE : Z_FRAME;
   if (kind === 'skitter') canvas = sheetFor((x, ox, oy, i) => drawDogFrame(x, ox, oy, i, size), size);
-  else if (kind === 'crawler' || kind === 'gremlin') {
-    const pal = kind === 'gremlin' ? GREMLIN_PAL : CRAWLER_PAL;
-    canvas = sheetFor((x, ox, oy, i) => drawWalkerFrame(x, ox, oy, i, pal, size, true), size);
-  } else if (kind === 'brute') canvas = sheetFor((x, ox, oy, i) => drawWalkerFrame(x, ox, oy, i, BRUTE_PAL, size, false), size);
+  else if (kind === 'gremlin') canvas = sheetFor((x, ox, oy, i) => drawGremlinFrame(x, ox, oy, i, size), size);
+  else if (kind === 'crawler') canvas = sheetFor((x, ox, oy, i) => drawWalkerFrame(x, ox, oy, i, CRAWLER_PAL, size, true), size); else if (kind === 'brute') canvas = sheetFor((x, ox, oy, i) => drawWalkerFrame(x, ox, oy, i, BRUTE_PAL, size, false), size);
   else {
     const pal = kind === 'walker_b' ? WALKER_PALETTES[1] : kind === 'walker_c' ? WALKER_PALETTES[2] : WALKER_PALETTES[0];
     canvas = sheetFor((x, ox, oy, i) => drawWalkerFrame(x, ox, oy, i, pal, size, false), size);
@@ -194,7 +257,7 @@ export function registerZombieSheet(scene: Phaser.Scene, key: string, kind: 'wal
   scene.textures.addCanvas(key, canvas);
   const tex = scene.textures.get(key);
   for (let i = 0, x = 0; i < Z_FRAMES; i++, x++) tex.add(i, 0, i * size, 0, size, size);
-  const anims = (kind === 'crawler' || kind === 'gremlin') ? CRAWLER_ANIMS : ZOMBIE_ANIMS;
+  const anims = kind === 'gremlin' ? GREMLIN_ANIMS : kind === 'crawler' ? CRAWLER_ANIMS : ZOMBIE_ANIMS;
   for (const [name, a] of Object.entries(anims)) {
     const animKey = key + ':' + name;
     if (scene.anims.exists(animKey)) scene.anims.remove(animKey);

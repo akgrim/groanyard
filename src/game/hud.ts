@@ -6,7 +6,8 @@ import { drawPortrait, crewFor } from './portrait';
 import { drawPowerIcon } from './powerIcons';
 const iconUrls: Record<string, string> = {};
 const puIcon = (id: string) => { if (!iconUrls[id]) { const c = document.createElement('canvas'); c.width = c.height = 48; drawPowerIcon(c.getContext('2d')!, id, 48, false); iconUrls[id] = c.toDataURL(); } return `<img class="pu-ic" src="${iconUrls[id]}" alt="">`; };
-import { drawGunSilhouette, gunClass } from './gunArt';
+import { gunClass } from './gunArt';
+import { gunCanvas, gunGeom, specFor, SHEET_W, SHEET_H } from './gunSheet';
 
 const gunImgs: Record<string, HTMLImageElement> = {};
 /** Draws the equipped gun into the HUD weapon slot: its sprite when it has one, otherwise a class silhouette. */
@@ -19,9 +20,14 @@ export function drawWeaponSlot(c: HTMLCanvasElement, id: string, def: any, up: b
     if (!im) { im = gunImgs[src] = new Image(); im.onload = redraw; im.src = src; }
     if (im.complete && im.naturalWidth) { const s = Math.min(c.width / im.naturalWidth, c.height / im.naturalHeight) * 0.95, w = im.naturalWidth * s, h = im.naturalHeight * s; x.drawImage(im, (c.width - w) / 2, (c.height - h) / 2, w, h); }
   } else {
-    x.save(); x.scale(c.width / 48, c.height / 24); drawGunSilhouette(x, gunClass(id, def)); x.restore();
+    // our own side-profile picture of this gun (Pack-a-Punch variant when upgraded), cropped to the gun and centred
+    const cls = gunClass(id, def), spec = specFor(id, cls), g = gunGeom(spec);
+    const gx0 = 2, gw = Math.min(SHEET_W - gx0, spec.len + 8), top = 2, gh = SHEET_H - 6;
+    const s = Math.min(c.width * 0.94 / gw, c.height * 0.92 / gh), dw = gw * s, dh = gh * s;
+    void g; x.imageSmoothingEnabled = true;
+    x.drawImage(gunCanvas(id, cls, up), gx0, top, gw, gh, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
   }
-  if (up) { x.strokeStyle = '#c58bff'; x.lineWidth = 3; x.strokeRect(1.5, 1.5, c.width - 3, c.height - 3); }
+  if (up) { x.strokeStyle = '#c58bff'; x.lineWidth = 2; x.strokeRect(1, 1, c.width - 2, c.height - 2); }
 }
 
 const $ = (id: string) => document.getElementById(id)!;

@@ -2,7 +2,9 @@
 // Run after `npx vite build`: node tools/gun-sound-smoke.mjs
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+if (!existsSync('/tmp/gs/tone.wav')) { mkdirSync('/tmp/gs', { recursive: true }); for (const e of ['m4a -c:a aac', 'wav']) execSync(`ffmpeg -y -loglevel error -f lavfi -i sine=frequency=440:duration=0.4 ${e.includes(' ') ? e : ''} /tmp/gs/tone.${e.split(' ')[0]}`); }
 const PORT = 4196, URL0 = `http://127.0.0.1:${PORT}/`;
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
 process.on('exit', () => { try { process.kill(-server.pid); } catch {} });

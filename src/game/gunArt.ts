@@ -6,6 +6,7 @@ export const gunTexKey = (id: string) => 'gun:' + id;
 export const holdTexKey = (id: string, hasSprite: boolean, cls: GunClass) => hasSprite ? gunTexKey(id) : 'gunhold:' + cls;
 
 import { GunClass, gunClass } from './gunClass';
+import { gunCanvas, gunGeom, specFor, heldLength, SHEET_W, SHEET_H } from './gunSheet';
 export type { GunClass } from './gunClass';
 export { gunClass } from './gunClass';
 
@@ -115,4 +116,38 @@ export function hasGunTex(scene: Phaser.Scene, id: string) { return scene.textur
 export function holdKeyFor(scene: Phaser.Scene, id: string, def?: WeaponDef | null) {
   const cls = gunClass(id, def);
   return hasGunTex(scene, id) ? gunTexKey(id) : 'gunhold:' + cls;
+}
+
+/* ---------- per-gun sprite sheet (gunSheet.ts) as the held gun ---------- */
+export const sheetKey = (id: string, cls: GunClass, pap: boolean) => `gs:${id}:${pap ? ':pap' : ''}`;
+export function ensureSheetTexture(scene: Phaser.Scene, id: string, cls: GunClass, pap: boolean): string {
+  const key = sheetKey(id, cls, pap);
+  if (!scene.textures.exists(key)) scene.textures.addCanvas(key, gunCanvas(id, cls, pap, true));
+  return key;
+}
+export interface HeldPlace {
+  /** hand anchor (the grip point) relative to the player centre */ hx: number; hy: number; rot: number; flipY: boolean;
+  /** sprite origin (grip point as a fraction of the sprite) */ ox: number; oy: number; dw: number; dh: number;
+  /** muzzle relative to the player centre */ bx: number; by: number; firedRec: number;
+}
+/** Where the gun sits in the hands and where its muzzle is, for any aim angle. Pure (no Phaser): used by the scene and the tests. */
+export function heldPlace(id: string, cls: GunClass, ang: number, firedT: number, reloadT: number): HeldPlace {
+  const spec = specFor(id, cls), geo = gunGeom(spec), L = heldLayout(cls), k = heldLength(spec) / spec.len;
+  const rec = Math.min(1, Math.max(0, firedT / 0.1)) * L.recoil * 0.6;
+  const reload = reloadT > 0, tilt = reload ? -0.45 * Math.sin(Math.min(reloadT, 1.2) * 7) : 0, pull = reload ? 3 : 0;
+  const flipY = Math.cos(ang) < 0, rot = ang + (flipY ? -tilt : tilt);
+  const fwd = 8 - rec - pull, side = flipY ? -5.5 : 5.5;                         // right hand a little to the player's right
+  const hx = Math.cos(ang) * fwd + Math.cos(ang + Math.PI / 2) * side, hy = Math.sin(ang) * fwd + Math.sin(ang + Math.PI / 2) * side;
+  const gyF = flipY ? SHEET_H - geo.gy : geo.gy, myF = flipY ? SHEET_H - geo.my : geo.my;
+  const lx = (geo.mx - geo.gx) * k, ly = (myF - gyF) * k;
+  return { hx, hy, rot, flipY, ox: geo.gx / SHEET_W, oy: gyF / SHEET_H, dw: SHEET_W * k, dh: SHEET_H * k,
+    bx: hx + Math.cos(rot) * lx - Math.sin(rot) * ly, by: hy + Math.sin(rot) * lx + Math.cos(rot) * ly, firedRec: rec };
+}
+
+/** Wall plaque / pickup picture: the gun cropped to its own length. Returns the texture key and a display size that fits `maxW` x `maxH`. */
+export function ensurePlaqueTexture(scene: Phaser.Scene, id: string, cls: GunClass, maxW: number, maxH: number): { key: string; w: number; h: number } {
+  const spec = specFor(id, cls), gw = Math.min(SHEET_W - 2, spec.len + 8), gh = SHEET_H - 4, key = `gp:${id}:${cls}`;
+  if (!scene.textures.exists(key)) { const c = document.createElement('canvas'); c.width = gw; c.height = gh; c.getContext('2d')!.drawImage(gunCanvas(id, cls, false), 2, 2, gw, gh, 0, 0, gw, gh); scene.textures.addCanvas(key, c); }
+  const s = Math.min(maxW / gw, maxH / gh);
+  return { key, w: gw * s, h: gh * s };
 }
