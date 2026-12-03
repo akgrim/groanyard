@@ -16,6 +16,7 @@
 
   <div id="hud" class="hidden">
     <canvas id="h-chalk" width="180" height="90" aria-label="Round"></canvas>
+    <div id="h-team" class="hidden"></div>
     <div id="h-points-wrap">
       <div id="h-points">500</div>
       <div id="h-pops"></div>
@@ -106,12 +107,14 @@
           <div id="on-idle">
             <button id="on-quick" class="tvbtn">Quick match</button>
             <button id="on-host" class="tvbtn">Host a room</button>
-            <div class="row"><input id="on-code" maxlength="6" placeholder="ROOM CODE" autocomplete="off" /><button id="on-join">Join</button></div>
+            <div class="row"><input id="on-code" maxlength="6" placeholder="ROOM CODE" autocomplete="off" autocapitalize="characters" /><button id="on-join">Join</button></div>
+            <p class="fine">Free peer-to-peer play for 2–4 people. Built-in maps only.</p>
           </div>
           <div id="on-lobby" class="hidden">
             <p>Room code <b id="on-roomcode" class="code"></b></p>
             <ul id="on-players" class="plist"></ul>
             <div class="row"><select id="on-map"></select></div>
+            <p id="on-wait" class="fine hidden">Waiting for the host to start…</p>
             <button id="on-start" class="tvbtn">Start game</button>
             <button id="on-leave">Leave</button>
           </div>
@@ -153,6 +156,7 @@
 
   <div id="scr-pause" class="screen hidden">
     <h2>Paused</h2>
+    <p id="p-room" class="fine hidden"></p>
     <button id="p-resume">Resume</button>
     <button id="p-autoshoot">Auto-shoot: on</button>
     <button id="p-gore">Gore: on</button>

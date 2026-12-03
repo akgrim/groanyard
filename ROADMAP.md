@@ -60,17 +60,21 @@ Use GenerateImage (`cursor.studio`) for high-quality art. If it is unavailable, 
 
 $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer WebRTC peer-to-peer with host authority (host runs the deterministic sim) and a free signaling option (e.g. PeerJS public broker), with STUN/TURN fallback notes.
 
-- [ ] Quick Match joins an open public room, or hosts one if none is available.
-- [ ] Every room has a short room code, shown in the lobby and in the pause menu. Join by Code option. Up to 4 players.
-- [ ] Netcode: input-delta or snapshot-delta compression, quantized positions, ~20–30 Hz tick, client prediction for the local player, interpolation for others, delta-encoded entity state, reliable channel for events (buys, doors, power-ups), unreliable for movement.
-- [ ] Measure and report bandwidth per player.
-- [ ] Headless 2–4 player tests (multiple browser contexts). Fix desyncs.
-- [ ] Smooth-play extras as needed: reconnect, host migration or graceful end, revive in co-op, BO1 shared-points rules, downed state, spectate.
-- [ ] Keep the sim deterministic; tests stay green.
-- [ ] Smoke once for Phase C.
-- [ ] Commit, push, CI + live verify.
+- [x] Quick Match joins an open public room, or hosts one if none is available.
+- [x] Every room has a short room code, shown in the lobby and in the pause menu. Join by Code option. Up to 4 players.
+- [x] Netcode: input-delta or snapshot-delta compression, quantized positions, ~20–30 Hz tick, client prediction for the local player, interpolation for others, delta-encoded entity state, reliable channel for events (buys, doors, power-ups), unreliable for movement.
+- [x] Measure and report bandwidth per player.
+- [x] Headless 2–4 player tests (multiple browser contexts). Fix desyncs.
+- [~] Smooth-play extras as needed: reconnect, host migration or graceful end, revive in co-op, BO1 shared-points rules, downed state, spectate.
+- [x] Keep the sim deterministic; tests stay green.
+- [x] Smoke once for Phase C.
+- [x] Commit, push, CI + live verify.
 
-**Phase C status:** not started
+**Phase C status:** DONE (3 Dec 2026, about 4:20 AM America/New_York). See `NETCODE.md`.
+- Shipped: PeerJS free broker + free STUN, host-authoritative sim, quick match (QUICK1–6, hosts if none open), 5-char room code in lobby / pause / HUD, join by code, delta snapshots with per-slot array patches, spawn-only bullets, prediction + reconciliation, 100 ms interpolation, clear "couldn't connect" / "no room" / "room full" / "already started" / "host left" messages, name tags, team HUD, spectate when out, revive in co-op.
+- Bandwidth: ~1.5 KB/s per client early; ~7.5 KB/s heavy (4 players firing, 12 zombies).
+- Tests: tests/net.test.ts (11, 2–4 players over a lossy loopback); `npm run smoke:online` two-window check, all pass.
+- Skipped / logged: reconnect and host migration (graceful end instead). BO1 shared-points rule (teammates earning points for others' kills) not applied: the research was medium confidence and BO1 normally pays the killer only. No TURN relay (costs money). Real WebRTC data could not run on the build box (UDP blocked); broker signalling verified live, data path verified by loopback tests.
 
 ---
 

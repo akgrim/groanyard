@@ -5,6 +5,8 @@ import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
 import { initMenu, showPanel } from './menu';
+import { initOnline, leave as leaveOnline, gameOver as onlineOver } from './online';
+import type { NetInit } from './GameScene';
 import * as AU from './audio';
 import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
@@ -19,6 +21,7 @@ function persist() { try { localStorage.setItem('groanyard_web_save', JSON.strin
 
 let manifest: Manifest = { version: 1, sprites: {}, images: {}, floorArt: {} };
 let lastStart: { map: GMap; mapId: string; fromEditor: boolean } | null = null;
+let onlineGame = false;
 let editor: EditorUI | null = null;
 
 class BootScene extends Phaser.Scene {
@@ -103,7 +106,7 @@ function ready() {
   (window as any).__gyStart = (id: string, seed?: number) => { const m = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0]; return start(m.make(), m.id, seed); };
 }
 
-async function start(map: GMap, mapId: string, seed?: number, fromEditor = false) {
+async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit) {
   AU.initAudio(); AU.setMuted(save.muted);
   $('t-err').classList.add('hidden');
   let level;
@@ -112,13 +115,17 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   const floors = await makeFloorCanvases(level, extra);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
-  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
+  onlineGame = !!net;
+  $('o-again').classList.toggle('hidden', onlineGame);
+  const pr = $('p-room'); pr.classList.toggle('hidden', !net); pr.textContent = net ? `ROOM ${net.code} · online games keep running while paused` : '';
+  const init: GameInit = { net, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
   AU.stopEggSong();
   show(null);
   if (game.scene.isActive('game')) game.scene.stop('game');
   game.scene.start('game', init);
   const sc = game.scene.getScene('game') as GameScene;
   sc.onGameOver = r => {
+    if (onlineGame) { onlineOver(); setTimeout(() => leaveOnline(), 4000); }
     save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();
     $('o-round').textContent = String(r.round); $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
     $('o-best').textContent = best ? 'New best round!' : 'Best round: ' + save.bestRound;
@@ -150,10 +157,37 @@ $('t-file').addEventListener('change', async e => {
 });
 $('h-pause').onclick = () => { const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over) sc.setPaused(true); };
 $('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameScene; show(null); sc.setPaused(false); };
-$('p-quit').onclick = () => { AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('p-quit').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
-$('o-title').onclick = () => { AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('o-title').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.over && !sc.paused) sc.setPaused(true); });
+
+// ---------- online co-op ----------
+export function playerName(): string {
+  const acct = (window as any).__gyAccount?.name?.();
+  if (acct) return acct;
+  let n = localStorage.getItem('gy_guest_name');
+  if (!n) { n = 'Guest' + Math.floor(100 + Math.random() * 900); try { localStorage.setItem('gy_guest_name', n); } catch { /* */ } }
+  return n;
+}
+initOnline({
+  name: playerName,
+  startGame: (mapId, seed, net) => { const m = BUILTIN_MAPS.find(x => x.id === mapId) || BUILTIN_MAPS[0]; start(m.make(), m.id, seed, false, net); },
+  ended: why => {
+    onlineGame = false; AU.stopEggSong();
+    if (game.scene.isActive('game')) game.scene.stop('game');
+    updateTitle(); show('scr-title', 'online');
+    const s = $('on-status'); s.textContent = why; s.classList.add('err');
+  },
+  peerLeft: (seat, name) => {
+    const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null;
+    if (!sc || !sc.net || sc.net.role !== 'host') return;
+    const pi = sc.net.host!.order().indexOf(seat);
+    const pl = pi >= 0 ? sc.sim.world.players[pi] : null;
+    if (pl) { pl.out = true; pl.downed = false; }
+    sc.hud.banner(`${name} left`, 'The game goes on', '#ffd76a');
+  }
+});
 
 // ---------- map editor ----------
 function getEditor(): EditorUI {

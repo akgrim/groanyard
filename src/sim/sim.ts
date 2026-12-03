@@ -364,6 +364,18 @@ export class Sim {
   // ---------- player ----------
   guns() { return this.level.guns; }
   wdef(ws: WeaponSlot): WeaponDef { const d = this.guns()[ws.id]; return ws.up ? upgradedDef(d) : d; }
+  /** Client-side prediction for online play: only the movement part of updatePlayer, no rules or events. */
+  predictMove(p: Player, cmd: Cmd) {
+    if (p.out || p.downed) return;
+    let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
+    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
+    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1) * (cmd.sprint ? 1.18 : 1);
+    p.moving = ml > 0.1;
+    p.x += mx * speed * DT; p.y += my * speed * DT;
+    this.collide(p, p.r, p.f, this.pSolid);
+    p.f = this.stairCross(p.x, p.y, p.f);
+    p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
+  }
   updatePlayer(p: Player, cmd: Cmd) {
     const w = this.world;
     if (p.out) return;

@@ -1,6 +1,6 @@
 # Groanyard — web edition (Milestone 1)
 
-A top-down, round-based zombie survival game for phone and computer browsers. It's the unrestricted big brother of the PocketOS Groanyard app. Single player for now, built so online co-op can be added later. The art is placeholder art; Artur draws the real art (see `ART_SPEC.md`).
+A top-down, round-based zombie survival game for phone and computer browsers. It's the unrestricted big brother of the PocketOS Groanyard app. Solo, or online co-op for 2–4 players (free, peer-to-peer; see `NETCODE.md`). The HD art is generated and built by `tools/build_art.py` (see `ART_SPEC.md`); Artur can swap in his own.
 
 ## Run it on this machine
 
@@ -11,15 +11,17 @@ npm run dev            # play at http://localhost:5173 (add ?debug for the debug
 npm test               # simulation unit tests (determinism, pathing, rules, map import)
 npm run build          # production build into dist/
 npm run smoke          # headless Chrome test on desktop + phone sizes, screenshots in qa/
+npm run smoke:online   # two players over a same-browser link: lobby, quick match, play, host leaving
 npm run smoke:editor   # headless Chrome test of the map editor (uploads, paint, place, pinch, export, autosave, play-test)
 npm run preview        # serve the built game at http://localhost:4173 (works offline after one visit)
 ```
 
 ## How the code is laid out
 
-- `src/sim/` is the game itself, in plain TypeScript with **no Phaser**: map format, level, rules, zombie AI, horde director, and seeded random numbers. It advances in fixed 1/30 s ticks from small per-player commands (`Cmd`). Same map + seed + commands gives the same state hash. That's what a future Colyseus server would run.
+- `src/sim/` is the game itself, in plain TypeScript with **no Phaser**: map format, level, rules, zombie AI, horde director, and seeded random numbers. It advances in fixed 1/30 s ticks from small per-player commands (`Cmd`). Same map + seed + commands gives the same state hash. Online, the host's browser runs it and the others mirror it.
 - `src/data/difficulty.json` holds every balance number: round sizes, health curve, speed mix, special rounds, director budget/phases, drops, and boards.
 - `src/editor/` is the map editor: `model.ts` holds every edit with no DOM (unit tested), `ui.ts` draws it, and `store.ts` autosaves to IndexedDB.
+- `src/net/` is online co-op: snapshot deltas (`snapshot.ts`), host/client sessions (`session.ts`) and the PeerJS link (`peer.ts`).
 - `src/game/` is the Phaser client: drawing, lighting, input (touch, keyboard/mouse, gamepad), HUD, sound, and menus.
 - `src/sim/collide.ts` is polygon collision for walking and bullets (and auto-shoot line of sight). The polygons are merged from the cell grid; you still author maps on the grid.
 - `public/assets/manifest.json` lists the art slots. A missing file means the placeholder is used.

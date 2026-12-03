@@ -1,0 +1,199 @@
+/* Host-authoritative co-op sessions, independent of the transport (PeerJS in the browser,
+   an in-memory loopback in tests).
+   - The host runs the only real simulation. Clients send inputs (~30 Hz, unreliable, with the last
+     3 inputs repeated so a lost packet costs nothing).
+   - The host sends delta snapshots at 15 Hz on the unreliable channel, each against the newest
+     snapshot that client has acknowledged; events (shots, hits, buys, banners) go on the reliable channel.
+   - Clients predict their own movement and replay unacknowledged inputs on each snapshot; everyone
+     else is interpolated ~100 ms in the past. */
+import { Cmd, World, SimEvent } from '../sim/types';
+import { packCmd, unpackCmd } from '../sim/cmd';
+import { EMPTY_CMD } from '../sim/types';
+import { Flat, Delta, flatten, diff, applyDelta, bytes, newCache } from './snapshot';
+
+export const NET_VERSION = 1;
+export const MAX_PLAYERS = 4;
+export const SNAP_EVERY = 2;      // ticks per snapshot (30 Hz sim -> 15 Hz snapshots)
+export const INTERP_MS = 100;
+
+export interface Link {
+  id: string;
+  sendRel(msg: any): void;
+  sendFast(msg: any): void;
+  close(): void;
+}
+export interface Seat { seat: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean }
+export interface LobbyInfo { code: string; mapId: string; players: { seat: number; name: string }[]; started: boolean }
+
+const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'sticky', 'clay', 'knife'];
+
+export class NetHost {
+  seats: (Seat | null)[] = [null, null, null, null];
+  started = false; snapSeq = 0; evBuf: SimEvent[] = []; cache = newCache();
+  bytesOut = 0; bytesStart = Date.now();
+  onLobby: (l: LobbyInfo) => void = () => {};
+  onPeerLeft: (seat: number, name: string) => void = () => {};
+  constructor(public code: string, public hostName: string, public mapId = 'keno') {
+    this.seats[0] = this.newSeat(0, hostName, null);
+  }
+  private newSeat(seat: number, name: string, link: Link | null): Seat {
+    return { seat, name, link, queue: [], last: { ...EMPTY_CMD }, lastSeq: 0, acked: -1, hist: new Map(), sent: 0, left: false };
+  }
+  lobby(): LobbyInfo { return { code: this.code, mapId: this.mapId, started: this.started, players: this.seats.filter(Boolean).map(s => ({ seat: s!.seat, name: s!.name })) }; }
+  private broadcastLobby() { const l = this.lobby(); for (const s of this.seats) s?.link?.sendRel({ t: 'lobby', l }); this.onLobby(l); }
+  setMap(id: string) { this.mapId = id; this.broadcastLobby(); }
+  /** A transport connection opened. Wait for hello. */
+  addLink(link: Link) { /* nothing until hello */ void link; }
+  handle(link: Link, msg: any) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'hello') {
+      if (msg.v !== NET_VERSION) { link.sendRel({ t: 'reject', why: 'Different game version. Reload the page.' }); return; }
+      if (this.started) { link.sendRel({ t: 'reject', why: 'That game already started.' }); return; }
+      const free = this.seats.findIndex(s => !s);
+      if (free < 0) { link.sendRel({ t: 'reject', why: 'That room is full (4 players).' }); return; }
+      const name = cleanName(msg.name) || 'Player ' + (free + 1);
+      this.seats[free] = this.newSeat(free, name, link);
+      link.sendRel({ t: 'welcome', seat: free, code: this.code });
+      this.broadcastLobby();
+      return;
+    }
+    const seat = this.seats.find(s => s?.link === link); if (!seat) return;
+    if (msg.t === 'in') {
+      if (typeof msg.a === 'number' && msg.a > seat.acked && seat.hist.has(msg.a)) seat.acked = msg.a;
+      for (const [s, packed] of msg.c as [number, number[]][]) if (s > seat.lastSeq && !seat.queue.some(q => q.s === s)) seat.queue.push({ s, c: unpackCmd(packed) });
+      seat.queue.sort((a, b) => a.s - b.s);
+      while (seat.queue.length > 4) seat.queue.shift(); // keep latency bounded if a client runs fast
+    } else if (msg.t === 'bye') this.drop(link);
+  }
+  drop(link: Link) {
+    const i = this.seats.findIndex(s => s?.link === link); if (i <= 0) return;
+    const s = this.seats[i]!;
+    if (this.started) { s.left = true; s.link = null; this.onPeerLeft(i, s.name); }
+    else { this.seats[i] = null; this.broadcastLobby(); }
+  }
+  /** Seat -> player index mapping used for this game (players are packed 0..n-1). */
+  order(): number[] { return this.seats.map((s, i) => (s ? i : -1)).filter(i => i >= 0); }
+  start(seed: number) {
+    this.started = true;
+    const order = this.order();
+    order.forEach((seatIdx, pi) => this.seats[seatIdx]?.link?.sendRel({ t: 'start', mapId: this.mapId, seed, n: order.length, me: pi, names: order.map(i => this.seats[i]!.name) }));
+    return { order, names: order.map(i => this.seats[i]!.name) };
+  }
+  /** Commands for one tick, in player order. Player 0 is the host's own input. */
+  cmds(hostCmd: Cmd): Cmd[] {
+    return this.order().map((seatIdx, pi) => {
+      if (pi === 0) return hostCmd;
+      const s = this.seats[seatIdx]!;
+      if (s.left) return EMPTY_CMD;
+      const next = s.queue.shift();
+      if (next) { s.lastSeq = next.s; s.last = next.c; return next.c; }
+      const held = { ...s.last }; for (const k of ONE_SHOT) (held as any)[k] = 0; return held;
+    });
+  }
+  /** Call after every sim step. */
+  afterStep(w: World) {
+    for (const e of w.events) this.evBuf.push(e);
+    if (w.tick % SNAP_EVERY !== 0 && w.mode === 'play') return;
+    const flat = flatten(w, this.cache);
+    const order = this.order();
+    flat.ack = order.map(i => this.seats[i]!.lastSeq);
+    const seq = ++this.snapSeq;
+    const evs = this.evBuf.length ? this.evBuf.splice(0) : null;
+    for (const seatIdx of order) {
+      const s = this.seats[seatIdx]!; if (!s.link || s.left) continue;
+      const base = s.acked >= 0 ? s.hist.get(s.acked) || null : null;
+      const d = diff(base, flat, seq, base ? s.acked : -1);
+      s.hist.set(seq, flat);
+      for (const k of s.hist.keys()) if (k < seq - 40) s.hist.delete(k);
+      const msg = { t: 'snap', d };
+      s.link.sendFast(msg);
+      const n = bytes(msg); s.sent += n; this.bytesOut += n;
+      if (evs) { const em = { t: 'ev', s: seq, e: evs }; s.link.sendRel(em); const m = bytes(em); s.sent += m; this.bytesOut += m; }
+    }
+  }
+  /** Average bytes per second sent to each connected client since the game started. */
+  bandwidthPerClient(): number {
+    const secs = Math.max(1, (Date.now() - this.bytesStart) / 1000), n = Math.max(1, this.order().length - 1);
+    return this.bytesOut / secs / n;
+  }
+  endAll(why: string) { for (const s of this.seats) s?.link?.sendRel({ t: 'end', why }); }
+}
+
+export class NetClient {
+  seat = -1; me = 0; code = '';
+  inSeq = 0; pending: { s: number; c: Cmd }[] = [];
+  hist = new Map<number, Flat>(); lastSnap = -1;
+  buf: { at: number; f: Flat }[] = []; fresh: Flat | null = null;
+  evQueue: SimEvent[][] = [];
+  bytesIn = 0; t0 = Date.now();
+  onWelcome: (seat: number, code: string) => void = () => {};
+  onLobby: (l: LobbyInfo) => void = () => {};
+  onStart: (s: { mapId: string; seed: number; n: number; me: number; names: string[] }) => void = () => {};
+  onReject: (why: string) => void = () => {};
+  onEnd: (why: string) => void = () => {};
+  constructor(public link: Link, public name: string) {}
+  hello() { this.link.sendRel({ t: 'hello', v: NET_VERSION, name: this.name }); }
+  handle(msg: any, now = performance.now()) {
+    if (!msg) return;
+    this.bytesIn += bytes(msg);
+    switch (msg.t) {
+      case 'welcome': this.seat = msg.seat; this.code = msg.code; this.onWelcome(msg.seat, msg.code); break;
+      case 'reject': this.onReject(msg.why); break;
+      case 'lobby': this.onLobby(msg.l); break;
+      case 'start': this.me = msg.me; this.hist.clear(); this.lastSnap = -1; this.buf = []; this.onStart(msg); break;
+      case 'end': this.onEnd(msg.why); break;
+      case 'ev': this.evQueue.push(msg.e); break;
+      case 'snap': {
+        const d: Delta = msg.d;
+        if (d.s <= this.lastSnap) return;                 // stale / reordered
+        const base = d.b >= 0 ? this.hist.get(d.b) : null;
+        if (d.b >= 0 && !base) return;                    // baseline lost: our acks will make the host send full
+        const f = applyDelta(base || null, d);
+        this.hist.set(d.s, f); this.lastSnap = d.s;
+        for (const k of this.hist.keys()) if (k < d.s - 40) this.hist.delete(k);
+        this.buf.push({ at: now, f }); while (this.buf.length > 12) this.buf.shift();
+        this.fresh = f;
+        break;
+      }
+    }
+  }
+  sendInput(cmd: Cmd) {
+    const s = ++this.inSeq;
+    this.pending.push({ s, c: cmd });
+    if (this.pending.length > 90) this.pending.shift();
+    const last = this.pending.slice(-3).map(p => [p.s, packCmd(p.c)]);
+    this.link.sendFast({ t: 'in', a: this.lastSnap, c: last });
+  }
+  /** Inputs the host has not processed yet (for prediction replay). */
+  unacked(f: Flat): { s: number; c: Cmd }[] {
+    const ack = (f.ack && f.ack[this.me]) || 0;
+    this.pending = this.pending.filter(p => p.s > ack);
+    return this.pending;
+  }
+  /** Two snapshots that bracket the render time, and the blend between them. */
+  interp(now: number): { a: Flat; b: Flat; t: number } | null {
+    if (!this.buf.length) return null;
+    const rt = now - INTERP_MS;
+    for (let i = this.buf.length - 1; i > 0; i--) {
+      const A = this.buf[i - 1], B = this.buf[i];
+      if (A.at <= rt) return { a: A.f, b: B.f, t: Math.max(0, Math.min(1, (rt - A.at) / Math.max(1, B.at - A.at))) };
+    }
+    const f = this.buf[0].f; return { a: f, b: f, t: 0 };
+  }
+  bandwidthIn(): number { return this.bytesIn / Math.max(1, (Date.now() - this.t0) / 1000); }
+  leave() { try { this.link.sendRel({ t: 'bye' }); } catch { /* closed */ } this.link.close(); }
+}
+
+const BAD = /(fuck|shit|cunt|nigg|fag|bitch|whore|slut|rape|nazi|hitler|dick|cock|pussy|penis|vagina|porn|sex)/i;
+export function cleanName(n: unknown): string {
+  if (typeof n !== 'string') return '';
+  const s = n.replace(/[^\w \-.']/g, '').trim().slice(0, 16);
+  if (BAD.test(s.replace(/[\s_.\-']/g, '').replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's'))) return '';
+  return s;
+}
+
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function makeRoomCode(rand: () => number = Math.random): string {
+  let s = ''; for (let i = 0; i < 5; i++) s += CODE_CHARS[Math.floor(rand() * CODE_CHARS.length)]; return s;
+}
+export function normCode(s: string) { return s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); }

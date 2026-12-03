@@ -232,3 +232,19 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 }
 #chair { position: absolute; bottom: 4%; left: 50%; transform: translateX(-50%); height: min(78%, 360px); filter: drop-shadow(0 12px 10px rgba(0,0,0,0.8)) brightness(0.85); pointer-events: none; }
 #chair.hidden { display: none; }
+
+/* ---------- online co-op ---------- */
+#h-team { position: absolute; left: 8px; top: 100px; display: flex; flex-direction: column; gap: 2px; font: 12px/1.25 monospace; color: #dfe; pointer-events: none; z-index: 3; }
+#h-team .tm-room { color: #ffd76a; letter-spacing: 1px; margin-bottom: 2px; text-shadow: 0 1px 2px #000; }
+#h-team .tm-p { display: flex; gap: 8px; justify-content: space-between; min-width: 120px; padding: 1px 6px; background: rgba(0, 0, 0, 0.45); border-left: 3px solid #5ee07a; }
+#h-team .tm-p.me { border-left-color: #4aa8ff; }
+#h-team .tm-p.down { border-left-color: #ff6060; color: #ffb0b0; }
+#h-team .tm-p.out { opacity: 0.5; }
+#h-team b { color: #ffe9a8; }
+#tv-online .code { font-size: 1.5em; letter-spacing: 3px; color: #ffd76a; user-select: all; }
+#tv-online .plist { list-style: none; padding: 0; margin: 4px 0; }
+#tv-online .plist li { padding: 2px 0; }
+#tv-online .plist li.me { color: #8fd0ff; }
+#tv-online #on-status.err { color: #ff9a8a; }
+#p-room { color: #ffd76a; letter-spacing: 2px; }
+@media (orientation: portrait) and (max-width: 600px) { #h-team { top: 150px; font-size: 11px; } }

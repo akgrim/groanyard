@@ -1,0 +1,102 @@
+/* The Online co-op panel on the menu TV: quick match, host, join by code, the lobby, and errors. */
+import { BUILTIN_MAPS } from '../sim';
+import type { NetInit } from './GameScene';
+import type { HostHandle, ClientHandle } from '../net/peer';
+import type { LobbyInfo } from '../net/session';
+
+const $ = (id: string) => document.getElementById(id)!;
+type Handle = { kind: 'host'; h: HostHandle } | { kind: 'client'; c: ClientHandle };
+
+export interface OnlineHooks {
+  name(): string;
+  startGame(mapId: string, seed: number, net: NetInit): void;
+  /** The session ended while a game was running (host left, connection lost). */
+  ended(why: string): void;
+  peerLeft(seat: number, name: string): void;
+}
+
+let cur: Handle | null = null, busy = false, inGame = false;
+let hooks: OnlineHooks;
+
+const net = () => import('../net/peer');
+
+function status(msg: string, err = false) { const s = $('on-status'); s.textContent = msg; s.classList.toggle('err', err); }
+function view(lobby: boolean) { $('on-idle').classList.toggle('hidden', lobby); $('on-lobby').classList.toggle('hidden', !lobby); }
+
+function renderLobby(l: LobbyInfo, mySeat: number, isHost: boolean) {
+  view(true);
+  $('on-roomcode').textContent = l.code;
+  const ul = $('on-players'); ul.textContent = '';
+  for (const p of l.players) {
+    const li = document.createElement('li');
+    li.textContent = `${p.seat === 0 ? '★ ' : ''}${p.name}${p.seat === mySeat ? ' (you)' : ''}`;
+    if (p.seat === mySeat) li.className = 'me';
+    ul.appendChild(li);
+  }
+  const sel = $('on-map') as HTMLSelectElement;
+  sel.disabled = !isHost; sel.value = l.mapId;
+  $('on-start').classList.toggle('hidden', !isHost);
+  $('on-wait').classList.toggle('hidden', isHost);
+  status(isHost ? (l.players.length < 2 ? 'Share the code. You can also start alone.' : `${l.players.length} players ready.`) : '');
+}
+
+function attach(hd: Handle) {
+  cur = hd;
+  if (hd.kind === 'host') {
+    const host = hd.h.host;
+    host.onLobby = l => renderLobby(l, 0, true);
+    host.onPeerLeft = (seat, name) => hooks.peerLeft(seat, name);
+    renderLobby(host.lobby(), 0, true);
+  } else {
+    const c = hd.c.client;
+    c.onLobby = l => renderLobby(l, c.seat, false);
+    c.onStart = s => { inGame = true; hooks.startGame(s.mapId, s.seed, { role: 'client', client: c, n: s.n, me: s.me, names: s.names, code: c.code }); };
+    c.onEnd = why => { const was = inGame; leave(); if (was) hooks.ended(why); else status(why, true); };
+    renderLobby({ code: c.code, mapId: 'keno', players: [], started: false }, c.seat, false);
+    status('Joined. Waiting for the player list…');
+  }
+}
+
+async function go(fn: () => Promise<Handle>) {
+  if (busy || cur) return;
+  busy = true; status('Connecting…');
+  try { attach(await fn()); }
+  catch (e) { status((e as Error).message || "Couldn't connect.", true); view(false); }
+  finally { busy = false; }
+}
+
+export function leave() {
+  inGame = false;
+  if (!cur) return;
+  try { if (cur.kind === 'host') cur.h.close(); else cur.c.close(); } catch { /* already closed */ }
+  cur = null; view(false);
+}
+export function isOnline() { return !!cur; }
+export function gameOver() { inGame = false; }
+
+export function initOnline(h: OnlineHooks) {
+  hooks = h;
+  const sel = $('on-map') as HTMLSelectElement; sel.textContent = '';
+  for (const m of BUILTIN_MAPS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.make().name; sel.appendChild(o); }
+  sel.onchange = () => { if (cur?.kind === 'host') cur.h.host.setMap(sel.value); };
+  $('on-quick').onclick = () => go(async () => { const n = await net(); const r = await n.quickMatch(hooks.name(), s => status(s)); return r.kind === 'host' ? { kind: 'host', h: r.h } : { kind: 'client', c: r.c }; });
+  $('on-host').onclick = () => go(async () => ({ kind: 'host', h: await (await net()).hostRoom(hooks.name()) }));
+  const join = () => {
+    const code = ($('on-code') as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length < 5) { status('Type the 5-letter room code first.', true); return; }
+    go(async () => ({ kind: 'client', c: await (await net()).joinRoom(code, hooks.name()) }));
+  };
+  $('on-join').onclick = join;
+  ($('on-code') as HTMLInputElement).onkeydown = e => { if (e.key === 'Enter') join(); };
+  $('on-leave').onclick = () => { leave(); status('Left the room.'); };
+  const back = document.querySelector('#tv-online .tvback') as HTMLElement | null;
+  if (back) back.addEventListener('click', () => leave());
+  $('on-start').onclick = () => {
+    if (cur?.kind !== 'host') return;
+    const host = cur.h.host, seed = (Math.random() * 0x7fffffff) | 0;
+    const { names } = host.start(seed);
+    inGame = true;
+    hooks.startGame(host.mapId, seed, { role: 'host', host, n: names.length, me: 0, names, code: host.code });
+  };
+  (window as any).__gyOnline = { state: () => ({ cur: cur?.kind || null, busy, inGame }) };
+}

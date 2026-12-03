@@ -10,9 +10,11 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "smoke": "node tools/smoke.mjs",
-    "smoke:editor": "node tools/smoke-editor.mjs"
+    "smoke:editor": "node tools/smoke-editor.mjs",
+    "smoke:online": "node tools/online-smoke.mjs local"
   },
   "dependencies": {
+    "peerjs": "^1.5.5",
     "phaser": "^3.90.0"
   },
   "devDependencies": {

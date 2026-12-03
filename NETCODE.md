@@ -1,0 +1,22 @@
+# Online co-op (how it works)
+
+Free to run: no server of ours, no paid relay.
+
+**Connecting.** The free public PeerJS broker (0.peerjs.com) only introduces two browsers. After that, game data goes straight between them over WebRTC data channels. Free public STUN servers (Google, Twilio) help the browsers find each other. There is **no TURN relay** (that costs money), so a few strict networks (some school/office wifi, some mobile carriers) can't connect. Players then see: *"Couldn't connect. The other player may be behind a strict network…"*.
+
+**Rooms.** Host a room gives a 5-character code (no 0/O/1/I to avoid mix-ups). The code is in the lobby, in the pause menu and in the top-left of the HUD during the game. Join by code takes it in any case. Quick match tries public rooms QUICK1…QUICK6 and joins the first one that is open; if none will take you it hosts the first free one. Up to 4 players. Built-in maps only (a custom map file would have to be sent to everyone first).
+
+**Who decides what.** The host's browser runs the one real simulation (the same deterministic 30 Hz sim as solo). Clients send their inputs; the host sends back what happened.
+
+- Inputs: every tick, on the unreliable channel, each packet repeating the last 3 inputs so a lost packet costs nothing. The host keeps at most 4 queued inputs per client so lag can't pile up, and holds the last input (minus one-shot buttons) if one is late.
+- Snapshots: 15 per second. The world is flattened into small keyed arrays (positions to 0.1 px for players, 1 px for zombies; angles rounded). Each snapshot is a **delta** against the newest snapshot that client has acknowledged: only changed keys, and for arrays only the changed slots. If a baseline is lost the host just sends a full one. Bullets are sent once (start point + velocity) and clients fly them locally.
+- Events (shots, hits, buys, doors, banners, game over) go on the reliable channel.
+- Your own movement is **predicted** right away and re-checked against each snapshot (unacknowledged inputs are replayed; small corrections are blended in). Everyone else is **interpolated** about 100 ms in the past, so they move smoothly.
+- In co-op you only see your own point popups, damage flashes and shop sounds. Teammates have name tags and a green ring; the HUD lists each player's points or DOWN/OUT. Downed players can be revived by holding Use. If you bleed out the camera follows a teammate.
+- Pausing online only covers your screen; the game keeps going. If the host leaves, everyone gets "The host closed the room." If a client leaves, their player is removed and the game goes on.
+
+**Bandwidth (measured).** Early rounds: about 1.5 KB/s down per client (two-browser test). Heavy case (4 players all firing, 12 zombies, 2 minutes in the headless measure): about 7.5 KB/s down per client at 15 snapshots/s. Inputs up: about 2 KB/s. The host uploads roughly that per client.
+
+**Testing.** `tests/net.test.ts` runs 2, 3 and 4 player games over an in-memory network with 2-tick latency and 10 % packet loss, and checks convergence, prediction, lobby rules and the data budget. `npm run smoke:online` runs two real game windows over a BroadcastChannel stand-in (`?net=local`), and `node tools/online-smoke.mjs broker` checks the real broker. The build machine blocks UDP, so real WebRTC data was not exercised end to end there; try it on two devices.
+
+**Limits / later.** No reconnect or host migration (the game ends cleanly instead). The host should keep the game on screen: browsers slow down hidden tabs, which would slow the game for everyone.

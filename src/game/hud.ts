@@ -84,9 +84,22 @@ export class Hud {
       return true;
     });
   }
-  update(sim: Sim, pr: Prompt | null, input: Input) {
+  /** Online: room code chip and teammates' names, points and state. */
+  private teamKey = '';
+  team(sim: Sim, me: number, room: string) {
+    const el = document.getElementById('h-team'); if (!el) return;
+    const ps = sim.world.players;
+    if (!room) { if (this.teamKey) { el.innerHTML = ''; this.teamKey = ''; } el.classList.add('hidden'); return; }
+    const key = room + ps.map(p => `${p.name}${p.points}${p.downed ? 1 : 0}${p.out ? 1 : 0}`).join();
+    if (key === this.teamKey) return;
+    this.teamKey = key; el.classList.remove('hidden');
+    const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
+    el.innerHTML = `<div class="tm-room">ROOM ${esc(room)}</div>` + ps.map((p, i) => `<div class="tm-p${i === me ? ' me' : ''}${p.downed ? ' down' : ''}${p.out ? ' out' : ''}"><span>${esc(p.name || 'P' + (i + 1))}</span><b>${p.out ? 'OUT' : p.downed ? 'DOWN' : p.points}</b></div>`).join('');
+  }
+  update(sim: Sim, pr: Prompt | null, input: Input, me = 0, room = '') {
     this.tickPops();
-    const w = sim.world, p = w.players[0], ws = p.weapons[p.cur], base = (sim.level.guns[ws.id] || WEAPONS[ws.id]), d = ws.up ? upgradedDef(base) : base;
+    this.team(sim, me, room);
+    const w = sim.world, p = w.players[me], ws = p.weapons[p.cur], base = (sim.level.guns[ws.id] || WEAPONS[ws.id]), d = ws.up ? upgradedDef(base) : base;
     if (w.round !== this.lastRound) {
       this.lastRound = w.round;
       drawChalk(Math.max(1, w.round));

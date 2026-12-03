@@ -12,11 +12,16 @@ import { bloodPlan, decalCap } from './blood';
 import { PROP_DEFS, MapProp, propSize, propCoverOf } from '../sim/props';
 import * as Egg from '../sim/egg';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
+import type { NetHost, NetClient } from '../net/session';
+import { writeWorld } from '../net/snapshot';
+import { EMPTY_CMD } from '../sim/types';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
 export type ZoomMode = 'in' | 'normal' | 'out';
-export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
+/** Online play: the host runs the real sim; clients mirror it (see src/net). */
+export interface NetInit { role: 'host' | 'client'; host?: NetHost; client?: NetClient; n: number; me: number; names: string[]; code: string }
+export interface GameInit { net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -40,13 +45,18 @@ export class GameScene extends Phaser.Scene {
   debug = /[?&]debug/.test(location.search); lastHash = ''; fps = 0;
   onGameOver: (w: { round: number; score: number; kills: number }) => void = () => {};
   onPause: () => void = () => {};
+  me = 0; net: NetInit | null = null; nameTags: Phaser.GameObjects.Text[] = [];
+  /** The player the camera follows: you, or a teammate while you are out. */
+  get viewP(): Player { const w = this.sim.world, p = w.players[this.me]; if (!p.out) return p; return w.players.find(o => !o.out) || p; }
 
   constructor() { super('game'); }
   init(d: GameInit) { this.init0 = d; }
 
   create() {
     const d = this.init0;
-    this.level = d.level; this.sim = Sim.create(d.level, d.seed, 1);
+    this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
+    this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
+    if (this.net) this.net.names.forEach((nm, i) => { const pl = this.sim.world.players[i]; if (pl) pl.name = nm; });
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
     this.zoomMode = d.settings.zoom || 'in';
@@ -78,6 +88,7 @@ export class GameScene extends Phaser.Scene {
     this.fxg = this.add.graphics().setDepth(5);
     this.pSprites = this.sim.world.players.map(() => this.add.sprite(0, 0, 'player').setDepth(4.5));
     this.heldGuns = this.sim.world.players.map(() => this.add.image(0, 0, 'station_gun').setDepth(4.6).setVisible(false).setDisplaySize(20, 20));
+    this.nameTags = this.net ? this.sim.world.players.map(pl => this.add.text(0, 0, pl.name || '', { fontFamily: 'monospace', fontSize: '11px', color: '#bff5c8', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(7).setVisible(false)) : [];
     // lighting overlay (screen space)
     this.makeLightTexture();
     // input + hud
@@ -87,10 +98,10 @@ export class GameScene extends Phaser.Scene {
     this.hud.show(this.input2.usingTouch);
     document.getElementById('h-autoshoot')!.classList.toggle('hidden', !this.input2.usingTouch);
     document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
-    const p = this.sim.world.players[0]; this.camX = p.x; this.camY = p.y;
+    const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
     this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.hud.hide(); });
-    (window as any).__gy = { scene: this, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
+    (window as any).__gy = { scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }
 
   makeLightTexture() {
@@ -144,39 +155,82 @@ export class GameScene extends Phaser.Scene {
   update(_t: number, deltaMs: number) {
     this.fps = this.fps * 0.95 + (1000 / Math.max(1, deltaMs)) * 0.05;
     if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over) this.setPaused(!this.paused); }
-    if (!this.paused && !this.over) {
+    // online games never pause the world: the pause menu just covers your screen
+    if ((!this.paused || this.net) && !this.over) {
       this.acc += Math.min(deltaMs, 250) / 1000;
       let n = 0;
       while (this.acc >= DT && n < 8) {
         this.snapshot();
-        const p0 = this.sim.world.players[0]; this.input2.tickAutoR(!!p0.moving, DT);
+        const me = this.me, p0 = this.sim.world.players[me]; this.input2.tickAutoR(!!p0.moving, DT);
         const los = losFromPolys(this.sim.level.collision[p0.f]?.bullet || [], this.sim.world.doorsOpen);
-        const cmd = this.input2.sample(this.playerScreen(), this.init0.settings.assist ? (a: number) => aimAssist(this.sim.world, 0, a) : undefined, this.sim.world, 0, los);
-        this.sim.step([cmd]);
-        this.handleEvents(this.sim.world.events);
+        const cmd = this.paused ? { ...EMPTY_CMD, aim: Math.round(p0.ang * 1000) } : this.input2.sample(this.playerScreen(), this.init0.settings.assist ? (a: number) => aimAssist(this.sim.world, me, a) : undefined, this.sim.world, me, los);
+        if (this.net?.role === 'client') {
+          const c = this.net.client!;
+          c.sendInput(cmd); this.sim.predictMove(p0, cmd);
+        } else if (this.net?.role === 'host') {
+          const h = this.net.host!;
+          this.sim.step(h.cmds(cmd)); h.afterStep(this.sim.world);
+          this.handleEvents(this.sim.world.events);
+        } else {
+          this.sim.step([cmd]);
+          this.handleEvents(this.sim.world.events);
+        }
         this.acc -= DT; n++;
       }
       if (n === 8) this.acc = 0;
     }
+    if (this.net?.role === 'client') this.clientSync();
     this.alpha = this.acc / DT;
     this.draw(deltaMs / 1000);
+  }
+  /** Client: apply the newest snapshot, replay our unacknowledged inputs, play queued events,
+      and place everyone else ~100 ms in the past between two snapshots. */
+  clientSync() {
+    const c = this.net!.client!, w = this.sim.world, me = w.players[this.me];
+    if (c.fresh) {
+      const px = me.x, py = me.y;
+      writeWorld(w, c.fresh);
+      for (const u of c.unacked(c.fresh)) this.sim.predictMove(me, u.c);
+      // small corrections are blended in instead of snapping
+      const ex = me.x - px, ey = me.y - py;
+      if (Math.hypot(ex, ey) < 24 && !me.downed) { me.x = px + ex * 0.35; me.y = py + ey * 0.35; }
+      c.fresh = null;
+    }
+    while (c.evQueue.length) this.handleEvents(c.evQueue.shift()!);
+    const ip = c.interp(performance.now()); if (!ip) return;
+    const L = (a: number, b: number) => a + (b - a) * ip.t;
+    for (const z of w.zombies) {
+      const A = ip.a['Z' + z.id], B = ip.b['Z' + z.id];
+      if (A && B) { z.x = L(A[1], B[1]); z.y = L(A[2], B[2]); } else if (A) { z.x = A[1]; z.y = A[2]; }
+      this.prev.delete(z.id);
+    }
+    for (const pl of w.players) {
+      if (pl.id === this.me) continue;
+      const A = ip.a['p' + pl.id], B = ip.b['p' + pl.id];
+      if (A && B) { pl.x = L(A[0], B[0]); pl.y = L(A[1], B[1]); }
+      this.prev.delete(-1 - pl.id);
+    }
   }
   setPaused(v: boolean) { this.paused = v; this.input2.reset(); if (v) this.onPause(); }
 
   snapshot() {
     const w = this.sim.world;
+    if (this.net?.role === 'client') { const p = w.players[this.me]; this.prev.set(-1 - p.id, { x: p.x, y: p.y }); return; }
     for (const z of w.zombies) this.prev.set(z.id, { x: z.x, y: z.y });
     for (const p of w.players) this.prev.set(-1 - p.id, { x: p.x, y: p.y });
   }
   lerpPos(id: number, x: number, y: number) { const q = this.prev.get(id); if (!q) return { x, y }; return { x: q.x + (x - q.x) * this.alpha, y: q.y + (y - q.y) * this.alpha }; }
   playerScreen() {
-    const cam = this.cameras.main, p = this.sim.world.players[0];
+    const cam = this.cameras.main, p = this.sim.world.players[this.me];
     return { x: (p.x - cam.worldView.x) * cam.zoom, y: (p.y - cam.worldView.y) * cam.zoom };
   }
 
   // ---------- events -> sound, particles, lights ----------
   handleEvents(evs: SimEvent[]) {
+    const mine = (e: SimEvent) => e.p === undefined || e.p === this.me;
     for (const e of evs) {
+      // in co-op, only your own money, pain and shop sounds reach your screen
+      if ((e.type === 'points' || e.type === 'hurt' || e.type === 'deny' || e.type === 'buy' || e.type === 'perk' || e.type === 'reload') && this.net && !mine(e)) continue;
       const f = e.f ?? this.viewFloor;
       switch (e.type) {
         case 'shot': AU.play('shot', e.s); this.flashes.push({ x: e.x!, y: e.y!, f, r: 190, power: 0.95, life: 0.07, max: 0.07 }); break;
@@ -226,7 +280,7 @@ export class GameScene extends Phaser.Scene {
         case 'feel': AU.play('feel', e.s); break;
         case 'crawler': this.burst(e.x || 0, e.y || 0, f, 8, 0x7a2020, 90, 3); break;
         case 'gas': AU.play('gas'); break;
-        case 'gameover': AU.play('gameover'); this.over = true; { const p = this.sim.world.players[0]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
+        case 'gameover': AU.play('gameover'); this.over = true; { const p = this.sim.world.players[this.me]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
       }
     }
   }
@@ -319,11 +373,11 @@ export class GameScene extends Phaser.Scene {
 
   // ---------- drawing ----------
   draw(dt: number) {
-    const w = this.sim.world, lv = this.level, p = w.players[0], pf = p.f;
+    const w = this.sim.world, lv = this.level, me = w.players[this.me], p = this.viewP, pf = p.f;
     this.viewFloor = pf;
     this.floorImgs.forEach((im, i) => im.setVisible(i === pf));
     // camera: slight look-ahead, and lift so the player sits above screen center (thumbs live at the bottom)
-    const pp = this.lerpPos(-1, p.x, p.y), cam = this.cameras.main;
+    const pp = this.lerpPos(-1 - p.id, p.x, p.y), cam = this.cameras.main;
     const look = 36 / cam.zoom, tx = pp.x + Math.cos(p.ang) * look, ty = pp.y + Math.sin(p.ang) * look;
     this.camX += (tx - this.camX) * Math.min(1, dt * 8); this.camY += (ty - this.camY) * Math.min(1, dt * 8);
     let sx = 0, sy = 0; if (this.shake > 0) { sx = (Math.random() - 0.5) * this.shake; sy = (Math.random() - 0.5) * this.shake; this.shake = Math.max(0, this.shake - dt * 30); }
@@ -331,7 +385,7 @@ export class GameScene extends Phaser.Scene {
     cam.centerOn(this.camX + sx, this.camY + sy + lift);
     // doors, stations
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
-    const pr0 = w.players[0] && this.sim.prompt(w.players[0]);
+    const pr0 = me && !me.out && this.sim.prompt(me);
     const nearId = pr0 && /^(gun|howie|perk|bench|crate|power|nade|clay|sticky)$/.test(pr0.kind) ? pr0.ref : -1;
     for (const s of this.stationObjs) {
       let vis = s.f === pf;
@@ -427,6 +481,8 @@ export class GameScene extends Phaser.Scene {
     w.players.forEach((pl, i) => {
       const sp = this.pSprites[i], q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
       sp.setVisible(pl.f === pf && !pl.out).setPosition(q.x, q.y).setRotation(pl.ang).setScale(spriteScale('player'));
+      const tag = this.nameTags[i];
+      if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText(pl.downed ? `${pl.name} · DOWN` : pl.name).setColor(pl.downed ? '#ff8080' : '#bff5c8');
       sp.setAlpha(pl.downed ? 0.45 : pl.inv > 0 && Math.floor(w.time * 10) % 2 === 0 ? 0.5 : 1);
       this.animate(sp, 'player', pl.downed ? 'down' : pl.firedT > 0 ? 'shoot' : pl.reloadT > 0 ? 'reload' : pl.moving ? 'walk' : 'idle', null);
       const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
@@ -443,9 +499,9 @@ export class GameScene extends Phaser.Scene {
       }
     });
     // readable silhouettes on dark floors: player blue, enemies red
-    g.lineStyle(2, 0x4aa8ff, 0.95);
     for (const pl of w.players) {
       if (pl.f !== pf || pl.out) continue;
+      g.lineStyle(2, pl.id === this.me ? 0x4aa8ff : 0x5ee07a, 0.95);
       const q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
       g.strokeCircle(q.x, q.y, (pl.r || 10) + 3);
     }
@@ -513,12 +569,12 @@ export class GameScene extends Phaser.Scene {
     this.drawTrapsGasTele(fx, w, pf);
     // aim line for touch players (helps without a cursor)
     if (this.input2.usingTouch && this.input2.sticks.aim) { fx.lineStyle(1, 0xffffff, 0.25); fx.lineBetween(pp.x, pp.y, pp.x + Math.cos(p.ang) * 160, pp.y + Math.sin(p.ang) * 160); }
-    if (this.input2.autoShoot && p.f === pf && !p.out) {
+    if (this.input2.autoShoot && p === me && !me.out) {
       fx.lineStyle(2, 0x9fd0e8, 0.32); fx.strokeCircle(pp.x, pp.y, this.input2.autoR);
       fx.lineStyle(1, 0x9fd0e8, 0.12); fx.strokeCircle(pp.x, pp.y, this.input2.autoR - 4);
     }
     this.drawLights(dt);
-    this.hud.update(this.sim, this.sim.prompt(p), this.input2);
+    this.hud.update(this.sim, me.out ? null : this.sim.prompt(me), this.input2, this.me, this.net ? this.net.code : '');
     this.updateTouchSticks();
     if (this.debug) this.drawDebug();
   }
@@ -605,9 +661,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   drawLights(dt: number) {
-    const w = this.sim.world, p = w.players[0], pf = p.f, cam = this.cameras.main;
+    const w = this.sim.world, p = this.viewP, pf = p.f, cam = this.cameras.main;
     const blocks = (cx: number, cy: number) => this.sim.lightBlock(pf, cx, cy);
-    const pp = this.lerpPos(-1, p.x, p.y);
+    const pp = this.lerpPos(-1 - p.id, p.x, p.y);
     const lights: Light[] = [
       { x: pp.x, y: pp.y, r: w.power ? 330 : 230, power: 0.95, rays: this.lighting.scale >= 0.5 ? 180 : 100 },
       { x: pp.x, y: pp.y, r: 640, a0: p.ang - 0.46, a1: p.ang + 0.46, power: p.downed ? 0.3 : 1, rays: 70 }
@@ -639,7 +695,7 @@ export class GameScene extends Phaser.Scene {
     const w = this.sim.world;
     if (w.tick % 30 === 0) this.lastHash = hashWorld(w);
     const d = w.dir;
-    this.hud.debug(`fps ${this.fps.toFixed(0)}  tick ${w.tick}  hash ${this.lastHash}\nround ${w.round} ${w.roundState}  alive ${w.zombies.length}  spawned ${w.spawned}/${w.toSpawn}\ndirector ${d.phase}  pressure ${d.pressure.toFixed(1)} / ${d.budget.toFixed(1)}\nflankers ${w.zombies.filter(z => z.flank).length}  floor ${w.players[0].f}`);
+    this.hud.debug(`fps ${this.fps.toFixed(0)}  tick ${w.tick}  hash ${this.lastHash}\nround ${w.round} ${w.roundState}  alive ${w.zombies.length}  spawned ${w.spawned}/${w.toSpawn}\ndirector ${d.phase}  pressure ${d.pressure.toFixed(1)} / ${d.budget.toFixed(1)}\nflankers ${w.zombies.filter(z => z.flank).length}  floor ${w.players[this.me].f}`);
   }
 }
 

@@ -143,7 +143,7 @@ export class Input {
 
   private nadeIsArmed(): boolean {
     const gy = (window as any).__gy;
-    try { return !!(gy && gy.sim && gy.sim().world.players[0].nadeArmed); } catch { return false; }
+    try { return !!(gy && gy.sim && gy.sim().world.players[gy.me ? gy.me() : 0].nadeArmed); } catch { return false; }
   }
 
   syncSprintBtn() {
