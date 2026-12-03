@@ -12,7 +12,7 @@ export interface NavGrid { cols: number; rows: number; cell: number }
 
 export const INF = 0x3fffffff;
 export interface NavFloor { direct: Int32Array; flank: Int32Array; nearWall: Uint8Array; density: Uint8Array }
-export interface NavSource { x: number; y: number; ang: number }
+export interface NavSource { x: number; y: number; ang: number; ca?: number; sa?: number }
 
 const N8: [number, number, number][] = [[1, 0, 10], [-1, 0, 10], [0, 1, 10], [0, -1, 10], [1, 1, 14], [1, -1, 14], [-1, 1, 14], [-1, -1, 14]];
 
@@ -50,12 +50,23 @@ export function computeNearWall(F: NavGrid, nf: NavFloor, walk: (i: number) => b
 }
 
 /** Fill `out` with weighted distances from the source cells. */
-export function dijkstra(F: NavGrid, out: Int32Array, sources: number[], walk: (i: number) => boolean, extra: (i: number) => number) {
+let needMark = new Uint32Array(0), needStamp = 0;
+/** `need` (optional): cells that must be settled. Once all of them are, the search runs a little further (a margin of
+ *  NEED_MARGIN) and stops; cells farther than that stay INF. A big saving when the player and the zombies are close. */
+export const NEED_MARGIN = 160;
+export function dijkstra(F: NavGrid, out: Int32Array, sources: number[], walk: (i: number) => boolean, extra: (i: number) => number, need?: number[]) {
   out.fill(INF); heap.n = 0;
+  let left = 0, bound = Infinity;
+  if (need && need.length) {
+    if (needMark.length < out.length) needMark = new Uint32Array(out.length);
+    needStamp++; for (const i of need) if (i >= 0 && needMark[i] !== needStamp) { needMark[i] = needStamp; left++; }
+  }
   for (const s of sources) if (s >= 0 && out[s] !== 0) { out[s] = 0; heap.push(0, s); }
   while (heap.n > 0) {
     const d = heap.topKey(), c = heap.pop();
     if (d > out[c]) continue;
+    if (d > bound) break;
+    if (left > 0 && needMark[c] === needStamp) { needMark[c] = 0; if (--left === 0) bound = d + NEED_MARGIN; }
     const cx = c % F.cols, cy = (c - cx) / F.cols;
     for (const [dx, dy, cost] of N8) {
       const nx = cx + dx, ny = cy + dy;
@@ -72,10 +83,12 @@ export function dijkstra(F: NavGrid, out: Int32Array, sources: number[], walk: (
 /** Front-of-player penalty used by the flank field: cells within ~7 cells, inside the aim cone. */
 export function frontPenalty(F: NavGrid, i: number, players: NavSource[]): number {
   const cs = F.cell || C; const x = (i % F.cols + 0.5) * cs, y = (Math.floor(i / F.cols) + 0.5) * cs; let pen = 0;
+  const lo = (C * 1.5) * (C * 1.5), hi = (C * 7) * (C * 7);
   for (const p of players) {
-    const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy);
-    if (d < C * 1.5 || d > C * 7) continue;
-    const dot = (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / d;
+    const dx = x - p.x, dy = y - p.y, d2 = dx * dx + dy * dy;
+    if (d2 < lo || d2 > hi) continue; // cheap squared-distance reject first (most cells are far away)
+    const ca = p.ca ?? (p.ca = Math.cos(p.ang)), sa = p.sa ?? (p.sa = Math.sin(p.ang));
+    const dot = (dx * ca + dy * sa) / Math.sqrt(d2);
     if (dot > 0.55) pen += 40;
   }
   return pen;

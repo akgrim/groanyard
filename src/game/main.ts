@@ -103,6 +103,14 @@ const game = new Phaser.Game({
   scene: []
 });
 
+/** Rotation / resize: phones report the new size late (and sometimes one event behind), so re-check a few times. */
+function syncSize() {
+  const sc = game.scale, w = innerWidth, h = innerHeight;
+  sc.refresh(); if (sc.width !== w || sc.height !== h) sc.resize(w, h);
+}
+const queueSync = () => { for (const t of [0, 60, 200, 500, 1000]) setTimeout(syncSize, t); };
+addEventListener('resize', queueSync); addEventListener('orientationchange', queueSync); window.visualViewport?.addEventListener('resize', queueSync);
+
 async function boot() {
   manifest = await fetchManifest();
   AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {});

@@ -114,34 +114,64 @@ export class Sim {
   reach: Uint8Array[] = [];
 
   // ---------- navigation ----------
+  /** Flow fields. A door / floor change or a floor that just got zombies recomputes at once; otherwise ONE field per tick
+   *  (round-robin) is rebuilt, and floors with no zombie walking on them are skipped. This replaces recomputing every
+   *  field of every floor in one tick, a 12 ms spike every 3rd tick that phones felt as a stutter (see ROADMAP). */
+  private navJob = 0; private navHad: boolean[] = [];
   refreshNav(force = false) {
     const w = this.world, lv = this.level;
-    if (!force && w.tick % this.navEvery !== 0 && !w.navDirty) return;
-    w.navDirty = false;
+    const used = lv.floors.map((_, fi) => w.zombies.some(z => z.f === fi && z.state === 'in'));
+    const fresh = used.some((u, fi) => u && !this.navHad[fi]);
+    this.navHad = used;
+    if (force || w.navDirty || fresh) { w.navDirty = false; lv.floors.forEach((_, fi) => { if (used[fi] || force || !this.navSeen[fi]) this.navFloor(fi, 3); }); this.navJob = 0; return; }
+    // one job per tick: floor k, field (direct | flank)
+    const n = lv.floors.length * 2;
+    for (let tries = 0; tries < n; tries++) {
+      const j = this.navJob; this.navJob = (this.navJob + 1) % n;
+      const fi = j >> 1; if (!used[fi]) continue;
+      this.navFloor(fi, (j & 1) ? 2 : 1); return;
+    }
+  }
+  private navSeen: boolean[] = []; private navWallKey: string[] = []; private navPen = new Int16Array(0);
+  /** which: 1 = direct, 2 = flank, 3 = both (and the shared near-wall / density layers) */
+  private navFloor(fi: number, which: number) {
+    const w = this.world, lv = this.level, F = lv.floors[fi];
     const alive = w.players.filter(p => !p.out && !p.downed);
     const targets = alive.length ? alive : w.players.filter(p => !p.out);
     const nWalk = (F: Floor) => (i: number) => !!F.navWalk[i] || (F.navDoorOf && F.navDoorOf[i] >= 0 && !!w.doorsOpen[F.navDoorOf[i]]);
-    lv.floors.forEach((F, fi) => {
-      const G = navGrid(F), nf = this.nav[fi], walk = nWalk(F);
-      computeNearWall(G, nf, walk);
-      nf.density.fill(0);
-      for (const z of w.zombies) if (z.f === fi && z.state === 'in') { const i = navAt(F, z.x, z.y); if (i >= 0 && nf.density[i] < 250) nf.density[i] += z.type === 'brute' ? 3 : 1; }
-      const here = targets.filter(p => p.f === fi);
-      let sources: number[];
-      if (here.length) sources = here.map(p => navAt(F, p.x, p.y));
-      else {
-        const pf = new Set(targets.map(p => p.f)); sources = [];
-        const cs = G.cell;
-        for (const s of lv.stairs) if ((s.f === fi && pf.has(s.to)) || (s.to === fi && pf.has(s.f)))
-          for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) sources.push(navAt(F, (x + 0.5) * C, (y + 0.5) * C));
-        void cs;
+    const G = navGrid(F), nf = this.nav[fi], walk = nWalk(F);
+    // near-wall costs only change when a door opens
+    const dk = w.doorsOpen.map(o => (o ? 1 : 0)).join('');
+    if (this.navWallKey[fi] !== dk) { computeNearWall(G, nf, walk); this.navWallKey[fi] = dk; }
+    this.navSeen[fi] = true;
+    nf.density.fill(0);
+    for (const z of w.zombies) if (z.f === fi && z.state === 'in') { const i = navAt(F, z.x, z.y); if (i >= 0 && nf.density[i] < 250) nf.density[i] += z.type === 'brute' ? 3 : 1; }
+    const here = targets.filter(p => p.f === fi);
+    let sources: number[];
+    if (here.length) sources = here.map(p => navAt(F, p.x, p.y));
+    else {
+      const pf = new Set(targets.map(p => p.f)); sources = [];
+      for (const s of lv.stairs) if ((s.f === fi && pf.has(s.to)) || (s.to === fi && pf.has(s.f)))
+        for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) sources.push(navAt(F, (x + 0.5) * C, (y + 0.5) * C));
+    }
+    sources = sources.filter(i => i >= 0);
+    if (!sources.length) { nf.direct.fill(INF); nf.flank.fill(INF); return; }
+    const srcs: NavSource[] = here.map(p => ({ x: p.x, y: p.y, ang: p.ang }));
+    // cells that must be settled: every zombie walking here, and the inside of every window zombies can come through
+    const need: number[] = [];
+    for (const z of w.zombies) if (z.f === fi && z.state === 'in') need.push(navAt(F, z.x, z.y));
+    lv.windows.forEach((win, k) => { if (win.f === fi && w.winActive[k]) need.push(navAt(F, win.inX, win.inY)); });
+    if (which & 1) dijkstra(G, nf.direct, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 6, need);
+    if (which & 2) {
+      // the front-of-player penalty only exists within 7 cells of a player: fill it for that box once instead of per edge
+      const pen = this.navPen.length >= nf.flank.length ? this.navPen : (this.navPen = new Int16Array(nf.flank.length)); pen.fill(0);
+      const cs = G.cell || C, R = Math.ceil(C * 7 / cs) + 1;
+      for (const sp of srcs) {
+        const cx0 = Math.floor(sp.x / cs), cy0 = Math.floor(sp.y / cs);
+        for (let y = Math.max(0, cy0 - R); y <= Math.min(G.rows - 1, cy0 + R); y++) for (let x = Math.max(0, cx0 - R); x <= Math.min(G.cols - 1, cx0 + R); x++) { const i = y * G.cols + x; pen[i] = frontPenalty(G, i, srcs); }
       }
-      sources = sources.filter(i => i >= 0);
-      if (!sources.length) { nf.direct.fill(INF); nf.flank.fill(INF); return; }
-      const srcs: NavSource[] = here.map(p => ({ x: p.x, y: p.y, ang: p.ang }));
-      dijkstra(G, nf.direct, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 6);
-      dijkstra(G, nf.flank, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 20 + (srcs.length ? frontPenalty(G, i, srcs) : 0));
-    });
+      dijkstra(G, nf.flank, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 20 + pen[i], need);
+    }
   }
 
   // ---------- events and points ----------

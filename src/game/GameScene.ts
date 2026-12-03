@@ -193,7 +193,14 @@ export class GameScene extends Phaser.Scene {
     this.cameras.main.setZoom(Math.max(0.55, Math.min(4.2, Math.min(w, h) / (this.viewCells() * 40))));
     this.makeLightTexture(); this.fitLight();
   }
-  onResize() { this.applyZoom(); }
+  /** Resize / rotate: redo the viewport, zoom, light overlay and snap the follow so the player is centred again. */
+  onResize() {
+    const w = this.scale.width, h = this.scale.height, cam = this.cameras.main;
+    if (cam.width !== w || cam.height !== h) cam.setSize(w, h);
+    cam.setViewport(0, 0, w, h); cam.removeBounds(); cam.setDeadzone();
+    this.applyZoom();
+    if (!this.menu && this.viewP) { const pp = this.lerpPos(-1 - this.viewP.id, this.viewP.x, this.viewP.y); this.camX = pp.x; this.camY = pp.y; cam.centerOn(pp.x, pp.y); }
+  }
 
   applyGunArt() {
     for (const s of this.stationObjs) {
@@ -575,14 +582,13 @@ export class GameScene extends Phaser.Scene {
     const w = this.sim.world, lv = this.level, me = w.players[this.me], p = this.viewP, pf = p.f;
     this.viewFloor = pf;
     this.floorImgs.forEach((im, i) => im.setVisible(i === pf));
-    // camera: slight look-ahead, and lift so the player sits above screen center (thumbs live at the bottom)
     const pp = this.lerpPos(-1 - p.id, p.x, p.y), cam = this.cameras.main;
-    const look = 36 / cam.zoom, tx = pp.x + Math.cos(p.ang) * look, ty = pp.y + Math.sin(p.ang) * look;
-    this.camX += (tx - this.camX) * Math.min(1, dt * 8); this.camY += (ty - this.camY) * Math.min(1, dt * 8);
+    // the player always sits at the exact screen centre (no look-ahead, no lift, no lerp: pp is already smoothed)
+    if (cam.width !== this.scale.width || cam.height !== this.scale.height) this.onResize();
+    this.camX = pp.x; this.camY = pp.y;
     let sx = 0, sy = 0; if (this.shake > 0) { sx = (Math.random() - 0.5) * this.shake; sy = (Math.random() - 0.5) * this.shake; this.shake = Math.max(0, this.shake - dt * 30); }
-    const lift = 72 / cam.zoom;
     if (this.menu) { const mv = this.menuView(); if (Math.abs(cam.zoom - mv.zoom) > 0.01) this.applyZoom(); cam.centerOn(mv.x + sx, mv.y + sy); }
-    else cam.centerOn(this.camX + sx, this.camY + sy + lift);
+    else cam.centerOn(this.camX + sx, this.camY + sy);
     // doors, stations
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
     const pr0 = me && !me.out && this.sim.prompt(me);
