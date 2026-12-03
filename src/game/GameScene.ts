@@ -15,7 +15,8 @@ import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
-export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean } }
+export type ZoomMode = 'in' | 'normal' | 'out';
+export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -35,6 +36,7 @@ export class GameScene extends Phaser.Scene {
   gore = true;
   lighting = new Lighting(); lightImg!: Phaser.GameObjects.Image; lightKey = 'lightmap';
   camX = 0; camY = 0; shake = 0; paused = false; over = false; viewFloor = 0;
+  zoomMode: ZoomMode = 'in';
   debug = /[?&]debug/.test(location.search); lastHash = ''; fps = 0;
   onGameOver: (w: { round: number; score: number; kills: number }) => void = () => {};
   onPause: () => void = () => {};
@@ -47,6 +49,7 @@ export class GameScene extends Phaser.Scene {
     this.level = d.level; this.sim = Sim.create(d.level, d.seed, 1);
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
+    this.zoomMode = d.settings.zoom || 'in';
     this.prev.clear(); this.zSprites.clear(); this.dropSprites.clear(); this.parts = []; this.flashes = []; this.splats = []; this.acc = 0; this.over = false; this.paused = false;
     // floors
     this.floorImgs = d.floors.map((cv, i) => {
@@ -59,7 +62,8 @@ export class GameScene extends Phaser.Scene {
     // doors and stations
     this.doorObjs = this.level.doors.map(dr => ({ id: dr.id, f: dr.f, imgs: dr.cells.map(([x, y]) => this.add.image((x + 0.5) * C, (y + 0.5) * C, 'door_closed').setDisplaySize(C, C).setDepth(2)) }));
     this.stationObjs = this.level.stations.map(s => {
-      const obj = this.add.image(s.x, s.y, 'station_' + s.kind).setDepth(2).setDisplaySize(26, 26);
+      const sz = s.kind === 'gun' || s.kind === 'howie' || s.kind === 'perk' || s.kind === 'bench' || s.kind === 'crate' ? 40 : 34;
+      const obj = this.add.image(s.x, s.y, 'station_' + s.kind).setDepth(2).setDisplaySize(sz, sz);
       const label = this.add.text(s.x, s.y - 22 - (s.cx % 2) * 12, this.stationLabel(s.id), { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#f4f0e0', backgroundColor: 'rgba(0,0,0,0.45)', padding: { x: 3, y: 1 } }).setOrigin(0.5, 1).setDepth(6).setResolution(2);
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });
@@ -101,23 +105,29 @@ export class GameScene extends Phaser.Scene {
     const w = this.scale.width, h = this.scale.height, z = this.cameras.main.zoom;
     this.lightImg.setPosition(w / 2 - w / (2 * z), h / 2 - h / (2 * z)).setDisplaySize(w / z, h / z);
   }
-  onResize() {
+  viewCells() {
+    return this.zoomMode === 'in' ? 11 : this.zoomMode === 'out' ? 20 : 15;
+  }
+  applyZoom(mode?: ZoomMode) {
+    if (mode) this.zoomMode = mode;
     const w = this.scale.width, h = this.scale.height;
-    // show about 15 cells on the short side of a phone, more on a big screen
-    this.cameras.main.setZoom(Math.max(0.55, Math.min(2.2, Math.min(w, h) / (Math.min(w, h) < 600 ? 560 : 760))));
+    // short side shows viewCells of 40px tiles; default is zoomed in so wall-buys and zombies read on a phone
+    this.cameras.main.setZoom(Math.max(0.55, Math.min(2.8, Math.min(w, h) / (this.viewCells() * 40))));
     this.makeLightTexture(); this.fitLight();
   }
+  onResize() { this.applyZoom(); }
 
   applyGunArt() {
     for (const s of this.stationObjs) {
       const st = this.level.stations[s.id];
       if (!st || st.kind !== 'gun' || !hasGunTex(this, st.ref)) continue;
-      s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(28, 28);
+      s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(40, 40);
     }
   }
 
   stationLabel(id: number): string {
     const s = this.level.stations[id];
+    if (s.kind === 'howie') return 'Howie Knife · ' + s.cost;
     if (s.kind === 'gun') return (this.sim.level.guns[s.ref] || WEAPONS[s.ref]).name + ' · ' + s.cost;
     if (s.kind === 'perk') return PERKS[s.ref].name + ' · ' + s.cost;
     if (s.kind === 'power') return 'Power' + (s.cost ? ' · ' + s.cost : '');
@@ -183,6 +193,7 @@ export class GameScene extends Phaser.Scene {
         case 'boom': AU.play('boom'); this.burst(e.x!, e.y!, f, 18, 0xff9a5c, 220, 4); this.flashes.push({ x: e.x!, y: e.y!, f, r: 300, power: 1, life: 0.3, max: 0.3 }); this.shake = Math.max(this.shake, 6); break;
         case 'bigboom': this.cameras.main.flash(250, 255, 240, 200); break;
         case 'hurt': AU.play('hurt'); this.shake = Math.max(this.shake, 5); this.cameras.main.flash(120, 120, 0, 0); break;
+        case 'points': if (e.a) this.hud.popup(e.a); break;
         case 'banner': { const [t, s, c] = (e.s || '').split('|'); this.hud.banner(t, s, c); break; }
         case 'round': AU.play('round', e.s); break;
         case 'roundEnd': AU.play('roundEnd', e.s); break;
@@ -233,7 +244,11 @@ export class GameScene extends Phaser.Scene {
       const col = plan.colors[i % plan.colors.length];
       this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.28 + Math.random() * 0.25, max: 0.55, color: col, size: plan.size * (0.6 + Math.random() * 0.6), f, drag: 0.88 });
     }
-    this.splats.push({ x: x + Math.cos(a0) * 4, y: y + Math.sin(a0) * 4, f, r: plan.decalR, c: plan.colors[0], life: 6, max: 6 });
+    const life = 48 + Math.random() * 36;
+    this.splats.push({ x: x + Math.cos(a0) * 4, y: y + Math.sin(a0) * 4, f, r: plan.decalR * (0.85 + Math.random() * 0.4), c: plan.colors[0], life, max: life, ang: a0, kind: (head ? 2 : 0) + (kill ? 1 : 0) } as any);
+    if (kill) {
+      this.splats.push({ x: x + Math.cos(a0 + 0.6) * 10, y: y + Math.sin(a0 + 0.6) * 10, f, r: plan.decalR * 0.6, c: plan.colors[1] || plan.colors[0], life: life * 0.8, max: life * 0.8, ang: a0 + 0.6, kind: 3 } as any);
+    }
     const cap = decalCap(this.init0.settings.quality);
     while (this.splats.length > cap) this.splats.shift();
   }
@@ -305,25 +320,38 @@ export class GameScene extends Phaser.Scene {
     const w = this.sim.world, lv = this.level, p = w.players[0], pf = p.f;
     this.viewFloor = pf;
     this.floorImgs.forEach((im, i) => im.setVisible(i === pf));
-    // camera: follow with a little look-ahead toward the aim
+    // camera: slight look-ahead, and lift so the player sits above screen center (thumbs live at the bottom)
     const pp = this.lerpPos(-1, p.x, p.y), cam = this.cameras.main;
-    const look = 70 / cam.zoom, tx = pp.x + Math.cos(p.ang) * look, ty = pp.y + Math.sin(p.ang) * look;
+    const look = 36 / cam.zoom, tx = pp.x + Math.cos(p.ang) * look, ty = pp.y + Math.sin(p.ang) * look;
     this.camX += (tx - this.camX) * Math.min(1, dt * 8); this.camY += (ty - this.camY) * Math.min(1, dt * 8);
     let sx = 0, sy = 0; if (this.shake > 0) { sx = (Math.random() - 0.5) * this.shake; sy = (Math.random() - 0.5) * this.shake; this.shake = Math.max(0, this.shake - dt * 30); }
-    cam.centerOn(this.camX + sx, this.camY + sy);
+    const lift = 72 / cam.zoom;
+    cam.centerOn(this.camX + sx, this.camY + sy + lift);
     // doors, stations
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
+    const pr0 = w.players[0] && this.sim.prompt(w.players[0]);
+    const nearId = pr0 && /^(gun|howie|perk|bench|crate|power|nade|clay|sticky)$/.test(pr0.kind) ? pr0.ref : -1;
     for (const s of this.stationObjs) {
       let vis = s.f === pf;
       if (s.kind === 'crate' && s.id !== w.crate.station) { s.obj.setVisible(vis).setAlpha(0.25); s.label.setVisible(false); continue; }
       s.obj.setVisible(vis); s.label.setVisible(vis);
       const st = lv.stations[s.id];
-      if (st.power && !w.power) s.obj.setAlpha(0.55); else s.obj.setAlpha(1);
+      const glow = nearId === s.id;
+      if (st.power && !w.power) s.obj.setAlpha(0.55); else s.obj.setAlpha(glow ? 1 : 0.95);
+      if (glow) s.obj.setTint(0xffe9a0); else s.obj.clearTint();
       if (s.kind === 'crate' && w.crate.state !== 'idle') s.label.setText(w.crate.state === 'spin' ? '? ? ?' : (w.crate.weapon === 'teddy' ? 'The box is moving!' : (this.sim.level.guns[w.crate.weapon] || WEAPONS[w.crate.weapon] || { name: '?' }).name + ' - take it!'));
       else if (s.kind === 'crate') s.label.setText(this.stationLabel(s.id));
     }
     // boards and window state
     const g = this.dyn; g.clear();
+    for (const s of this.stationObjs) {
+      if (!s.obj.visible) continue;
+      if (s.kind !== 'gun' && s.kind !== 'howie' && s.kind !== 'perk' && s.kind !== 'bench' && s.kind !== 'crate') continue;
+      const pulse = 0.45 + 0.25 * Math.sin(w.time * 3 + s.id);
+      g.lineStyle(2, s.kind === 'howie' ? 0xc9a44a : 0xd8c48a, pulse);
+      const hw = 22, hh = 22;
+      g.strokeRoundedRect(s.obj.x - hw, s.obj.y - hh, hw * 2, hh * 2, 4);
+    }
     const c = w.crate;
     if (c.hintX && (c.state === 'flee' || c.weapon === 'teddy' || c.uses > 0) && c.hintF === pf) {
       const pulse = 0.6 + 0.4 * Math.sin(w.time * 6);
@@ -346,8 +374,16 @@ export class GameScene extends Phaser.Scene {
       const s = this.splats[i];
       if (s.life != null && s.max) { s.life -= dt; if (s.life <= 0) { this.splats.splice(i, 1); continue; } }
       if (s.f !== pf) continue;
-      const a = s.life != null && s.max ? 0.7 * (s.life / s.max) : 0.6;
-      this.decals.fillStyle(s.c, a).fillCircle(s.x, s.y, s.r);
+      const a = s.life != null && s.max ? 0.75 * Math.min(1, s.life / Math.min(8, s.max || 8)) : 0.6;
+      const fade = s.life != null && s.max && s.life < 6 ? s.life / 6 : 1;
+      const ang = (s as any).ang || 0, kind = (s as any).kind || 0;
+      this.decals.fillStyle(s.c, a * fade);
+      this.decals.fillEllipse(s.x, s.y, s.r * (1.6 + (kind % 3) * 0.35), s.r * 0.7);
+      // directional spray + drip
+      this.decals.fillEllipse(s.x + Math.cos(ang) * s.r * 0.8, s.y + Math.sin(ang) * s.r * 0.8, s.r * 0.9, s.r * 0.45);
+      this.decals.fillCircle(s.x + Math.cos(ang + 1.4) * s.r * 0.5, s.y + Math.sin(ang + 1.4) * s.r * 0.9, s.r * 0.28);
+      this.decals.fillCircle(s.x + Math.cos(ang) * s.r * 1.4, s.y + Math.sin(ang) * s.r * 1.6, s.r * 0.18);
+      this.decals.fillRect(s.x - 1, s.y, 2, s.r * (0.8 + (kind % 2) * 0.6));
     }
     // drops
     const seenDrops = new Set<number>();
@@ -404,6 +440,19 @@ export class GameScene extends Phaser.Scene {
         }
       }
     });
+    // readable silhouettes on dark floors: player blue, enemies red
+    g.lineStyle(2, 0x4aa8ff, 0.95);
+    for (const pl of w.players) {
+      if (pl.f !== pf || pl.out) continue;
+      const q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
+      g.strokeCircle(q.x, q.y, (pl.r || 10) + 3);
+    }
+    g.lineStyle(2, 0xff3a3a, 0.9);
+    for (const z of w.zombies) {
+      if (z.f !== pf || z.hp <= 0) continue;
+      const q = this.lerpPos(z.id, z.x, z.y);
+      g.strokeCircle(q.x, q.y, (z.r || 10) + 2);
+    }
     for (const p of this.propImgs) p.im.setVisible(p.f === pf);
     for (const e of this.eggImgs) {
       const st = w.eggs.find(q => q.id === e.id);
@@ -477,7 +526,7 @@ export class GameScene extends Phaser.Scene {
     const lv = this.level;
     for (const tr of lv.traps) {
       const c = trapCenter(tr);
-      const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(22, 22);
+      const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(32, 32);
       (im as any)._trapF = tr.f;
     }
     if (lv.telePad) this.add.image(lv.telePad.x, lv.telePad.y, 'station_pad').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.telePad.f);
@@ -503,7 +552,14 @@ export class GameScene extends Phaser.Scene {
       } else {
         const c = trapCenter(tr);
         const dim = !w.power || (st && st.cd > 0);
-        fx.fillStyle(dim ? 0x3a4a55 : 0x7ec8e8, dim ? 0.35 : 0.55).fillCircle(c.x, c.y, 7);
+        const pulse = 0.45 + 0.25 * Math.sin(t * 3 + i);
+        fx.lineStyle(3, dim ? 0x5a90aa : 0x9fdfff, dim ? 0.5 : pulse);
+        for (let k = 0; k < cells.length - 1; k++) {
+          const a = cells[k], b = cells[k + 1];
+          fx.lineBetween((a[0] + 0.5) * C, (a[1] + 0.5) * C, (b[0] + 0.5) * C, (b[1] + 0.5) * C);
+        }
+        fx.fillStyle(dim ? 0x3a4a55 : 0x7ec8e8, dim ? 0.4 : 0.65).fillCircle(c.x, c.y, 10);
+        fx.lineStyle(2, 0xd8f6ff, dim ? 0.4 : 0.85).strokeCircle(c.x, c.y, 12);
       }
     }
     for (const g of w.gases || []) if (g.f === pf) {
@@ -566,7 +622,7 @@ export class GameScene extends Phaser.Scene {
   updateTouchSticks() {
     const show = this.input2.usingTouch && !this.paused && !this.over;
     document.getElementById('touch')!.classList.toggle('hidden', !show);
-    if (show) this.input2.layoutBases();
+    if (show && (this.input2 as any).layoutBases) (this.input2 as any).layoutBases();
     for (const s of ['move', 'aim'] as const) {
       const el = document.getElementById('stick-' + s)!, st = this.input2.sticks[s];
       if (!st || !show) { el.classList.add('hidden'); continue; }

@@ -1,0 +1,101 @@
+# Groanyard overhaul roadmap
+
+Source of truth for the t125u overhaul. Check items off as they land. If something fails 3 times, mark it **BLOCKED** with the reason and move on. Max 2 art regenerations per asset. Unit tests per change; full smoke once per phase. Stop a phase if it exceeds ~2.5 hours and report. Commit, push, and verify CI/live after each phase. Artur asked to run Phases A→B→C→D continuously (no stop-and-report after A). Use best judgment on ambiguity and record decisions here. Push and deploy after each phase.
+
+Artur is not a developer: every user-facing change should be obvious in play, and any setup steps must be written in plain language.
+
+---
+
+## Phase A — controls, HUD, feel
+
+- [x] Analog sticks spawn exactly where the finger touches (floating sticks). Left half = move, right half = aim. Remove fixed-ring snapping.
+- [x] Action buttons (USE, SWAP, R, NADE, CLING/C, AUTO) sit bottom-center in a triangle / cluster. Ergonomic rounded shapes, bigger hit targets, styled with the new HUD.
+- [x] Sprint button is a toggle.
+- [x] Gameplay focus point (camera target) sits slightly UP so the player is above screen center, away from the thumbs (portrait and landscape).
+- [x] Zoom: default more zoomed in than before. Settings option Zoomed in / Normal / Zoomed out, saved.
+- [x] Outlines: player blue, enemies red (shader or sprite outline), readable on dark maps.
+- [x] Headshots: chance on hit (top-down cannot aim at heads). Base chance per weapon class, tuned to BO1 feel, higher for precision weapons. Used for the BO1 headshot multiplier and points. Cited in SOURCES.md.
+- [x] Knifing (phone): TAP, then TAP-SWIPE on the right analog area. First a quick tap; within ~300ms a second touch that swipes (~20–30px). The knife lunges in the swipe direction of the second touch, with a short lunge and slight aim-assist toward a zombie near that direction. Do not add a separate knife button. Must not conflict with normal aim drags (those do not start with a quick preceding tap) or grenade aim. Desktop keeps close-range melee on fire when in range. BO1 values (~150 dmg, lunge range, ~0.5–0.6s recovery), cited in SOURCES.md.
+- [x] Howie Knife (Bowie spoof) wall-buy on Keno der Toten, 3000 points, higher melee damage (one-hit to about round 9–10), faster swing, clear wall-buy icon, sensible map spot.
+- [x] Economy / pacing: diagnose in OUR sim (not external “typical points” guides as the primary evidence). Compare rounds 1–10 zombie counts, max-active (BO1 cap 24), spawn delay (~2s shrinking per round), HP, early walker speed, points (10 hit / 60 body / 100 head / 130 knife), and bonus/double-counting (geometric “head” hits, pellets, pierce). Run a headless average-player sim for points and round duration vs BO1. Fix BO1 deviations first. Only if still too fast, a light early-spawn-interval tweak, noted in SOURCES.md. 3-attempt guard: if inconclusive, leave economy alone and report findings. Include before/after numbers in the Phase A report.
+- [x] Reload times per weapon match BO1 (normal and empty where known; also PaP). Sourced table, cited in SOURCES.md.
+- [x] CoD-style round counter: chalk tally marks for rounds 1–10, then numerals from 11, red chalk look, round transition animation.
+- [x] New HUD: equipped weapon (icon + name), ammo mag/reserve, health (red-screen vignette + slim indicator), points, active perk icons, grenades/equipment counts. Clean, legible, BO1-spoof style. Not clunky.
+- [x] Blood stains are real splatter shapes (irregular drips/sprays, several variants, directional), linger much longer (cap count, oldest fade).
+- [x] Electric traps exist on Keno and are clearly visible and readable.
+- [x] Interactables (wall guns, doors, perks, box, PaP, traps, power, teleporter pads) are more readable: bigger sprites, chalk outlines for wall guns, prompt with name and cost when near, subtle glow.
+- [x] Rooms are not all square: filler geometry (angled walls, pillars, alcoves, rounded corners, debris piles, counters) shapes Keno rooms. Nav stays reachable (nav test).
+- [x] Unit tests for new rules (headshot chance, reload table, economy/pacing if sim-facing, nav after filler).
+- [ ] Smoke once for Phase A. Screenshots of HUD, sticks/buttons, outlines, blood, traps, interactables, shaped rooms, round counter.
+- [ ] Commit, push, CI + live verify.
+
+**Phase A status:** implementation complete pending tests, smoke, commit, and live verify (started 3:10 AM America/New_York, 3 Dec 2026).
+
+**Decisions recorded:** Knife is TAP then TAP-SWIPE (no knife button). Chalk tallies are rounds 1–10, numerals from 11. Sprint is a 1.18× burst on a 190 walk, not a walk nerf. Economy: geometric heads were the main “too fast” bug; Max Ammo no longer fills the mag; 5% downed tax added; PaP ammo 4500; Insta-Kill gun kills 110 (wiki, medium confidence). HP, doors, PaP 5000, point table, and barrier cap already matched Scrappy part 2. Early-round counts stay slightly under the wiki (6/7/12/16/21 vs 6/8/13/18/24). No extra spawn-delay nerf.
+
+---
+
+## Phase B — art (generative AI)
+
+Use GenerateImage (`cursor.studio`) for high-quality art. If it is unavailable, stop that part and list the assets needed. Quality-check each generation by viewing the image (readability, transparency, top-down angle, style match). At most 2 regenerations each, then pick the best. All art is a spoof of Black Ops 1: parody names, no real logos, no copied art.
+
+- [ ] Player sprite: GTA2-style top-down (straight down on head and shoulders). Animate ONLY the legs while walking; upper body static, rotated to aim; holding the current weapon. Clean sheet, transparent background, consistent scale.
+- [ ] Zombies in the same style, green-skinned, a few variants, legs-only walk. Crawler, gremlin, brute, and dog variants to match.
+- [ ] Bigger, clearer, more detailed art for Pack-a-Lunch, perk machines, mystery box, power switch, traps, teleporter pads, wall-buy chalk, doors/debris, and props. Increase in-world size and/or zoom so they read on a phone.
+- [ ] Better floor and wall textures (higher detail, tileable).
+- [ ] MENUS: AAA-looking main menu as a spoof of the BO1 interrogation room. A big TV on the top of the screen IS the menu (Play, Map Editor, Settings, Online, High Scores). Below it, the room with the strapped-in protagonist (parody name, e.g. “Mase-on” / “Alex Mace-on”; no real likeness).
+- [ ] Hidden easter egg: wiggling both regular controls (both sticks or keys) frees his arms; when both are freed he escapes the chair and can walk around the room on the bottom of the screen; walking back to the chair sits him down again.
+- [ ] Restyle all other menus / pause / settings to match.
+- [ ] Smoke once for Phase B. Screenshots of new sprites, machines, menu room (strapped and escaped).
+- [ ] Commit, push, CI + live verify.
+
+**Phase B status:** not started
+
+---
+
+## Phase C — online co-op
+
+$0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer WebRTC peer-to-peer with host authority (host runs the deterministic sim) and a free signaling option (e.g. PeerJS public broker), with STUN/TURN fallback notes.
+
+- [ ] Quick Match joins an open public room, or hosts one if none is available.
+- [ ] Every room has a short room code, shown in the lobby and in the pause menu. Join by Code option. Up to 4 players.
+- [ ] Netcode: input-delta or snapshot-delta compression, quantized positions, ~20–30 Hz tick, client prediction for the local player, interpolation for others, delta-encoded entity state, reliable channel for events (buys, doors, power-ups), unreliable for movement.
+- [ ] Measure and report bandwidth per player.
+- [ ] Headless 2–4 player tests (multiple browser contexts). Fix desyncs.
+- [ ] Smooth-play extras as needed: reconnect, host migration or graceful end, revive in co-op, BO1 shared-points rules, downed state, spectate.
+- [ ] Keep the sim deterministic; tests stay green.
+- [ ] Smoke once for Phase C.
+- [ ] Commit, push, CI + live verify.
+
+**Phase C status:** not started
+
+---
+
+## Phase D — accounts, leaderboard, final pass
+
+**Decisions (3:18 AM America/New_York, 3 Dec 2026):**
+- Skip Google sign-in and Firebase Auth entirely (Artur’s final instruction tonight).
+- Accounts are **username + 4–6 digit PIN**. The PIN is hashed client-side with a per-user salt (Web Crypto / SHA-256) before it is stored or sent. Plain PINs are never written to disk or transmitted.
+- Usernames must be unique (in the active store) and pass a family-friendly word filter. A “random name” button suggests fun BO1-parody names (e.g. Mace-on, Film Feel Fan, Pack-a-Luncher).
+- Guest play is always allowed: a random guest name, scores stay on this device only.
+- Online leaderboard (high round, kills, points, per-map) must be $0 and must not require Artur to create an account for us to ship. **No write-capable public backend can be provisioned without someone opening an account**, so the game ships a pluggable adapter: local IndexedDB is the default (works offline, per-device), plus a documented remote hook. `LEADERBOARD_SETUP.md` will give Artur plain, free-tier steps if he later wants a shared online board. No paid tiers, no spending.
+- Submitted scores get basic anti-cheat sanity checks (round vs time, points vs kills, obvious impossible values rejected).
+
+- [ ] Username + PIN sign-in, salted hash, uniqueness, family-friendly filter, random-name button, guest play.
+- [ ] Pluggable leaderboard adapter (local default + optional remote). Anti-cheat checks. LEADERBOARD_SETUP.md.
+- [ ] Final playthrough, fix errors, polish, performance check on a simulated mid-range phone.
+- [ ] Update README / ART_SPEC / SOUNDS.md.
+- [ ] Final report.
+
+**Phase D status:** not started
+
+---
+
+## Loop / credit guards
+
+- Max 3 attempts per failing item, then **BLOCKED** with reason, then move on.
+- Max 2 regenerations per art asset, then pick the best.
+- Do not rerun full smoke more than once per phase.
+- Run unit tests per change.
+- If a phase exceeds ~2.5 hours, stop and report.
+- Artur is asleep: do not stop for inputs; finish A→D. $0 hosting only (PeerJS public broker, free STUN, no paid TURN). Parody names; no real CoD logos/art/audio.

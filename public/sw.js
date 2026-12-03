@@ -1,6 +1,6 @@
 /* Offline support. The first visit caches the game shell; every file the game loads after that
    is cached as it is fetched, so single player works with no connection. Bump VERSION to refresh. */
-const VERSION = 'groanyard-v7';
+const VERSION = 'groanyard-v8';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './assets/manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

@@ -23,4 +23,4 @@ export function bloodPlan(opts: { gore: boolean; head?: boolean; kill?: boolean 
   };
 }
 
-export function decalCap(quality: 'high' | 'low') { return quality === 'low' ? 28 : 56; }
+export function decalCap(quality: 'high' | 'low') { return quality === 'low' ? 48 : 90; }

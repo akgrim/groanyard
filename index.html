@@ -15,11 +15,19 @@
   <div id="game"></div>
 
   <div id="hud" class="hidden">
-    <div id="h-top"><span id="h-round">Round 1</span><span id="h-points">500</span></div>
-    <div id="h-fx"></div>
+    <canvas id="h-chalk" width="180" height="90" aria-label="Round"></canvas>
+    <div id="h-points-wrap">
+      <div id="h-points">500</div>
+      <div id="h-pops"></div>
+    </div>
+    <div id="h-weap">
+      <div id="h-wname">M1911</div>
+      <div id="h-ammo-row"><span id="h-ammo">8 / 80</span><span id="h-eq"></span></div>
+    </div>
     <div id="h-perks"></div>
+    <div id="h-fx"></div>
     <div id="h-hp"><div id="h-hpfill"></div></div>
-    <div id="h-weap"><div id="h-wname">Tin Popper</div><div id="h-ammo">8 / 80</div><div id="h-eq"></div></div>
+    <div id="h-vignette"></div>
     <div id="h-prompt" class="hidden"></div>
     <div id="h-banner" class="hidden"><div id="h-btext"></div><div id="h-bsub"></div></div>
     <div id="h-debug" class="hidden"></div>
@@ -34,14 +42,18 @@
     <div id="stick-move" class="stick hidden"><div class="knob"></div></div>
     <div id="stick-aim" class="stick hidden"><div class="knob"></div></div>
     <div id="touch-actions">
-      <div class="trow">
-        <button id="t-nade" class="tbtn small">NADE</button>
-        <button id="t-cling" class="tbtn small">CLING</button>
-        <button id="t-clay" class="tbtn small">CLAY</button>
+      <button id="t-use" class="tbtn t-use">USE</button>
+      <div class="t-mid">
+        <button id="t-swap" class="tbtn small t-swap">SWAP</button>
+        <button id="t-reload" class="tbtn small t-reload">R</button>
       </div>
-      <button id="t-swap" class="tbtn small">SWAP</button>
-      <button id="t-use" class="tbtn">USE</button>
-      <button id="t-reload" class="tbtn small">R</button>
+      <div class="t-bot">
+        <button id="t-nade" class="tbtn small t-nade">NADE</button>
+        <button id="t-sprint" class="tbtn small t-sprint">SPRINT</button>
+        <button id="t-auto" class="tbtn small t-auto">AUTO</button>
+        <button id="t-cling" class="tbtn small t-cling">CLING</button>
+        <button id="t-clay" class="tbtn small t-clay">CLAY</button>
+      </div>
     </div>
   </div>
 
@@ -61,6 +73,7 @@
       <button id="t-sound">Sound: on</button>
       <button id="t-autoshoot">Auto-shoot: on</button>
       <button id="t-gore">Gore: on</button>
+      <button id="t-zoom">Zoom: in</button>
     </div>
     <p class="fine">Placeholder art. Single player. Works offline once loaded.</p>
   </div>
@@ -68,7 +81,7 @@
   <div id="scr-how" class="screen hidden">
     <h2>How to play</h2>
     <ul>
-      <li><b>Phone:</b> left thumb walks, right thumb aims. A faint ring around you is your auto-shoot reach — it shrinks while you walk and grows back when you stand still. Auto-shoot (on by default) fires at the nearest zombie you can see inside that ring; point the right stick to pick a target. Turn it off and push the right stick past the middle to fire yourself. SWAP, USE and R sit in a vertical line between the sticks; hold USE at a broken window to board it up.</li>
+      <li><b>Phone:</b> put your left thumb anywhere on the left half of the screen to walk — a stick appears under your finger. Right thumb aims the same way on the right half. Tap, then quickly swipe on the right side to knife in the swipe direction. SPRINT is a toggle on the action cluster at the bottom. Auto-shoot (on by default) fires at the nearest zombie you can see inside the faint ring around you; point the right stick to pick a target, or turn it off and push the stick past the middle to fire yourself. Hold USE at a broken window to board it up. The camera sits you a little higher so your thumbs don’t cover you.</li>
       <li><b>Computer:</b> WASD move, mouse aim, click or Space fire, E use (hold E to rebuild), R reload, Q swap, G arm a frag (aim hold cooks, release throws; G again cancels), T Cling-tex, C place a claymore, Esc pause. Auto-shoot (if you leave it on) fires at the nearest visible zombie inside the ring, or at the one you are pointing at.</li>
       <li><b>Phone:</b> left stick move, right stick aim, USE / R / SWAP, and NADE to pull the pin (not cooking). Cooking starts when you drag the aim stick; release throws. CLING arms a sticky, CLAY plants a claymore.</li>
       <li><b>Controller:</b> left stick move, right stick aim, RT fire (or auto-shoot when a visible target is inside the ring), A use (hold to rebuild), X reload, Y swap, Start pause.</li>
@@ -84,6 +97,7 @@
     <button id="p-resume">Resume</button>
     <button id="p-autoshoot">Auto-shoot: on</button>
     <button id="p-gore">Gore: on</button>
+      <button id="p-zoom">Zoom: in</button>
     <button id="p-song" class="hidden">Stop easter-egg song</button>
     <button id="p-editor" class="hidden">Back to editor</button>
     <button id="p-quit">Quit to title</button>

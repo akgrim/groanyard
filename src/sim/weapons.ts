@@ -67,6 +67,9 @@ export function parseGun(raw: any, fallbackId: string): WeaponDef | null {
   if (raw.chain) d.chain = Math.max(0, num(raw.chain, 0) | 0);
   if (raw.range) d.range = num(raw.range, 0);
   if (raw.head) d.head = num(raw.head, 1);
+  if (raw.reloadEmpty) d.reloadEmpty = Math.max(0.2, num(raw.reloadEmpty, d.reload));
+  if (raw.reloadPerShell) d.reloadPerShell = Math.max(0.05, num(raw.reloadPerShell, 0.5));
+  if (raw.reloadShells) d.reloadShells = Math.max(1, num(raw.reloadShells, 1) | 0);
   if (typeof raw.sprite === 'string') d.sprite = raw.sprite;
   if (raw.upStats && typeof raw.upStats === 'object') d.upStats = raw.upStats;
   return d;

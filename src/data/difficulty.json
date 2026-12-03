@@ -160,7 +160,10 @@
     "head": 100,
     "knife": 130,
     "nuke": 400,
-    "carpenter": 200
+    "carpenter": 200,
+    "instaGun": 110,
+    "instaKnife": 130,
+    "downTax": 0.05
   },
   "windows": {
     "boards": 6,

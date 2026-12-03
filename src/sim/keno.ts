@@ -88,7 +88,34 @@ export function kenoMap(): GMap {
     if (edge && !secret) fountain.push([x, y]);
   }
   // a few pillars as chokepoint flavour
-  const pillars: [number, number][] = [[24, 16], [24, 20], [54, 16], [54, 20], [40, 17]];
+  const pillars: [number, number][] = [[24, 16], [24, 20], [54, 16], [54, 20], [40, 17], [28, 12], [50, 12], [20, 22], [58, 22]];
+
+  // Room shaping: not every room is a rectangle. Counters, alcoves, and debris
+  // cut corners and break up the lobby, alley, lounge, and hall, leaving nav paths open.
+  const filler: [number, number][] = [
+    // spawn desk / ticket counter (south-east of start, leaves walk around it)
+    [45, 49], [46, 49], [47, 49], [48, 49], [49, 49], [49, 50],
+    // spawn north-west alcove
+    [31, 42], [31, 43], [32, 42],
+    // foyer rounded / cut corners
+    [31, 30], [31, 31], [49, 30], [49, 31],
+    [31, 38], [32, 38], [48, 38], [49, 38],
+    // alley crates / corners
+    [7, 30], [8, 30], [7, 31],
+    [7, 50], [8, 50], [7, 49],
+    [26, 50], [27, 50], [27, 49],
+    // lounge bar / counters
+    [54, 31], [55, 31], [56, 31], [57, 31],
+    [72, 31], [72, 32], [71, 31],
+    [54, 50], [55, 50],
+    // boiler / power nook
+    [7, 11], [8, 11], [7, 12],
+    [13, 11], [13, 12],
+    // backstage crates
+    [64, 9], [65, 9], [72, 9], [72, 10],
+    // upper hall extra pillars / angled corners
+  ];
+
   const gun = (x: number, y: number, weapon: string): MapObject => {
     const d = WEAPONS[weapon]; return { t: 'gun', x, y, weapon, cost: d?.cost || 1000, ammo: Math.ceil((d?.cost || 1000) / 2) };
   };
@@ -99,7 +126,7 @@ export function kenoMap(): GMap {
   const ground = buildFloor({
     name: 'Stalls',
     rooms: [spawn, foyer, court, power, alley, lounge, back],
-    obstacles: [...fountain, ...pillars],
+    obstacles: [...fountain, ...pillars, ...filler],
     windows: [
       // spawn — two windows, as requested
       { x: 35, y: 52, dir: 's' }, { x: 36, y: 52, dir: 's' },
@@ -175,7 +202,13 @@ export function kenoMap(): GMap {
       [30, 20], [31, 20], [32, 20], [30, 21], [31, 21],
       [48, 20], [49, 20], [50, 20], [48, 21], [49, 21],
       [38, 28], [39, 28], [40, 28], [41, 28],
-      [28, 32], [50, 32]
+      [28, 32], [50, 32],
+      // cut corners and alcoves so the hall is not a clean rectangle
+      [21, 11], [21, 12], [22, 11],
+      [58, 11], [59, 11], [59, 12],
+      [21, 39], [22, 39], [21, 38],
+      [58, 39], [59, 39], [59, 38],
+      [34, 14], [44, 14]
     ],
     windows: [
       { x: 24, y: 9, dir: 'n' }, { x: 32, y: 9, dir: 'n' }, { x: 40, y: 9, dir: 'n' }, { x: 48, y: 9, dir: 'n' }, { x: 56, y: 9, dir: 'n' },
@@ -208,7 +241,7 @@ export function kenoMap(): GMap {
   upper.props = dressUpper();
   // Meteor-wright rocks: fountain secret, boiler nook, upper hall behind a keno table
   ground.objects.push({ t: 'egg', x: 42, y: 17 }, { t: 'egg', x: 8, y: 12 });
-  ground.objects.push({ t: 'clay', x: 16, y: 48, cost: 1000 }, { t: 'sticky', x: 68, y: 46, cost: 750 });
+  ground.objects.push({ t: 'clay', x: 16, y: 48, cost: 1000 }, { t: 'sticky', x: 68, y: 46, cost: 750 }, { t: 'howie', x: 10, y: 36, cost: 3000 });
   // Film Feels — hidden, away from the Meteor-wright rocks
   ground.objects.push({ t: 'feel', x: 49, y: 50 }, { t: 'feel', x: 71, y: 50 });
   upper.objects.push({ t: 'egg', x: 34, y: 22 }, { t: 'feel', x: 22, y: 38 });

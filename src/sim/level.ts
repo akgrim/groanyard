@@ -23,7 +23,7 @@ export interface Floor {
 export interface Win { id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
-export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'sticky';
+export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'sticky' | 'howie';
 export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
@@ -95,6 +95,7 @@ export function buildLevel(map: GMap): Level {
       else if (o.t === 'nade') { st.kind = 'nade'; st.cost = o.cost != null ? o.cost | 0 : 500; st.ref = 'nades'; }
       else if (o.t === 'clay') { st.kind = 'clay'; st.cost = o.cost != null ? o.cost | 0 : 1000; st.ref = 'clay'; }
       else if (o.t === 'sticky') { st.kind = 'sticky'; st.cost = o.cost != null ? o.cost | 0 : 750; st.ref = 'sticky'; }
+      else if (o.t === 'howie') { st.kind = 'howie'; st.cost = o.cost != null ? o.cost | 0 : 3000; st.ref = 'howie'; }
       else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi }); continue; }
       else if (o.t === 'feel') { lv.feels.push({ id: lv.feels.length, x: X, y: Y, f: fi }); continue; }
       else if (o.t === 'pit') { lv.pit = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }

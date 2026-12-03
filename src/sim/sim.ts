@@ -18,6 +18,8 @@ import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
 import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale } from './nades';
+import { headChance, rollHeadshot } from './headshot';
+import { KNIFE, HOWIE } from './knife';
 
 const BOARDS = D.windows.boards;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -141,7 +143,12 @@ export class Sim {
 
   // ---------- events and points ----------
   ev(e: SimEvent) { this.world.events.push(e); }
-  addPoints(p: Player, n: number) { const v = this.world.fx.twice > 0 ? n * 2 : n; p.points += v; p.score += v; this.world.dropCredit = (this.world.dropCredit || 0) + v; }
+  addPoints(p: Player, n: number) {
+    const v = this.world.fx.twice > 0 ? n * 2 : n;
+    if (!v) return;
+    p.points += v; p.score += v; this.world.dropCredit = (this.world.dropCredit || 0) + v;
+    this.ev({ type: 'points', p: p.id, a: v, x: p.x, y: p.y, f: p.f });
+  }
   banner(text: string, sub = '', color = '#ffe9c7') { this.ev({ type: 'banner', s: text + '|' + sub + '|' + color }); }
 
   // ---------- main step ----------
@@ -365,7 +372,7 @@ export class Sim {
     // move
     let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
     const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1);
+    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1) * (cmd.sprint ? 1.18 : 1);
     p.vx = mx * speed; p.vy = my * speed; p.moving = ml > 0.1;
     p.x += p.vx * DT; p.y += p.vy * DT;
     this.collide(p, p.r, p.f, this.pSolid);
@@ -373,6 +380,8 @@ export class Sim {
     if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.banner(this.level.floors[nf].name, '', '#9fd0e8'); this.ev({ type: 'floor', a: nf, p: p.id }); }
     p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
     this.updatePlayerNade(p, cmd);
+    // dedicated knife lunge (phone tap-then-swipe). Does not spend a gunshot.
+    if (cmd.knife && !p.nadeArmed && p.reloadT <= 0) this.tryKnife(p, true);
     // weapon (cooking or aiming a live pin suppresses gunfire)
     const cooking = !!p.nadeArmed;
     const ws = p.weapons[p.cur], d = this.wdef(ws);
@@ -415,26 +424,59 @@ export class Sim {
     // pick up drops
     for (let i = w.drops.length - 1; i >= 0; i--) { const dr = w.drops[i]; if (dr.f === p.f && Math.hypot(dr.x - p.x, dr.y - p.y) < 30) { w.drops.splice(i, 1); this.applyPower(p, dr.type, dr.x, dr.y); } }
   }
-  tryKnife(p: Player): boolean {
-    const w = this.world, range = (D.player as any).knifeRange || 34, dmg = (D.player as any).knifeDmg || 150;
-    let best: any = null, bd = range;
+  tryKnife(p: Player, lunge = false): boolean {
+    const w = this.world;
+    const howie = !!p.howie;
+    const range = howie ? (lunge ? HOWIE.lungeRange : HOWIE.range) : (lunge ? KNIFE.lungeRange : KNIFE.range);
+    const dmg = howie ? HOWIE.damage : KNIFE.damage;
+    const cd = howie ? HOWIE.cooldown : KNIFE.cooldown;
+    const assist = Math.cos((KNIFE.assistDeg * Math.PI) / 180);
+    let best: Zombie | null = null, bd = range, bestDot = -1;
     for (const z of w.zombies) {
       if (z.f !== p.f || z.hp <= 0) continue;
-      const d = Math.hypot(z.x - p.x, z.y - p.y) - z.r;
-      if (d < bd) { bd = d; best = z; }
+      const dx = z.x - p.x, dy = z.y - p.y, d = Math.hypot(dx, dy) - z.r;
+      if (d > range || d < -z.r) continue;
+      const L = Math.hypot(dx, dy) || 1;
+      const dot = (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / L;
+      if (lunge && dot < assist && d > 16) continue;
+      const score = d - (lunge ? dot * 8 : 0);
+      if (!best || score < bd || (lunge && dot > bestDot && score <= bd + 8)) { bd = score; best = z; bestDot = dot; }
     }
-    if (!best) return false;
-    p.fireCd = (D.player as any).knifeCooldown || 0.55;
-    p.firedT = 0.12;
+    if (!best) {
+      if (lunge) {
+        // swing at air in the aim direction so the gesture still feels like a lunge
+        const k = howie ? HOWIE.lunge : KNIFE.lunge;
+        p.x += Math.cos(p.ang) * k; p.y += Math.sin(p.ang) * k;
+        this.collide(p, p.r, p.f, this.pSolid);
+        p.fireCd = cd; p.firedT = 0.12;
+        this.ev({ type: 'knife', x: p.x, y: p.y, f: p.f, p: p.id, s: 'miss' });
+      }
+      return false;
+    }
+    p.fireCd = cd; p.firedT = 0.12;
     const nx = (best.x - p.x) || 1, ny = (best.y - p.y) || 0, L = Math.hypot(nx, ny) || 1;
+    if (lunge) {
+      const k = howie ? HOWIE.lunge : KNIFE.lunge;
+      p.x += (nx / L) * k; p.y += (ny / L) * k;
+      this.collide(p, p.r, p.f, this.pSolid);
+      p.ang = Math.atan2(ny, nx);
+    }
     this.damageZombie(best, dmg, p.id, nx / L, ny / L, 'knife');
-    this.ev({ type: 'knife', x: best.x, y: best.y, f: p.f, p: p.id });
+    this.ev({ type: 'knife', x: best.x, y: best.y, f: p.f, p: p.id, s: howie ? 'howie' : 'knife' });
     return true;
   }
   startReload(p: Player) {
     const ws = p.weapons[p.cur], d = this.wdef(ws);
     if (p.reloadT > 0 || ws.mag >= d.mag || ws.res <= 0 || ws.upT > 0) return;
-    p.reloadT = d.reload * (p.perks.quickhands ? 0.5 : 1);
+    let t: number;
+    if (d.reloadPerShell) {
+      const need = d.mag - ws.mag;
+      const group = Math.max(1, d.reloadShells || 1);
+      t = d.reloadPerShell * Math.ceil(need / group);
+    } else {
+      t = (ws.mag <= 0 && d.reloadEmpty != null) ? d.reloadEmpty : d.reload;
+    }
+    p.reloadT = t * (p.perks.quickhands ? 0.5 : 1);
     this.ev({ type: 'reload', s: ws.id, p: p.id });
   }
   fire(p: Player, ws: WeaponSlot, d: WeaponDef) {
@@ -472,17 +514,23 @@ export class Sim {
   }
   downPlayer(p: Player) {
     p.hp = 0; p.downed = true; p.reloadT = 0;
+    const tax = Math.floor(p.points * (((D as any).points && (D as any).points.downTax) || 0.05));
+    if (tax > 0) { p.points -= tax; (p as any).downTax = tax; }
+    else (p as any).downTax = 0;
     if (p.perks.secondwind) { delete p.perks.secondwind; p.selfRevive = true; p.downT = D.player.reviveSeconds; this.banner('DOWN!', 'Second Wind is getting you back up...', '#6fdc7a'); }
     else { p.selfRevive = false; p.bleedT = 30; this.banner('DOWN!', this.world.players.length > 1 ? 'A teammate can pick you up' : '', '#ff5d4d'); }
-    this.ev({ type: 'down', p: p.id, x: p.x, y: p.y, f: p.f });
+    this.ev({ type: 'down', p: p.id, x: p.x, y: p.y, f: p.f, a: tax });
   }
   updateDowned(p: Player) {
     if (p.selfRevive) { p.downT -= DT; if (p.downT <= 0) this.revive(p); return; }
     p.bleedT -= DT;
     if (p.bleedT <= 0) { p.out = true; this.ev({ type: 'bledout', p: p.id }); }
   }
-  revive(p: Player) {
+  revive(p: Player, by: Player | null = null) {
+    const tax = (p as any).downTax || 0;
     p.downed = false; p.selfRevive = false; p.hp = p.maxhp; p.inv = D.player.reviveInvuln; p.lastHurt = this.world.time; p.reviveT = 0;
+    (p as any).downTax = 0;
+    if (by && tax > 0) this.addPoints(by, tax);
     this.ev({ type: 'revive', p: p.id, x: p.x, y: p.y, f: p.f });
   }
   checkGameOver() {
@@ -578,6 +626,9 @@ export class Sim {
     } else if (s.kind === 'sticky') {
       if (p.stickies >= STICKY.max) { pr.text = STICKY.name + ' satchel is full'; pr.can = false; }
       else { pr.cost = s.cost || STICKY.cost; pr.text = 'Buy ' + STICKY.name + ' (fill to ' + STICKY.max + ')'; }
+    } else if (s.kind === 'howie') {
+      if (p.howie) { pr.text = 'You have the ' + HOWIE.name; pr.can = false; }
+      else { pr.cost = s.cost || HOWIE.cost; pr.text = 'Buy the ' + HOWIE.name + ' (heavier melee)'; }
     }
     return pr;
   }
@@ -635,6 +686,10 @@ export class Sim {
       if (!this.pay(p, pr.cost)) return;
       p.stickies = STICKY.max;
       this.ev({ type: 'buy', p: p.id, s: 'sticky' });
+    } else if (pr.kind === 'howie') {
+      if (!this.pay(p, pr.cost)) return;
+      p.howie = true;
+      this.ev({ type: 'buy', p: p.id, s: 'howie' });
     }
   }
   holdAction(p: Player, pr: Prompt) {
@@ -652,7 +707,7 @@ export class Sim {
     } else if (pr.kind === 'revive') {
       const o = w.players.find(x => x.id === pr.ref); if (!o) return;
       o.reviveT += DT; o.reviveBy = p.id;
-      if (o.reviveT >= (D.player.reviveSeconds || 3)) this.revive(o);
+      if (o.reviveT >= (D.player.reviveSeconds || 3)) this.revive(o, p);
     } else if (pr.kind === 'egg') {
       const e = w.eggs.find(q => q.id === pr.ref); if (!e || e.on) return;
       e.hold += DT;
@@ -874,10 +929,11 @@ export class Sim {
           if (dx * dx + dy * dy > (z.r + 3) * (z.r + 3)) continue;
           b.hits.push(z.id);
           if (b.splash) { this.explode(b, b.x, b.y); dead = true; break; }
-          const hx = z.x + Math.cos(z.ang) * z.r * 0.55, hy = z.y + Math.sin(z.ang) * z.r * 0.55;
-          const head = Math.hypot(b.x - hx, b.y - hy) + 0.5 < Math.hypot(b.x - z.x, b.y - z.y);
           const pl = w.players.find(q => q.id === b.owner);
           const def = pl ? this.wdef(pl.weapons[pl.cur]) : null;
+          const id = pl ? pl.weapons[pl.cur].id : '';
+          const chance = headChance(id, def?.pellets || 1, def?.snd, def?.mode);
+          const head = rollHeadshot(chance, rand(w));
           const mult = head && def && def.head ? def.head : 1;
           this.damageZombie(z, b.dmg * mult, b.owner, b.vx / sp, b.vy / sp, head ? 'head' : 'torso');
 
@@ -937,7 +993,8 @@ export class Sim {
     this.ev({ type: 'crawler', x: z.x, y: z.y, f: z.f, s: z.type });
   }
   killPoints(kind: string) {
-    const P = (D as any).points || { torso: 60, head: 100, knife: 130, limb: 50, neck: 70 };
+    const P = (D as any).points || { torso: 60, head: 100, knife: 130, limb: 50, neck: 70, instaGun: 110, instaKnife: 130 };
+    if (this.world.fx.onetap > 0) return kind === 'knife' ? (P.instaKnife || 130) : (P.instaGun || 110);
     if (kind === 'head') return P.head; if (kind === 'knife') return P.knife; if (kind === 'limb') return P.limb; if (kind === 'neck') return P.neck; return P.torso;
   }
   killZombie(z: Zombie, by: Player | null, kind: string = 'torso') {
@@ -990,7 +1047,16 @@ export class Sim {
   updateDrops() { const w = this.world; for (let i = w.drops.length - 1; i >= 0; i--) { w.drops[i].t -= DT; if (w.drops[i].t <= 0) w.drops.splice(i, 1); } }
   applyPower(p: Player, type: string, x: number, y: number) {
     const w = this.world, P = POWERS[type];
-    if (type === 'fullclip') for (const pl of w.players) for (const ws of pl.weapons) { const d = this.wdef(ws); ws.mag = d.mag; ws.res = d.reserve; }
+    if (type === 'fullclip') {
+      // BO1 Max Ammo fills reserve and grenades/equipment, NOT the current magazine.
+      for (const pl of w.players) {
+        if (pl.out || pl.downed) continue;
+        for (const ws of pl.weapons) { const d = this.wdef(ws); ws.res = d.reserve; }
+        pl.nades = NADE.max;
+        if (pl.stickies > 0 || pl.nadeKind === 'sticky') pl.stickies = STICKY.max;
+        if (pl.clayOwned) pl.claymores = CLAY.ammo;
+      }
+    }
     else if (type === 'twicenice') w.fx.twice = P.dur || 30;
     else if (type === 'onetap') w.fx.onetap = P.dur || 30;
     else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
@@ -1420,6 +1486,6 @@ export function newPlayer(id: number, lv: Level, slot: number): Player {
     weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
     points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0,
     nades: 0, nadeArmed: false, cookT: 0, prevAiming: 0, nadeKind: 'frag',
-    stickies: 0, claymores: 0, clayOwned: false
+    stickies: 0, claymores: 0, clayOwned: false, howie: false
   };
 }

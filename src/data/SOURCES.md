@@ -174,3 +174,31 @@ Original collectibles, not a 1:1 script port of Kino’s film reels. Default 3, 
 Collecting all of them: the teleporter stays free and skips the 90s cooldown / relink for the rest of the game, and every teleport restocks all guns plus grenades / equipment. HUD toast on unlock.
 
 Tradeoff (design, not Kino): the pads visibly short (sparks, flicker, electric arcs) with a unique short-circuit sound, and from then on walkers can be pulled or later appear in the Pack-a-Lunch room (chance on arrival `0.35 + 0.03 * round`, cap 0.85, plus a periodic roll while you are in the room). It is no longer a safe room.
+
+## Headshots (top-down, Phase A overhaul)
+
+A geometric “head point in front of the facing zombie” almost always scored as a headshot, because walkers face the player. That paid 100 kill points and applied the 3.5× head multiplier on nearly every frontal bullet, which melted early-round HP and printed points. We replaced it with a per-weapon-class chance (sniper 0.48, pistol 0.30, AR 0.22, SMG 0.18, LMG 0.14, shotgun 0.08, wonder 0.08, launcher 0; +0.08 for semi/precision, cap 0.55). The roll uses the deterministic world RNG. This is a top-down design stand-in, not a T5 script port.
+
+## Knife and Howie Knife
+
+Knife: 150 damage, 0.55 s recovery, reach 34, lunge 20 extra, 50 lunge reach, slight aim-assist in a 55° cone. Phone: TAP then TAP-SWIPE on the right analog (quick first tap ≤180 ms / 16 px, second swipe ≥26 px in ≤160 ms, 300 ms window). Desktop still melees automatically at close range. Howie Knife (Bowie spoof) is a Keno alley wall-buy at (10, 36) for 3000: 1000 damage (one-hit through round 9 / 950 HP, two hits on round 10 / 1045), 0.40 s swing.
+
+## Reload times
+
+Normal and empty reloads, plus PaP magazine sizes, follow Scrappy’s table compiled 3 Dec 2026 from nazizombies / CoD Fandom weapon pages (M1911 1.63/1.8, M14 2.4/3.45, and the rest listed in that research drop). Speed Cola (Speedy Cola, 3000) already halves reload. Python / Stakeout / Olympia-style guns use per-shell or per-group times; several Pack-a-Lunch variants switch to a whole-mag or speedloader time (`reloadPerShell: 0` in `upStats`). Enfield, Kiparis and Stoner 63 have no row in that table and keep class-typical times. MP40 is not in the current box list.
+
+## Economy diagnosis (our sim vs Scrappy part 2, 3 Dec 2026)
+
+Checked against `/workspace/zombie-game/2026-12-03-bo1-research.md`. Already matching before this pass: start 500; point table 10 / 50 limb / 60 torso / 70 neck / 100 head / 130 knife; knife 150 dmg; M1911 20 dmg; HP r1 150, +100 to 950, then ×1.1 (r10 1045, r20 2710, r30 7030); player 100 HP, walker 50 dmg (two hits down, five with Jug); barrier cap uses the off-by-10 bug (40, 90, …, 490 from r10); box 950, PaP 5000, perk prices, Kino-like door route 750 / 1000 / 1250, lobby M14 and Olympia 500, wall ammo half price, Fire Sale box 10, Nuke 400, Carpenter 200, Double Points and Insta-Kill 30 s, max alive 24, spawn delay 2 s × 0.95^(r−1).
+
+Deviations that were making money (and TTK) too easy, now fixed:
+
+1. **Geometric headshots** (main culprit) — see above.
+2. **Max Ammo** filled the current magazine as well as reserve. BO1 fills reserve and grenades only.
+3. **Downed 5% tax** was missing; the downed player now loses 5% of current points, and a teammate who revives them receives that amount.
+4. **Pack-a-Lunch ammo** was 2500; the sourced typical cost is 4500.
+5. **Insta-Kill gun kills** now pay 110 (wiki; medium confidence — it may simply be 10+100). Knife insta-kills stay 130.
+
+Not the culprit: HP scaling, cheap PaP (still 5000), an extra kill bonus (there was none besides the headshot 100), or the barrier cap (already the 40+50×(r−1) bug). Early-round zombie counts are slightly *under* the wiki (our earlyMult gives 6, 7, 12, 16, 21 vs 6, 8, 13, 18, 24) so that would not make money faster; left unchanged in this pass. No extra early-spawn-interval nerf was applied after matching the list above.
+
+Double Points already doubles Nuke and Carpenter through `addPoints`. Chest 1.25× / abdomen 1.1× body multipliers are sourced for the M1911 but are not used in this top-down damage path (body shots stay 1× with a head-chance roll).

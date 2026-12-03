@@ -9,5 +9,8 @@
   "board": 10,
   "nuke": 400,
   "carpenter": 200,
-  "start": 500
+  "start": 500,
+  "instaGun": 110,
+  "instaKnife": 130,
+  "downTax": 0.05
 }

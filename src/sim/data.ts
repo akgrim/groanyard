@@ -11,6 +11,12 @@ export const DT = 1 / TICK_HZ;
 export type FireMode = 'semi' | 'auto' | 'burst';
 export interface WeaponDef {
   name: string; up: string; dmg: number; rate: number; mag: number; reserve: number; reload: number;
+  /** Empty-magazine reload, seconds, when it differs from a mid-mag reload. */
+  reloadEmpty?: number;
+  /** Pump/break-action: seconds per shell (or per group). */
+  reloadPerShell?: number;
+  /** Shells loaded per reloadPerShell tick (Raid loads 2). */
+  reloadShells?: number;
   spread: number; speed: number; pierce: number; pellets?: number; life?: number; splash?: number;
   cost?: number; crate?: boolean; snd: string;
   mode?: FireMode; burst?: number; move?: number; weight?: number;
@@ -18,7 +24,7 @@ export interface WeaponDef {
   upStats?: Partial<WeaponDef>;
 }
 export const UPGRADE_COST = PRICES.packALunch;
-export const UPGRADED_AMMO_COST = 2500;
+export const UPGRADED_AMMO_COST = 4500;
 export const CRATE_COST = PRICES.box;
 export const CRATE_SPIN = 2.4;
 export const CRATE_WAIT = 8;

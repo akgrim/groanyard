@@ -24,3 +24,5 @@ export * from './speed';
 export * from './gib';
 export * from './nades';
 export * from './feels';
+export * from './headshot';
+export * from './knife';

@@ -9,9 +9,10 @@ import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 
 const $ = (id: string) => document.getElementById(id)!;
-interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean }
-const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, gore: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
+interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
+const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, gore: true, zoom: 'in', ...safeJSON(localStorage.getItem('groanyard_web_save')) };
 if (save.gore == null) save.gore = true;
+if (save.zoom !== 'in' && save.zoom !== 'normal' && save.zoom !== 'out') save.zoom = 'in';
 function safeJSON(s: string | null) { try { return s ? JSON.parse(s) : {}; } catch { return {}; } }
 function persist() { try { localStorage.setItem('groanyard_web_save', JSON.stringify(save)); } catch { /* private mode */ } }
 
@@ -34,19 +35,35 @@ function updateTitle() {
   $('t-quality').textContent = 'Lighting: ' + save.quality;
   const goreEl = $('t-gore'); if (goreEl) goreEl.textContent = 'Gore: ' + (save.gore !== false ? 'on' : 'off');
   const goreP = $('p-gore'); if (goreP) goreP.textContent = 'Gore: ' + (save.gore !== false ? 'on' : 'off');
+  syncZoom();
   syncAuto();
   syncSongBtn();
 }
 function syncAuto() {
   const on = !!save.autoShoot, label = 'Auto-shoot: ' + (on ? 'on' : 'off');
-  for (const id of ['t-autoshoot', 'p-autoshoot', 'h-autoshoot']) {
-    const el = $(id); el.textContent = id === 'h-autoshoot' ? 'AUTO' : label; el.classList.toggle('on', on);
+  for (const id of ['t-autoshoot', 'p-autoshoot', 'h-autoshoot', 't-auto']) {
+    const el = $(id); if (!el) continue;
+    if (id === 'h-autoshoot' || id === 't-auto') el.textContent = 'AUTO';
+    else el.textContent = label;
+    el.classList.toggle('on', on);
+    el.classList.toggle('down', on && id === 't-auto');
   }
   const sc = game.scene.getScene('game') as GameScene;
   if (sc && sc.input2) sc.input2.autoShoot = on;
 }
 function toggleAuto() { save.autoShoot = !save.autoShoot; persist(); syncAuto(); }
 function toggleGore() { save.gore = save.gore === false; persist(); updateTitle(); const sc = game.scene.getScene('game') as GameScene; if (sc) sc.gore = save.gore !== false; }
+function zoomLabel(z: Save['zoom']) { return z === 'in' ? 'Zoomed in' : z === 'out' ? 'Zoomed out' : 'Normal'; }
+function syncZoom() {
+  const label = 'Zoom: ' + (save.zoom === 'in' ? 'in' : save.zoom === 'out' ? 'out' : 'normal');
+  for (const id of ['t-zoom', 'p-zoom']) { const el = $(id); if (el) el.textContent = label; }
+}
+function cycleZoom() {
+  save.zoom = save.zoom === 'in' ? 'normal' : save.zoom === 'normal' ? 'out' : 'in';
+  persist(); updateTitle();
+  const sc = game.scene.getScene('game') as GameScene;
+  if (sc && sc.applyZoom) sc.applyZoom(save.zoom);
+}
 function syncSongBtn() {
   const b = $('p-song'); if (!b) return;
   const on = AU.isEggSongPlaying();
@@ -93,7 +110,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   const floors = await makeFloorCanvases(level, extra);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
-  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false } };
+  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
   AU.stopEggSong();
   show(null);
   if (game.scene.isActive('game')) game.scene.stop('game');
@@ -115,8 +132,13 @@ $('how-back').onclick = () => show('scr-title');
 $('t-sound').onclick = () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); updateTitle(); };
 $('t-quality').onclick = () => { save.quality = save.quality === 'high' ? 'low' : 'high'; persist(); updateTitle(); };
 $('t-autoshoot').onclick = toggleAuto;
+const tg = $('t-gore'); if (tg) tg.onclick = toggleGore;
+const pg = $('p-gore'); if (pg) pg.onclick = toggleGore;
+const tz = $('t-zoom'); if (tz) tz.onclick = cycleZoom;
+const pz = $('p-zoom'); if (pz) pz.onclick = cycleZoom;
 $('p-autoshoot').onclick = toggleAuto;
 $('h-autoshoot').onclick = toggleAuto;
+const ta = $('t-auto'); if (ta) ta.onclick = toggleAuto;
 $('t-file').addEventListener('change', async e => {
   const input = e.target as HTMLInputElement, file = input.files && input.files[0]; input.value = '';
   if (!file) return;

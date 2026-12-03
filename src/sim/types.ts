@@ -15,8 +15,10 @@ export interface Cmd {
   power: number;   // 0..100 throw strength from aim-stick length (desktop default is mid-long)
   sticky: number;  // 1 on the tick Cling-tex is armed
   clay: number;    // 1 on the tick a claymore is placed
+  knife: number;   // 1 on the tick a melee lunge was requested
+  sprint: number;  // 1 while the sprint toggle is on
 }
-export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0, nade: 0, aiming: 0, power: 0, sticky: 0, clay: 0 };
+export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0, nade: 0, aiming: 0, power: 0, sticky: 0, clay: 0, knife: 0, sprint: 0 };
 
 export interface WeaponSlot { id: string; up: boolean; mag: number; res: number; upT: number }
 export interface Player {
@@ -27,6 +29,7 @@ export interface Player {
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
   nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind: 'frag' | 'sticky';
   stickies: number; claymores: number; clayOwned: boolean;
+  howie: boolean;
 }
 export type ZType = 'walker' | 'brute' | 'skitter' | 'gremlin';
 export type ZState = 'out' | 'tear' | 'enter' | 'in';
