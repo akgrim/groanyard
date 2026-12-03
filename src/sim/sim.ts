@@ -13,7 +13,8 @@ import { EGG_HOLD, EGG_NAME, allEggsFound, eggsNeeded } from './egg';
 import { FEEL_HOLD, FEEL_NAME, allFeelsFound, feelsNeeded } from './feels';
 import { resolveCircle, rayHit } from './collide';
 import { GREMLIN_CHANCE, GREMLIN_NAME, GAS_SECONDS, GAS_RADIUS, GAS_DPS } from './power';
-import { TRAP_COST, TRAP_ON, TRAP_CD, TRAP_PLAYER_DMG, TRAP_NAME, inTrap, freshTrap, trapCenter } from './traps';
+import { hasLOS } from './aim';
+import { TRAP_COST, TRAP_PLAYER_DMG, inTrap, freshTrap, trapCenter, trapName, trapOn, trapCd, TURRET_RANGE, TURRET_RATE } from './traps';
 import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
@@ -404,7 +405,8 @@ export class Sim {
     if (p.firedT > 0) p.firedT -= DT;
     if (ws.upT > 0) { ws.upT -= DT; if (ws.upT <= 0) this.finishUpgrade(p, ws); }
     if (p.reloadT > 0) { p.reloadT -= DT; if (p.reloadT <= 0) { const need = d.mag - ws.mag, take = Math.min(need, ws.res); ws.mag += take; ws.res -= take; this.ev({ type: 'reloaded', p: p.id }); } }
-    if (cmd.reload) this.startReload(p);
+    if (cmd.reload) { p.clickReload = false; this.startReload(p); }
+    if (p.clickReload && p.fireCd <= 0 && p.reloadT <= 0) { p.clickReload = false; if (ws.mag <= 0 && ws.res > 0) this.startReload(p); }
     if (cmd.swap && p.weapons.length > 1 && ws.upT <= 0) { p.cur = (p.cur + 1) % p.weapons.length; p.reloadT = 0; p.fireCd = 0.25; this.ev({ type: 'swap', p: p.id }); }
     const cw = p.weapons[p.cur], cd = this.wdef(cw);
     const edge = !!cmd.fire && !p.prevFire;
@@ -421,10 +423,13 @@ export class Sim {
       if (cw.mag > 0) {
         this.fire(p, cw, cd); p.fireCd = 1 / (cd.rate * (p.perks.rapidpulse ? 1.3 : 1));
         if (mode === 'burst' && p.burstLeft > 0) p.burstLeft--;
-        if (cw.mag === 0 && cw.res > 0) this.startReload(p);
+        // BO-style: the last round does not auto-reload; the next pull clicks the hammer, then the reload starts
       }
-      else if (cw.res > 0) this.startReload(p);
-      else { p.fireCd = 0.4; this.ev({ type: 'empty', p: p.id }); }
+      else {
+        this.ev({ type: 'empty', p: p.id, s: cw.id, x: p.x, y: p.y, f: p.f });
+        p.fireCd = cw.res > 0 ? 0.18 : 0.4; p.burstLeft = 0;
+        if (cw.res > 0) p.clickReload = true;
+      }
     }
     p.prevFire = cmd.fire;
     // regen
@@ -686,8 +691,8 @@ export class Sim {
     } else if (pr.kind === 'trap') {
       if (!this.pay(p, pr.cost)) return;
       const st = w.traps[pr.ref]; if (!st) return;
-      st.on = true; st.t = TRAP_ON; st.cd = 0; st.hit = 0;
       const tr = lv.traps[pr.ref], c = trapCenter(tr);
+      st.on = true; st.t = trapOn(tr.kind); st.cd = 0; st.hit = 0; st.fire = 0;
       this.ev({ type: 'trap', s: 'start', x: c.x, y: c.y, f: tr.f, p: pr.ref });
     } else if (pr.kind === 'tele') {
       this.useTele(p, pr);
@@ -1135,7 +1140,7 @@ export class Sim {
   }
 
   trapPrompt(p: Player, i: number): Prompt {
-    const w = this.world, tr = this.level.traps[i], st = w.traps[i], pr: Prompt = { kind: 'trap', ref: i, cost: 0, text: '', can: false, hold: false };
+    const w = this.world, tr = this.level.traps[i], st = w.traps[i], TRAP_NAME = trapName(tr?.kind), pr: Prompt = { kind: 'trap', ref: i, cost: 0, text: '', can: false, hold: false };
     if (!st) { pr.text = TRAP_NAME; return pr; }
     if (!w.power) { pr.text = TRAP_NAME + ' needs the power on'; return pr; }
     if (st.on) { pr.text = TRAP_NAME + ' is live (' + Math.ceil(st.t) + 's)'; return pr; }
@@ -1495,7 +1500,22 @@ export class Sim {
       if (st.on) {
         st.t -= DT;
         st.hit = Math.max(0, st.hit - DT);
+        if (tr.kind === 'turret') {
+          st.fire = (st.fire || 0) - DT;
+          if (st.fire <= 0) {
+            const c = trapCenter(tr); let best: Zombie | null = null, bd = TURRET_RANGE;
+            for (const z of w.zombies) { if (z.hp <= 0 || z.dieT > 0 || z.f !== tr.f || z.state !== 'in') continue; const d = Math.hypot(z.x - c.x, z.y - c.y); if (d < bd && hasLOS(c.x, c.y, z.x, z.y, lv.collision[tr.f]?.bullet || [], w.doorsOpen)) { bd = d; best = z; } }
+            if (best) {
+              st.fire = TURRET_RATE;
+              const dmg = Math.max(120, Math.ceil(best.maxhp * 0.34));
+              this.ev({ type: 'trap', s: 'shot', x: c.x, y: c.y, f: tr.f, p: i, a: Math.round(best.x), b: Math.round(best.y) } as any);
+              best.hp -= dmg; best.hitT = 0.1;
+              if (best.hp <= 0) this.killZombie(best, null, 'trap');
+            }
+          }
+        }
         for (const z of w.zombies) {
+          if (tr.kind === 'turret') break;
           if (z.hp <= 0 || z.f !== tr.f || z.state !== 'in') continue;
           if (inTrap(tr, z.x, z.y)) { this.ev({ type: 'trap', s: 'zap', x: z.x, y: z.y, f: z.f, p: i }); this.killZombie(z, null, 'trap'); }
         }
@@ -1507,7 +1527,7 @@ export class Sim {
           }
         }
         if (st.t <= 0) {
-          st.on = false; st.t = 0; st.cd = TRAP_CD;
+          st.on = false; st.t = 0; st.cd = trapCd(tr.kind);
           const c = trapCenter(tr);
           this.ev({ type: 'trap', s: 'end', x: c.x, y: c.y, f: tr.f, p: i });
         }

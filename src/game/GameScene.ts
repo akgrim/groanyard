@@ -1,15 +1,17 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
 import * as AU from './audio';
 import { Hud } from './hud';
+import { installPowerIcons } from './powerIcons';
+import { roomSlotId } from './soundSlots';
 import { PROP_ART_KINDS, propArtKey, renderPropArt } from './propArt';
 /** chunk switch: true = every furniture kind uses the drawn-in-code art */
-const PROC_PROPS = false;
+const PROC_PROPS = true;
 const PROP_ART_META = new Map<string, { ox: number; oy: number; fw: number; fh: number }>();
 import { isTalking } from './voiceUI';
 import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass } from './gunArt';
@@ -34,6 +36,7 @@ export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
   acc = 0; alpha = 0; prev = new Map<number, { x: number; y: number }>();
   floorImgs: Phaser.GameObjects.Image[] = [];
+  turretShots: Record<number, { x: number; y: number; t: number }> = {};
   wallPlaques: { g: Phaser.GameObjects.Graphics; f: number }[] = [];
   stationObjs: { obj: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; f: number; id: number; kind: string }[] = [];
   doorObjs: { imgs: Phaser.GameObjects.Image[]; f: number; id: number }[] = [];
@@ -56,6 +59,8 @@ export class GameScene extends Phaser.Scene {
   uig!: Phaser.GameObjects.Graphics; reloadTxt!: Phaser.GameObjects.Text; reloadMax = 0; lastReloadT = 0;
   /** Off-screen zombie arrows drawn last frame (for tests). */
   arrows: { x: number; y: number; a: number; alpha: number }[] = [];
+  powerArrows: { x: number; y: number; type: string }[] = [];
+  dropArrowImgs = new Map<number, Phaser.GameObjects.Image>();
   me = 0; net: NetInit | null = null; nameTags: Phaser.GameObjects.Text[] = [];
   menu = false; menuS: MenuState = newMenuState(); menuTxt: Phaser.GameObjects.Text | null = null; menuNote = ''; menuNoteT = 0; strainT = 0;
   /** The player the camera follows: you, or a teammate while you are out. */
@@ -68,7 +73,7 @@ export class GameScene extends Phaser.Scene {
     const d = this.init0;
     // Phaser reuses this scene object between games: forget every game object from the last run
     // (they were destroyed at shutdown; touching one throws and leaves a half-built, HUD-less scene).
-    (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = [];
+    (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = []; this.powerArrows = []; this.dropArrowImgs = new Map();
     this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
     this.menu = !!d.menu; this.menuS = newMenuState(); this.menuTxt = null;
     this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
@@ -113,6 +118,7 @@ export class GameScene extends Phaser.Scene {
       if (s.kind === 'gun' && s.wall) { const dx = s.wall === 'w' ? 1 : s.wall === 'e' ? -1 : 0, dy = s.wall === 'n' ? 1 : s.wall === 's' ? -1 : 0; label.setPosition(s.x + dx * 30, s.y + dy * 30 + (dy ? 0 : -14)).setOrigin(0.5, dy > 0 ? 0 : 1); }
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });
+    installPowerIcons(this, POWER_IDS); (window as any).__gyAU = AU;
     this.ensurePropTex(); ensureHoldTextures(this, this.sim.level.guns).then(() => this.applyGunArt());
     this.spawnProps();
     this.spawnEggs();
@@ -144,7 +150,7 @@ export class GameScene extends Phaser.Scene {
     document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
     const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
-    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); document.getElementById('touch')!.classList.remove('menu-mode'); document.getElementById('t-use')?.classList.remove('menu-off'); });
+    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); AU.setPowerHum(false); AU.setAmbience(null, 0); document.getElementById('touch')!.classList.remove('menu-mode'); document.getElementById('t-use')?.classList.remove('menu-off'); });
     (window as any).__gy = { scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }
 
@@ -345,7 +351,7 @@ export class GameScene extends Phaser.Scene {
         }
         case 'kill': AU.play('kill', e.p ? 'head' : undefined); if (!this.gore) { this.burst(e.x!, e.y!, f, e.s === 'brute' ? 12 : 7, e.s === 'gremlin' ? 0xb8d050 : (e.s === 'skitter' ? 0xb070e0 : 0x7ee04a), 140, 3.5); } break;
         case 'knife': AU.play('knife'); break;
-        case 'tear': AU.play('tear'); this.burst(e.x!, e.y!, f, 4, 0xb8864e, 90, 3); break;
+        case 'tear': if (f === this.viewP.f) AU.playTear(e.x!, e.y!); this.burst(e.x!, e.y!, f, 4, 0xb8864e, 90, 3); break;
         case 'board': AU.play('board'); break;
         case 'impact': this.burst(e.x!, e.y!, f, 2, 0xcfd6dc, 80, 2); break;
         case 'boom': AU.play('boom'); this.burst(e.x!, e.y!, f, 18, 0xff9a5c, 220, 4); this.flashes.push({ x: e.x!, y: e.y!, f, r: 300, power: 1, life: 0.3, max: 0.3 }); this.shake = Math.max(this.shake, 6); break;
@@ -361,7 +367,8 @@ export class GameScene extends Phaser.Scene {
         case 'deny': AU.play('deny'); break;
         case 'power-up': AU.play('power-up', e.s); break;
         case 'reload': AU.play('reload', e.s); break;
-        case 'groan': AU.play('groan'); break;
+        case 'groan': break; // idle groans are scheduled per zombie type on the client (Admin > Sound settings)
+        case 'empty': if (e.p === this.me || (e.f === this.viewP.f && Math.hypot((e.x || 0) - this.viewP.x, (e.y || 0) - this.viewP.y) < 500)) AU.playGunEmpty(e.s || ''); break;
         case 'drop': AU.play('drop', e.s); break;
         case 'door': AU.play('door'); this.doorFx(e.x || 0, e.y || 0, f); break;
         case 'crate': AU.play('crate', e.s); this.crateFx(e.s || '', f); break;
@@ -369,9 +376,9 @@ export class GameScene extends Phaser.Scene {
         case 'bench': AU.play('bench'); this.benchFx(e.x || 0, e.y || 0, f, 'start'); break;
         case 'upgraded': { AU.play('upgraded'); const pl = this.sim.world.players[e.p ?? this.me]; if (pl) this.benchFx(pl.x, pl.y, pl.f, 'done'); break; }
         case 'egg': AU.play('egg', e.s); break;
-        case 'eggSong': AU.play('eggSong'); AU.playEggSong(this.level.egg?.song, this.level.egg?.volume ?? 0.6); break;
+        case 'eggSong': AU.play('eggSong'); if (!AU.hasCustom('music_egg_song')) AU.playEggSong(this.level.egg?.song, this.level.egg?.volume ?? 0.6); break;
         case 'swipe': AU.play('swipe'); break;
-        case 'trap': AU.play('trap', e.s); if (e.s === 'start' || e.s === 'zap' || e.s === 'zap_player') this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 160, power: 0.7, life: 0.12, max: 0.12 }); break;
+        case 'trap': if (e.s === 'shot') { this.turretShots[e.p as number] = { x: (e as any).a, y: (e as any).b, t: this.sim.world.time }; break; } AU.play('trap', e.s); if (e.s === 'start' || e.s === 'zap' || e.s === 'zap_player') this.flashes.push({ x: e.x || 0, y: e.y || 0, f, r: 160, power: 0.7, life: 0.12, max: 0.12 }); break;
         case 'tele': AU.play('tele', e.s); if (e.s === 'short' || e.s === 'intrude') this.burst(e.x || 0, e.y || 0, f, 14, 0xc8e8ff, 180, 3); break;
         case 'nade':
           AU.play('nade', e.s);
@@ -663,10 +670,11 @@ export class GameScene extends Phaser.Scene {
     for (const d of w.drops) {
       seenDrops.add(d.id);
       let im = this.dropSprites.get(d.id);
-      if (!im) { im = this.add.image(d.x, d.y, 'drop_' + d.type).setDepth(4); this.dropSprites.set(d.id, im); }
+      if (!im) { im = this.add.image(d.x, d.y, 'drop_' + d.type).setDepth(4).setDisplaySize(46, 46); this.dropSprites.set(d.id, im); }
       im.setVisible(d.f === pf && !(d.t < 5 && Math.floor(d.t * 6) % 2 === 0)).setPosition(d.x, d.y + Math.sin(w.time * 4 + d.id) * 3);
     }
     for (const [id, im] of this.dropSprites) if (!seenDrops.has(id)) { im.destroy(); this.dropSprites.delete(id); }
+    AU.setPowerHum(!this.menu && !this.paused && !this.over && w.drops.length > 0);
     // zombies — cull off-screen, cap fully animated sprites for phones
     const seen = new Set<number>();
     const view = this.cameras.main.worldView, margin = 90;
@@ -832,6 +840,7 @@ export class GameScene extends Phaser.Scene {
     const lv = this.level;
     for (const tr of lv.traps) {
       const c = trapCenter(tr);
+      if (tr.kind === 'turret') continue;
       const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(32, 32);
       (im as any)._trapF = tr.f;
     }
@@ -844,6 +853,24 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < lv.traps.length; i++) {
       const tr = lv.traps[i], st = w.traps[i]; if (tr.f !== pf) continue;
       const cells = trapCells(tr);
+      if (tr.kind === 'turret') {
+        const c = trapCenter(tr), sh = this.turretShots[i], live = !!(st && st.on);
+        const ang = sh ? Math.atan2(sh.y - c.y, sh.x - c.x) : (live ? t * 1.5 : -Math.PI / 2);
+        fx.fillStyle(0x1a1c1e, 0.9).fillCircle(c.x, c.y, 15);
+        fx.fillStyle(live ? 0x5a6a50 : 0x3a3f44, 1).fillCircle(c.x, c.y, 11);
+        fx.lineStyle(6, 0x22262a, 1).lineBetween(c.x, c.y, c.x + Math.cos(ang) * 20, c.y + Math.sin(ang) * 20);
+        fx.lineStyle(2, 0x8a9096, 1).lineBetween(c.x, c.y, c.x + Math.cos(ang) * 20, c.y + Math.sin(ang) * 20);
+        fx.fillStyle(live ? 0x9be26a : !w.power || (st && st.cd > 0) ? 0x7a3030 : 0xffd76a, 0.9).fillCircle(c.x, c.y, 3);
+        if (sh && t - sh.t < 0.06) { fx.lineStyle(2, 0xffe27a, 0.9).lineBetween(c.x + Math.cos(ang) * 20, c.y + Math.sin(ang) * 20, sh.x, sh.y); fx.fillStyle(0xfff2b0, 0.9).fillCircle(c.x + Math.cos(ang) * 22, c.y + Math.sin(ang) * 22, 5); }
+        continue;
+      }
+      if (st && st.on && tr.kind === 'fire') {
+        for (const [cx, cy] of cells) for (let k = 0; k < 4; k++) {
+          const fl = Math.sin(t * 23 + cx * 3 + k * 1.7), r = 9 + 5 * Math.abs(fl);
+          fx.fillStyle(k % 2 ? 0xff7a1a : 0xffc23a, 0.55 + 0.25 * fl).fillCircle(cx * C + 8 + k * 8, cy * C + C / 2 + fl * 6, r);
+        }
+        continue;
+      }
       if (st && st.on) {
         for (let k = 0; k < cells.length - 1; k++) {
           const a = cells[k], b = cells[k + 1];
@@ -931,8 +958,35 @@ export class GameScene extends Phaser.Scene {
     (this.textures.get(this.lightKey) as Phaser.Textures.CanvasTexture).refresh();
   }
 
+  groanNext: Record<string, number> = {};
+  /** Client-side, trigger-less sounds: idle groans per zombie type (min..max s apart, nearest zombie of that type)
+   *  and the ambience of the room the player is in. */
+  soundTick(pp: { x: number; y: number }, pf: number) {
+    const w = this.sim.world, now = w.time;
+    if (!this.menu && !this.paused && !this.over) {
+      for (const t of ['walker', 'brute', 'skitter', 'gremlin'] as const) {
+        const slot = 'zombie_groan_' + t;
+        let best: Zombie | null = null, bd = 1e9;
+        for (const z of w.zombies) { if (z.type !== t || z.f !== pf || z.hp <= 0 || z.dieT > 0) continue; const d = Math.hypot(z.x - pp.x, z.y - pp.y); if (d < bd) { bd = d; best = z; } }
+        if (!best) continue;
+        const f = AU.slotFreq(slot);
+        if (this.groanNext[slot] == null) this.groanNext[slot] = now + f.min * Math.random();
+        if (now >= this.groanNext[slot]) { AU.playSlot(slot, best, 0.8); this.groanNext[slot] = now + f.min + Math.random() * Math.max(0, f.max - f.min); }
+      }
+    }
+    let amb: string | null = null;
+    if (this.menu) amb = 'ambience_title_room';
+    else if (this.init0.mapId === 'keno') {
+      const cx = pp.x / C, cy = pp.y / C, rooms = KENO_ROOMS[pf] || [];
+      const r = rooms.find(q => cx >= q.r.x0 && cx <= q.r.x1 + 1 && cy >= q.r.y0 && cy <= q.r.y1 + 1);
+      if (r) amb = roomSlotId(pf, r.name);
+    }
+    AU.setAmbience(this.paused || this.over ? null : amb, now);
+  }
   /** Above the lighting: the reload ring (local player only) and arrows to the nearest off-screen zombies. */
   drawOverlayUI(me: Player, pp: { x: number; y: number }, pf: number) {
+    AU.setListener(pp.x, pp.y);
+    this.soundTick(pp, pf);
     const g = this.uig, cam = this.cameras.main, z = cam.zoom; g.clear();
     // reload ring: fills clockwise over the whole reload (Speedy Cola and per-shell reloads included)
     const rt = me.out || me.downed ? 0 : me.reloadT;
@@ -961,6 +1015,25 @@ export class GameScene extends Phaser.Scene {
       g.fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); g.strokeTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
       this.arrows.push({ x: ax, y: ay, a: ang, alpha });
     }
+    // power-up arrows: green-gold, with the token's mini icon; separate from (and not counted in) the 4 zombie arrows
+    this.powerArrows = [];
+    const used = new Set<number>();
+    for (const d of w.drops) {
+      if (d.f !== pf || (d.x >= v.x && d.x <= v.right && d.y >= v.y && d.y <= v.bottom)) continue;
+      used.add(d.id);
+      const ang = Math.atan2(d.y - cy, d.x - cx), c = Math.cos(ang), s = Math.sin(ang), mm = 34 / z;
+      const k = Math.min(Math.abs(c) > 1e-6 ? (v.width / 2 - mm) / Math.abs(c) : 1e9, Math.abs(s) > 1e-6 ? (v.height / 2 - mm) / Math.abs(s) : 1e9);
+      const ax = cx + c * k, ay = cy + s * k, size = 13 / z, pulse = 0.75 + 0.25 * Math.sin(w.time * 5);
+      g.fillStyle(0x8cff6a, pulse); g.lineStyle(2 / z, 0x1a3a10, 1);
+      const p1 = { x: ax + c * size * 1.9, y: ay + s * size * 1.9 }, p2 = { x: ax + c * size * 0.9 - s * size * 0.8, y: ay + s * size * 0.9 + c * size * 0.8 }, p3 = { x: ax + c * size * 0.9 + s * size * 0.8, y: ay + s * size * 0.9 - c * size * 0.8 };
+      g.fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); g.strokeTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+      g.fillStyle(0x1a2a14, 0.85).fillCircle(ax, ay, size * 1.05); g.lineStyle(2 / z, 0x8cff6a, pulse).strokeCircle(ax, ay, size * 1.05);
+      let ic = this.dropArrowImgs.get(d.id);
+      if (!ic) { ic = this.add.image(ax, ay, 'dropmini_' + d.type).setDepth(9.5); this.dropArrowImgs.set(d.id, ic); }
+      ic.setVisible(true).setPosition(ax, ay).setDisplaySize(size * 1.8, size * 1.8);
+      this.powerArrows.push({ x: ax, y: ay, type: d.type });
+    }
+    for (const [id, ic] of this.dropArrowImgs) if (!used.has(id)) { if (!w.drops.some(d => d.id === id)) { ic.destroy(); this.dropArrowImgs.delete(id); } else ic.setVisible(false); }
   }
   updateTouchSticks() {
     const show = this.input2.usingTouch && !this.paused && !this.over;

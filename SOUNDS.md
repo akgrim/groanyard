@@ -30,7 +30,7 @@ Every event has its own unique sample. Nothing is reused across different events
 | `sfx_zombie_groan_2` | `sfx_zombie_groan_2` | A walker or brute groan (variant 2) | ~800 ms | mono |
 | `sfx_zombie_groan_3` | `sfx_zombie_groan_3` | A walker or brute groan (variant 3) | ~850 ms | mono |
 | `sfx_zombie_groan_4` | `sfx_zombie_groan_4` | A walker or brute groan (variant 4) | ~900 ms | mono |
-| `sfx_zombie_tear` | `sfx_zombie_tear` | A zombie tears a window board | ~200 ms | mono |
+| `sfx_zombie_tear` | `sfx_zombie_tear` | Fallback only (before the recordings below decode) | ~200 ms | mono |
 | `sfx_zombie_attack` | `sfx_zombie_attack` | A zombie swipe hits or winds up | ~220 ms | mono |
 | `sfx_zombie_enter` | `sfx_zombie_enter` | A zombie climbs in through a window | ~300 ms | mono |
 | `sfx_dog_bark_1` | `sfx_dog_bark_1` | A dog barks (variant 1) | ~320 ms | mono |
@@ -172,3 +172,34 @@ The loader (`src/game/audio.ts`) reads `public/assets/sounds/manifest.json`, tri
 ## Online co-op (no new files)
 
 Online games reuse the same sounds. Each player hears every gunshot, hit and explosion, but only their own buy, deny, reload, perk and hurt sounds, so the shop noises of three teammates don't stack up.
+
+## Barrier tear recordings (batch F, Artur's own audio)
+
+Naming: `category_event_nn` in snake_case. New files follow it; the older `sfx_*` ids are unchanged so old maps keep working.
+
+| File | Plays when | Length | Format | Size |
+|---|---|---|---|---|
+| `public/audio/sfx/zombie_barrier_tear_01.m4a` | A zombie tears a board off a window / barrier | 1.31 s | mono AAC-LC 44.1 kHz, ~57 kbps, m4a (iOS-safe) | 9,379 B |
+| `public/audio/sfx/zombie_barrier_tear_02.m4a` | same, second take | 1.29 s | mono AAC-LC 44.1 kHz, ~57 kbps, m4a | 9,188 B |
+
+- Source: Artur's two recordings (originals 285,355 B and 304,434 B, 10.0 s stereo AAC ~230 kbps, kept outside the repo).
+  Leading/trailing silence trimmed (-45 dB), long internal gaps squeezed to 0.12 s, 40 ms tail fade, downmixed to mono.
+- Playback (`playTear` in src/game/audio.ts, helpers in src/game/spatial.ts): random take, never the same take three times
+  in a row; StereoPannerNode pan = dx / 520 px; gain = 1 - smoothstep(140 px, 1100 px, distance); skipped below 0.02;
+  at most 3 at once (the farthest is dropped). Decoded once and reused. Precached by the service worker.
+- Power-up shimmer: procedural (sine music-box notes, gain 0.035) while any power-up is on the map; no file.
+
+## Admin Sound settings (batch F)
+
+Sign in as **Admin** (built-in profile; only a salted PBKDF2 hash ships) and open Settings > Sound settings.
+Four tabs: General SFX, Zombie groans, Music & ambience, Gun sounds. Every slot has Play and Upload; each upload has Play,
+Replace, Delete; a slot has Reset (back to default) and there is Reset every slot. m4a / mp3 / ogg / wav only, 2 MB per
+SFX file, 8 MB per music file, 8 files per slot. A slot with several files picks one at random, at most one repeat in a row.
+Uploads are renamed `<slot>_<nn>.<ext>` and kept in **this browser's IndexedDB only** (database `gy-sounds`); to ship one
+for everyone, send the file so it can be committed under `public/audio/`.
+
+What plays for a slot: its upload, else the built-in sound(s), else the class / group default's upload
+(`gunclass_<class>_<fire|reload|empty>`, `zombie_groan_default`, `ambience_default`), else a procedural default made in code
+(gun-class shots, reload clicks, hammer click, per-type groans, a soft room bed). A default never overrides an upload or a
+built-in. "Set to all" on a default copies its uploads into every slot it covers.
+Idle groans (per zombie type) and ambience have min / max seconds between plays (ambience 0 to 0 = continuous loop).

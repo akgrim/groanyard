@@ -126,8 +126,14 @@ $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer 
 - [x] F-A: zombies never path through locked doors, never stay in locked rooms; stranded or long-stuck zombies respawn at a valid window (tests/zombie-reach.test.ts).
 - [x] F-A: windows keep a sill/frame at zero boards; zoom in 7 cells / normal 11 / out 15; brighter rooms + lamp lights; new marble (no more "missing texture" checker).
 - [x] F-A: wall buys snap to the nearest wall and hang on it as a plaque facing into the room (tests/wallbuy-wall.test.ts).
-- [ ] F-B: top HUD bar (health, round, points, weapon image swap, character portrait, ammo, perks).
-- [ ] F-C: true-scale 4-facing furniture, presets, denser rooms, interior walls + train loop, traps/turrets.
+- [x] F-B: top HUD bar (portrait spoof, health, round, points, tappable weapon image = swap, ammo, perks), phone portrait + landscape (tools/hud-shots.mjs).
+- [x] F-B: Kino wall prices (ammo half, PaP ammo 4500), MPL + Stakeout wall buys, Olympia damage x2 (base + PaP).
+- [x] F-B: visible staircase art (treads, rails, shading, UP/DOWN label) on every stair zone.
+- [x] F-B: power-up tokens (original art), quiet shimmer loop while one is out, off-screen power-up arrows with mini icons.
+- [x] F-B: Artur's barrier-tear recordings (trimmed mono AAC), positional + smoothstep falloff, 3-voice cap.
+- [x] F-B: Admin profile (hash only), admin Sound settings (4 sections, uploads in IndexedDB, class / group defaults, Set to all).
+- [x] F-B: empty mag = hammer click, then reload.
+- [x] F-C: true-scale 4-facing furniture, presets, denser rooms, interior walls + train loop (upper hall), traps (30 s electric, 45 s fire) and 2 turrets.
 
 ## Loop / credit guards
 

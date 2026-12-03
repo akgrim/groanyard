@@ -97,3 +97,14 @@ Twin-stick: left thumb walks, right thumb aims. Faint rings at the lower corners
 The main buttons form a triangle at the bottom centre: **USE** on top, **R** (reload) and **NADE** below it. The extras sit in a small arc beside them: **SWAP**, **RUN** (sprint toggle), **AUTO**, **CLING** and **CLAY**. There is no knife button: tap the right side, then quickly swipe, to knife in that direction.
 
 **Auto-shoot** is on by default. The game fires at the nearest zombie you can see inside a faint ring around you. The ring is full size when you stand still and shrinks while you walk (it eases between the two). Pointing the aim stick picks a target, still inside the ring and in sight. Turn it off from the title screen, the pause menu, or the AUTO button (phones) if you want to fire only by pushing the right stick past the middle (or clicking / holding Space on a computer).
+
+## Admin profile and sound settings
+
+A built-in profile **Admin** exists on every device (PIN given to Artur; only its salted hash is in the code). It is a
+client-side convenience, not real security. Signed in as Admin, Settings shows **Sound settings** (see SOUNDS.md).
+
+## Wall buys, traps and turrets (Keno der Toten)
+
+Wall-buy prices follow BO1 Kino der Toten: Olympia 500, M14 500, MP5K / PM63 / MPL 1000, AK-74u / M16 1200, Stakeout 1500;
+ammo half price, Pack-a-Lunch ammo 4500. Every wall buy hangs on a wall facing into the room. Traps need power:
+electric doorways (1000, 30 s cooldown), the alley fire trap (1000, 45 s cooldown), two auto-turrets (1500).

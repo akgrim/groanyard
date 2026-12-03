@@ -36,10 +36,10 @@ export function menuRoomMap(): GMap {
     paintSub: paint,
     props: [
       P('strap_chair', MENU_CHAIR.cx, MENU_CHAIR.cy, Math.PI, 1.1),
-      P('table', 6, 4.3, 0, 1.2),
-      P('papers', 5.6, 4.1), P('lamp', 2.4, 2.4, 0, 0.9),
+      P('table', 6, 3.8),
+      P('papers', 5.4, 3.7), P('lamp', 2.4, 2.4, 0, 0.9),
       P('locker', 11.5, 2.5, -Math.PI / 2), P('locker', 11.5, 3.3, -Math.PI / 2), P('locker', 11.5, 4.1, -Math.PI / 2),
-      P('chair', 6, 3.1, 0, 0.9),
+      P('chair', 6, 1.95),
       P('side_table', 2.5, 8.2), P('desk', 10.9, 8.45, Math.PI), P('computer', 10.9, 8.3, Math.PI),
       P('blood_pool', 9, 7.4, 0.6), P('crack', 4, 7, 0.4), P('grime', 9, 3, 0)
     ]

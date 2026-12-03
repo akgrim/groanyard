@@ -15,25 +15,22 @@
   <div id="game"></div>
 
   <div id="hud" class="hidden">
-    <canvas id="h-chalk" width="180" height="90" aria-label="Round"></canvas>
+    <div id="h-bar" role="status" aria-label="Status bar">
+      <div class="hb-sec hb-who"><canvas id="h-portrait" width="96" height="96" aria-label="Character"></canvas><div class="hb-col"><div id="h-cname">Dempsy</div><div id="h-hp"><div id="h-hpfill"></div></div></div></div>
+      <div class="hb-sec hb-round"><span class="hb-lbl">RND</span><canvas id="h-chalk" width="180" height="90" aria-label="Round"></canvas></div>
+      <div class="hb-sec hb-pts"><span class="hb-lbl">PTS</span><div id="h-points-wrap"><div id="h-points">500</div><div id="h-pops"></div></div></div>
+      <button id="h-wimg" class="hbtn hb-sec" aria-label="Swap weapon" title="Tap to swap weapon"><canvas id="h-wcanvas" width="128" height="64"></canvas><i id="h-wslot">1/1</i></button>
+      <div class="hb-sec hb-ammo"><div id="h-weap"><div id="h-wname">M1911</div><div id="h-ammo-row"><span id="h-ammo">8 / 80</span><span id="h-eq"></span></div></div></div>
+      <div class="hb-sec hb-perks"><div id="h-perks"></div></div>
+      <button id="h-pause" class="hbtn" aria-label="Pause">II</button>
+    </div>
     <div id="h-team" class="hidden"></div>
-    <div id="h-points-wrap">
-      <div id="h-points">500</div>
-      <div id="h-pops"></div>
-    </div>
-    <div id="h-weap">
-      <div id="h-wname">M1911</div>
-      <div id="h-ammo-row"><span id="h-ammo">8 / 80</span><span id="h-eq"></span></div>
-    </div>
-    <div id="h-perks"></div>
     <div id="h-fx"></div>
-    <div id="h-hp"><div id="h-hpfill"></div></div>
     <div id="h-vignette"></div>
     <div id="h-prompt" class="hidden"></div>
     <div id="h-voice" class="hidden"></div>
     <div id="h-banner" class="hidden"><div id="h-btext"></div><div id="h-bsub"></div></div>
     <div id="h-debug" class="hidden"></div>
-    <button id="h-pause" class="hbtn" aria-label="Pause">II</button>
     <button id="h-edit" class="hbtn hidden" aria-label="Back to editor">BACK</button>
     <button id="h-autoshoot" class="hbtn hidden" aria-label="Auto-shoot">AUTO</button>
   </div>
@@ -60,6 +57,14 @@
     </div>
   </div>
 
+  <div id="sound-admin" class="hidden" role="dialog" aria-label="Sound settings">
+    <div class="sa-head"><b>Sound settings</b> <span class="sa-tag">Admin</span><button id="sa-close" class="sa-x" aria-label="Close">Close</button></div>
+    <p class="sa-note">Uploads stay in this browser on this device only (IndexedDB). To ship a sound for everyone, send the file to be committed to the game.</p>
+    <div class="sa-tabs" role="tablist"></div>
+    <input id="sa-filter" type="search" placeholder="Filter slots..." />
+    <div id="sa-list"></div>
+    <div class="sa-foot"><button id="sa-resetall">Reset every slot to default</button><span id="sa-msg"></span></div>
+  </div>
   <div id="scr-title" class="screen menu-room">
     <div id="tv-wrap">
       <div id="tv-screen">
@@ -94,6 +99,7 @@
             <button id="t-gore">Gore: on</button>
             <button id="t-zoom">Zoom: in</button>
             <button id="t-voicemute">Voice chat: on</button>
+            <button id="t-soundadmin" class="hidden">Sound settings (Admin)</button>
           </div>
           <button class="tvback">Back</button>
         </div>

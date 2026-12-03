@@ -1,7 +1,8 @@
 /* Sign-in panel (username + PIN, random name, guest) and the High scores panel on the menu TV. */
 import { BUILTIN_MAPS } from '../sim';
 import { defaultKV } from '../account/store';
-import { Accounts, RemoteAccounts, UserRec } from '../account/accounts';
+import { Accounts, RemoteAccounts, UserRec, isAdminUser } from '../account/accounts';
+import { initSoundAdmin } from './soundAdmin';
 import { randomName, guestName } from '../account/names';
 import { Leaderboard, LocalBoard, RemoteBoard, ScoreEntry, SortKey } from '../account/leaderboard';
 import { onPanel, showPanel } from './menu';
@@ -23,6 +24,8 @@ export function guest(): string {
 }
 export const currentName = () => (user ? user.name : guest());
 export const isGuest = () => !user;
+export const isAdmin = () => isAdminUser(user);
+let syncAdmin: () => void = () => {};
 
 function remoteAccounts(base: string): RemoteAccounts {
   return {
@@ -66,7 +69,7 @@ async function signIn() {
 }
 function setUser(u: UserRec | null) {
   user = u ? { name: u.name, key: u.key, hash: u.hash } : null;
-  save('gy_user', user); syncWho();
+  save('gy_user', user); syncWho(); syncAdmin();
 }
 
 async function renderScores() {
@@ -98,6 +101,7 @@ export function initAccountUI() {
   user = load<Session>('gy_user');
   loadConfig();
   syncWho();
+  syncAdmin = initSoundAdmin(isAdmin);
   const sel = $('hs-map') as HTMLSelectElement; sel.textContent = '';
   for (const m of BUILTIN_MAPS) { const o = document.createElement('option'); o.value = m.id; o.textContent = m.make().name; sel.appendChild(o); }
   sel.onchange = renderScores; ($('hs-sort') as HTMLSelectElement).onchange = renderScores;

@@ -24,6 +24,8 @@ export interface WeaponSlot { id: string; up: boolean; mag: number; res: number;
 export interface Player {
   id: number; name: string; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; lastHurt: number; inv: number;
+  /** the hammer clicked on an empty mag: reload as soon as the click is done */
+  clickReload?: boolean;
   downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
   weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; prevFire: number; burstLeft: number; perks: Record<string, number>;
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
@@ -51,7 +53,7 @@ export interface Mine {
 }
 export interface Bullet { id: number; owner: number; x: number; y: number; f: number; vx: number; vy: number; dmg: number; pierce: number; splash: number; life: number; hits: number[]; up: boolean }
 export interface Drop { id: number; type: string; x: number; y: number; f: number; t: number }
-export interface SimEvent { type: string; x?: number; y?: number; f?: number; a?: number; s?: string; p?: number }
+export interface SimEvent { type: string; x?: number; y?: number; f?: number; a?: number; b?: number; s?: string; p?: number }
 
 export interface World {
   version: 1; seed: number; rng: number; tick: number; time: number; mode: 'play' | 'over';
@@ -69,7 +71,7 @@ export interface World {
   feels: { id: number; x: number; y: number; f: number; on: boolean; hold: number }[];
   feelDone: boolean;
   papThreatT: number;
-  traps: { on: boolean; t: number; cd: number; hit: number }[];
+  traps: { on: boolean; t: number; cd: number; hit: number; fire?: number }[];
   gases: { x: number; y: number; f: number; t: number; r: number }[];
   lastDrop: string;
   boxMoved: boolean;

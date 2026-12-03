@@ -34,6 +34,7 @@ export async function makeFloorCanvases(lv: Level, extra: (string | null)[] = []
     else drawPlaceholder(x, lv, F.idx, s);
     await stampPaint(x, lv, F.idx, s);
     if (!img) drawWalls(x, lv, F.idx, s);
+    drawStairArt(x, lv, F.idx, s);
     out.push(c);
   }
   return out;
@@ -69,9 +70,9 @@ function drawPlaceholder(x: CanvasRenderingContext2D, lv: Level, fi: number, s: 
     else { x.fillStyle = (cx + cy) & 1 ? (upper ? '#5a4a36' : '#4d453c') : (upper ? '#54452f' : '#48413a'); x.fillRect(X, Y, k + 1, k + 1); }
     if (v === CODE.stairs) { x.fillStyle = '#7a6a3a'; for (let j = 0; j < 4; j++) x.fillRect(X + 2 * s, Y + (j * 10 + 2) * s, k - 4 * s, 5 * s); }
   }
-  // stair arrows show which way is "up"
+  // stair arrows: drawn by drawStairArt over the paint now
   for (const sd of lv.stairs) {
-    if (sd.f !== fi && sd.to !== fi) continue;
+    if (true) continue;
     const cx = (sd.x + sd.w / 2) * k, cy = (sd.y + sd.h / 2) * k, v = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[sd.dir]!;
     x.strokeStyle = '#ffe27a'; x.lineWidth = 4 * s; x.beginPath();
     x.moveTo(cx - v[0] * k * 0.8, cy - v[1] * k * 0.8); x.lineTo(cx + v[0] * k * 0.8, cy + v[1] * k * 0.8);
@@ -214,5 +215,62 @@ function drawWalls(x: CanvasRenderingContext2D, lv: Level, fi: number, s: number
     if (w) { x.moveTo(X + 0.5, Y); x.lineTo(X + 0.5, Y + k); }
     if (ea) { x.moveTo(X + k - 0.5, Y); x.lineTo(X + k - 0.5, Y + k); }
     x.stroke(); x.lineWidth = 1;
+  }
+}
+
+/** A real staircase over every stair zone: treads that get lighter toward the top, risers, side rails with posts,
+ *  a direction arrow and a label naming where it goes, so a level change never looks like a glitch. */
+export function drawStairArt(x: CanvasRenderingContext2D, lv: Level, fi: number, s: number) {
+  const k = C * s;
+  for (const sd of lv.stairs) {
+    if (sd.f !== fi && sd.to !== fi) continue;
+    // the same zone is usually listed by both floors: draw this floor's own entry only
+    if (sd.f !== fi && lv.stairs.some(o => o !== sd && o.f === fi && o.x === sd.x && o.y === sd.y)) continue;
+    const otherIdx = sd.f === fi ? sd.to : sd.f, up = otherIdx > fi, towardDir = sd.f === fi;
+    const v = ({ n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] } as Record<string, number[]>)[sd.dir] || [0, -1];
+    const X = sd.x * k, Y = sd.y * k, W = sd.w * k, H = sd.h * k, vert = v[1] !== 0;
+    const len = vert ? H : W, n = Math.max(6, Math.round(len / (8 * s)));
+    x.save();
+    x.fillStyle = '#1a140e'; x.fillRect(X, Y, W, H);
+    for (let i = 0; i < n; i++) {
+      // i = 0 is the bottom step (the end you walk in from on the lower floor)
+      const t = i / (n - 1), lit = sd.to > sd.f ? t : 1 - t, sh = Math.round(60 + 120 * lit);
+      const col = `rgb(${sh + 20},${sh},${Math.round(sh * 0.7)})`;
+      const a = (i / n) * len, b = ((i + 1) / n) * len;
+      let rx: number, ry: number, rw: number, rh: number;
+      if (vert) { const y0 = v[1] < 0 ? Y + H - b : Y + a; rx = X; ry = y0; rw = W; rh = b - a; }
+      else { const x0 = v[0] < 0 ? X + W - b : X + a; rx = x0; ry = Y; rw = b - a; rh = H; }
+      x.fillStyle = col; x.fillRect(rx, ry, rw, rh);
+      // riser shadow on the downhill edge of each tread, nosing highlight on the uphill edge
+      x.fillStyle = 'rgba(0,0,0,0.45)';
+      if (vert) x.fillRect(rx, v[1] < 0 ? ry + rh - 2 * s : ry, rw, 2 * s); else x.fillRect(v[0] < 0 ? rx + rw - 2 * s : rx, ry, 2 * s, rh);
+      x.fillStyle = 'rgba(255,240,200,0.35)';
+      if (vert) x.fillRect(rx, v[1] < 0 ? ry : ry + rh - 1.5 * s, rw, 1.5 * s); else x.fillRect(v[0] < 0 ? rx : rx + rw - 1.5 * s, ry, 1.5 * s, rh);
+      void lit;
+    }
+    // rails along both long sides, with posts
+    x.fillStyle = '#3a2614'; x.strokeStyle = '#c9a44a'; x.lineWidth = 3 * s;
+    const rails = vert ? [[X + 3 * s, Y, X + 3 * s, Y + H], [X + W - 3 * s, Y, X + W - 3 * s, Y + H]] : [[X, Y + 3 * s, X + W, Y + 3 * s], [X, Y + H - 3 * s, X + W, Y + H - 3 * s]];
+    for (const [a0, b0, a1, b1] of rails) {
+      x.strokeStyle = 'rgba(0,0,0,0.6)'; x.lineWidth = 6 * s; x.beginPath(); x.moveTo(a0 + 2 * s, b0 + 2 * s); x.lineTo(a1 + 2 * s, b1 + 2 * s); x.stroke();
+      x.strokeStyle = '#c9a44a'; x.lineWidth = 4 * s; x.beginPath(); x.moveTo(a0, b0); x.lineTo(a1, b1); x.stroke();
+      for (let q = 0; q <= 4; q++) { const px = a0 + (a1 - a0) * q / 4, py = b0 + (b1 - b0) * q / 4; x.fillStyle = '#8a6a2a'; x.beginPath(); x.arc(px, py, 3.5 * s, 0, Math.PI * 2); x.fill(); }
+    }
+    // arrow + label
+    const cx = X + W / 2, cy = Y + H / 2, d = towardDir ? 1 : -1, L = Math.min(len * 0.32, k * 1.1);
+    const ex = cx + v[0] * L * d, ey = cy + v[1] * L * d, bx = cx - v[0] * L * d, by = cy - v[1] * L * d;
+    x.strokeStyle = 'rgba(0,0,0,0.7)'; x.lineWidth = 8 * s; x.lineCap = 'round';
+    const arrow = () => { x.beginPath(); x.moveTo(bx, by); x.lineTo(ex, ey); x.moveTo(ex, ey); x.lineTo(ex - v[0] * d * 12 * s - v[1] * 10 * s, ey - v[1] * d * 12 * s + v[0] * 10 * s); x.moveTo(ex, ey); x.lineTo(ex - v[0] * d * 12 * s + v[1] * 10 * s, ey - v[1] * d * 12 * s - v[0] * 10 * s); x.stroke(); };
+    arrow(); x.strokeStyle = '#ffe27a'; x.lineWidth = 4 * s; arrow();
+    const other = lv.floors[otherIdx]?.name || '';
+    x.font = `bold ${Math.round(11 * s)}px system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const label = (up ? 'UP' : 'DOWN') + (other ? ' \u2192 ' + other : '');
+    const ty = vert ? cy : Y - 9 * s, tx = vert ? cx : cx;
+    const tw = x.measureText(label).width + 10 * s;
+    const lyy = vert ? (Y + H + 10 * s) : ty;
+    x.fillStyle = 'rgba(0,0,0,0.7)'; x.fillRect(tx - tw / 2, lyy - 8 * s, tw, 16 * s);
+    x.fillStyle = '#ffe27a'; x.fillText(label, tx, lyy);
+    void ty;
+    x.restore();
   }
 }

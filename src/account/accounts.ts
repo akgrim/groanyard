@@ -25,6 +25,10 @@ export async function hashPin(pin: string, saltHex: string, rounds = PIN_ROUNDS)
 }
 export function newSalt() { const a = new Uint8Array(16); globalThis.crypto.getRandomValues(a); return hex(a); }
 
+/** Built-in Admin profile (client-side only, not real security): only the salted PBKDF2 hash ships, never the PIN. */
+export const ADMIN_REC: UserRec = { name: 'Admin', key: 'admin', salt: 'a9df63ef2df031a978d36ec029ba2cb3', hash: 'cb7e3569e4fec98046abbb37c1ce898cf0f46c82b6358f8a09bffdf82b137698', created: 0 };
+export const isAdminUser = (u: { key?: string; name?: string } | null | undefined) => !!u && (u.key === ADMIN_REC.key || nameKey(u.name || '') === ADMIN_REC.key);
+
 export class Accounts {
   private fails = new Map<string, { n: number; until: number }>();
   constructor(private kv: KV, private remote: RemoteAccounts | null = null, private now = () => Date.now()) {}
@@ -36,6 +40,12 @@ export class Accounts {
     const key = nameKey(name);
     const f = this.fails.get(key);
     if (f && f.until > this.now()) return { ok: false, why: `Too many wrong PINs. Try again in ${Math.ceil((f.until - this.now()) / 1000)} s.` };
+    if (key === ADMIN_REC.key) {
+      // permanent built-in profile: cannot be created, claimed or overwritten, checked against the shipped hash
+      if (await hashPin(pin, ADMIN_REC.salt) === ADMIN_REC.hash) { this.fails.delete(key); return { ok: true, created: false, user: { ...ADMIN_REC } }; }
+      const n = (f?.n || 0) + 1; this.fails.set(key, { n, until: n >= 5 ? this.now() + 30000 * (n - 4) : 0 });
+      return { ok: false, why: 'That name is taken, or the PIN is wrong.' };
+    }
     let rec = await this.kv.get<UserRec>('users', key);
     let created = false;
     if (!rec && this.remote) {

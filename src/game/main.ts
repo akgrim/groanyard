@@ -105,7 +105,7 @@ const game = new Phaser.Game({
 
 async function boot() {
   manifest = await fetchManifest();
-  AU.loadSounds().catch(() => {});
+  AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {});
   game.scene.add('boot', BootScene, true);
   game.scene.add('game', GameScene, false);
 }
@@ -184,6 +184,7 @@ $('t-file').addEventListener('change', async e => {
   try { const map = parseMap(await file.text()); start(map, 'custom'); } catch (err) { fail((err as Error).message || 'That is not a Groanyard map file.'); }
 });
 $('h-pause').onclick = () => { const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over) sc.setPaused(true); };
+$('h-wimg').addEventListener('pointerdown', e => { e.stopPropagation(); const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over && !sc.menu && (sc as any).input2) (sc as any).input2.latch.swap = true; });
 $('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameScene; show(null); sc.setPaused(false); };
 $('p-quit').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };

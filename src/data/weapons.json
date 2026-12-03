@@ -378,7 +378,8 @@
         "mag": 40,
         "reserve": 200
       },
-      "reloadEmpty": 3.0
+      "reloadEmpty": 3.0,
+      "cost": 1000
     },
     "pm63": {
       "name": "PM63",
@@ -404,7 +405,8 @@
         "reload": 3.0,
         "reloadEmpty": 3.4
       },
-      "reloadEmpty": 2.85
+      "reloadEmpty": 2.85,
+      "cost": 1000
     },
     "spectre": {
       "name": "Spectre",
@@ -457,7 +459,7 @@
     "olympia": {
       "name": "Olympia",
       "up": "Olympia Mk II",
-      "dmg": 25,
+      "dmg": 50,
       "rate": 1.4,
       "mag": 2,
       "reserve": 38,
@@ -468,13 +470,13 @@
       "pellets": 8,
       "life": 0.3,
       "snd": "shotgun",
-      "cost": 1200,
+      "cost": 500,
       "mode": "semi",
       "move": 0.96,
       "weight": 7,
       "head": 1.2,
       "upStats": {
-        "dmg": 40,
+        "dmg": 80,
         "mag": 2,
         "reserve": 60,
         "reload": 2.0,
@@ -511,7 +513,8 @@
       },
       "reloadPerShell": 0.567,
       "reloadShells": 1,
-      "reloadEmpty": 3.4019999999999997
+      "reloadEmpty": 3.4019999999999997,
+      "cost": 1500
     },
     "spas12": {
       "name": "SPAS-12",

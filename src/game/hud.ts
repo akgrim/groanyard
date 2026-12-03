@@ -2,6 +2,27 @@
 import { Sim, Prompt, POWERS, PERKS, WEAPONS, upgradedDef } from '../sim';
 import { Input } from './input';
 import { isTalking, talkVersion } from './voiceUI';
+import { drawPortrait, crewFor } from './portrait';
+import { drawPowerIcon } from './powerIcons';
+const iconUrls: Record<string, string> = {};
+const puIcon = (id: string) => { if (!iconUrls[id]) { const c = document.createElement('canvas'); c.width = c.height = 48; drawPowerIcon(c.getContext('2d')!, id, 48, false); iconUrls[id] = c.toDataURL(); } return `<img class="pu-ic" src="${iconUrls[id]}" alt="">`; };
+import { drawGunSilhouette, gunClass } from './gunArt';
+
+const gunImgs: Record<string, HTMLImageElement> = {};
+/** Draws the equipped gun into the HUD weapon slot: its sprite when it has one, otherwise a class silhouette. */
+export function drawWeaponSlot(c: HTMLCanvasElement, id: string, def: any, up: boolean, redraw: () => void) {
+  const x = c.getContext('2d'); if (!x) return;
+  x.clearRect(0, 0, c.width, c.height);
+  const src = def && typeof def.sprite === 'string' ? def.sprite : '';
+  if (src) {
+    let im = gunImgs[src];
+    if (!im) { im = gunImgs[src] = new Image(); im.onload = redraw; im.src = src; }
+    if (im.complete && im.naturalWidth) { const s = Math.min(c.width / im.naturalWidth, c.height / im.naturalHeight) * 0.95, w = im.naturalWidth * s, h = im.naturalHeight * s; x.drawImage(im, (c.width - w) / 2, (c.height - h) / 2, w, h); }
+  } else {
+    x.save(); x.scale(c.width / 48, c.height / 24); drawGunSilhouette(x, gunClass(id, def)); x.restore();
+  }
+  if (up) { x.strokeStyle = '#c58bff'; x.lineWidth = 3; x.strokeRect(1.5, 1.5, c.width - 3, c.height - 3); }
+}
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -60,6 +81,7 @@ function drawChalk(n: number) {
 }
 
 export class Hud {
+  imgTick = 0;
   cache: Record<string, string> = {}; bannerT: any = null; lastRound = -1;
   pops: { el: HTMLDivElement; t: number }[] = [];
   show(touch: boolean) { $('hud').classList.remove('hidden'); $('touch').classList.toggle('hidden', !touch); }
@@ -108,6 +130,15 @@ export class Hud {
       if (chalk) { chalk.classList.remove('pop'); void (chalk as HTMLElement).offsetWidth; chalk.classList.add('pop'); }
     }
     this.set('h-points', p.points.toLocaleString());
+    // top bar: portrait (re-drawn when hurt changes in steps), name, weapon image + slot
+    const hurtStep = p.downed ? 1 : Math.round(Math.max(0, 1 - p.hp / p.maxhp) * 4) / 4;
+    const pk = me + ':' + hurtStep;
+    if (this.cache.portrait !== pk) { this.cache.portrait = pk; const pc = document.getElementById('h-portrait') as HTMLCanvasElement | null; if (pc) drawPortrait(pc, me, hurtStep * 0.5); }
+    this.set('h-cname', p.name && room ? p.name : crewFor(me).name);
+    const wk = ws.id + (ws.up ? '+' : '') + ':' + this.imgTick;
+    if (this.cache.wimg !== wk) { this.cache.wimg = wk; const wc = document.getElementById('h-wcanvas') as HTMLCanvasElement | null; if (wc) drawWeaponSlot(wc, ws.id, base, !!ws.up, () => { this.imgTick++; }); }
+    this.set('h-wslot', p.weapons.length > 1 ? (p.cur + 1) + '/' + p.weapons.length : '');
+    const wb = document.getElementById('h-wimg'); if (wb) wb.classList.toggle('one', p.weapons.length < 2);
     const hpPct = Math.max(0, Math.min(100, p.hp / p.maxhp * 100)).toFixed(0);
     if (this.cache.hp !== hpPct) { this.cache.hp = hpPct; ($('h-hpfill') as HTMLElement).style.width = hpPct + '%'; }
     const vig = document.getElementById('h-vignette') as HTMLElement | null;
@@ -125,9 +156,9 @@ export class Hud {
     const feels = w.feels && w.feels.length ? `<span class="eq-feels">${w.feelDone ? 'Film Feels done' : 'Film Feels ' + found + '/' + w.feels.length}</span>` : '';
     this.set('h-eq', `<span class="eq-nade">${nadeIcons}</span>${cling}${clay}${cook}${feels}`, true);
     const fx: string[] = [];
-    if (w.fx.twice > 0) fx.push(`<span class="pwr p-twice">2X <small>${Math.ceil(w.fx.twice)}</small></span>`);
-    if (w.fx.onetap > 0) fx.push(`<span class="pwr p-ik">IK <small>${Math.ceil(w.fx.onetap)}</small></span>`);
-    if (w.fx.firesale > 0) fx.push(`<span class="pwr p-sale">$ <small>${Math.ceil(w.fx.firesale)}</small></span>`);
+    if (w.fx.twice > 0) fx.push(`<span class="pwr p-twice">${puIcon('twicenice')}2X <small>${Math.ceil(w.fx.twice)}</small></span>`);
+    if (w.fx.onetap > 0) fx.push(`<span class="pwr p-ik">${puIcon('onetap')}IK <small>${Math.ceil(w.fx.onetap)}</small></span>`);
+    if (w.fx.firesale > 0) fx.push(`<span class="pwr p-sale">${puIcon('firesale')}$ <small>${Math.ceil(w.fx.firesale)}</small></span>`);
     if (!w.power && sim.level.hasPower) fx.push('<span class="pwr p-off">POWER OFF</span>');
     this.set('h-fx', fx.join(''), true);
     this.set('h-perks', Object.keys(p.perks).map(k => {

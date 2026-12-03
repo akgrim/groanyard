@@ -1,32 +1,13 @@
 /* Custom gun PNGs and generated held-weapon silhouettes, sized by class. */
 import Phaser from 'phaser';
 import { WeaponDef } from '../sim';
-import { GUN_GROUPS } from '../sim/weapons';
 
 export const gunTexKey = (id: string) => 'gun:' + id;
 export const holdTexKey = (id: string, hasSprite: boolean, cls: GunClass) => hasSprite ? gunTexKey(id) : 'gunhold:' + cls;
 
-export type GunClass = 'pistol' | 'smg' | 'rifle' | 'shotgun' | 'lmg' | 'sniper' | 'launcher' | 'wonder' | 'special';
-
-const GROUP_CLASS: Record<string, GunClass> = {
-  Pistols: 'pistol', Rifles: 'rifle', SMGs: 'smg', Shotguns: 'shotgun',
-  'Machine guns': 'lmg', 'Rifles, long': 'sniper', Special: 'special', 'Wonder weapons': 'wonder'
-};
-
-export function gunClass(id: string, def?: WeaponDef | null): GunClass {
-  if (id === 'china_lake' || id === 'm72_law') return 'launcher';
-  for (const g of GUN_GROUPS) if (g.ids.includes(id) && GROUP_CLASS[g.title]) return GROUP_CLASS[g.title];
-  const snd = def?.snd;
-  if (snd === 'pistol') return 'pistol';
-  if (snd === 'smg') return 'smg';
-  if (snd === 'shotgun') return 'shotgun';
-  if (snd === 'lmg') return 'lmg';
-  if (snd === 'boom') return 'launcher';
-  if (snd === 'zap') return 'wonder';
-  if (snd === 'rifle') return 'rifle';
-  if ((def?.pellets || 1) > 1) return 'shotgun';
-  return 'rifle';
-}
+import { GunClass, gunClass } from './gunClass';
+export type { GunClass } from './gunClass';
+export { gunClass } from './gunClass';
 
 export interface HeldLayout {
   hands: 1 | 2; w: number; h: number; hold: number; side: number; barrel: number; recoil: number;

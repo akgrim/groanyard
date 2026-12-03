@@ -92,8 +92,25 @@ add(D('strap_chair', 'Strap chair', 'furniture', 22, 24, 'none', 0x4a3020, next(
 add(D('locker', 'Locker', 'furniture', 30, 26, 'solid', 0x4a5a50, next()));
 add(D('computer', 'Computer terminal', 'appliance', 54, 34, 'solid', 0xb8b098, next()));
 
+add(D('armchair', 'Armchair', 'furniture', 40, 40, 'low', 0x5a2a2a, next()));
+add(D('coffee_table', 'Coffee table', 'furniture', 80, 40, 'low', 0x5a3a22, next()));
+add(D('bar_stool', 'Bar stool', 'furniture', 22, 22, 'low', 0x6a4a2a, next()));
+
+/** True scale (batch F): one map cell (40 px) is about one chair. Tables are 5x3 cells, couches 3x1, carpets 7x5,
+ *  bookcases 2 cells wide. w runs along the front of faced items, h is their depth. */
+export const TRUE_SCALE: Record<string, [number, number]> = {
+  chair: [34, 34], strap_chair: [36, 38], armchair: [40, 40], couch: [120, 40], table: [200, 120], dining_table: [200, 120],
+  coffee_table: [80, 40], side_table: [30, 30], desk: [80, 40], computer: [54, 34], bookcase: [80, 26], shelf: [40, 22],
+  cabinet: [40, 24], locker: [30, 26], counter: [160, 36], bar_stool: [22, 22], piano: [80, 56], seats: [160, 34],
+  ticket_booth: [80, 80], stanchion: [80, 10], vanity: [80, 30], costume_rack: [100, 26], mannequin: [22, 22],
+  projector: [60, 40], reel_cans: [26, 26], crate_wood: [38, 38], barrel: [30, 30], sandbag: [80, 26], car: [80, 180],
+  wreck: [80, 160], fence: [120, 10], tree: [60, 60], fridge: [36, 32], bed: [80, 120], carpet: [280, 200], rug: [200, 120],
+  palm: [30, 30], easel: [30, 20], lamp: [20, 20]
+};
+for (const [id, [w, h]] of Object.entries(TRUE_SCALE)) if (PROP_DEFS[id]) { PROP_DEFS[id].w = w; PROP_DEFS[id].h = h; }
+
 /** Furniture with a front, and how tall things stand. */
-const FACED = ['table', 'chair', 'couch', 'bed', 'desk', 'shelf', 'bookcase', 'cabinet', 'counter', 'piano', 'seats', 'ticket_booth', 'vanity',
+const FACED = ['armchair', 'coffee_table', 'table', 'chair', 'couch', 'bed', 'desk', 'shelf', 'bookcase', 'cabinet', 'counter', 'piano', 'seats', 'ticket_booth', 'vanity',
   'costume_rack', 'projector', 'dining_table', 'easel', 'strap_chair', 'locker', 'computer', 'fridge', 'car', 'wreck', 'sandbag', 'fence', 'stanchion'];
 const HEIGHT: Record<string, number> = { bookcase: 1, shelf: 0.9, locker: 1, cabinet: 0.8, fridge: 0.9, costume_rack: 0.8, vanity: 0.7, ticket_booth: 1, mannequin: 0.9,
   piano: 0.55, counter: 0.5, computer: 0.55, projector: 0.5, couch: 0.4, chair: 0.45, strap_chair: 0.45, seats: 0.45, table: 0.35, dining_table: 0.35, desk: 0.35,

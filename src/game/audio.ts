@@ -1,3 +1,6 @@
+import { spatialGain, spatialPan, pickVariant, voiceToDrop, SPATIAL_MIN_GAIN } from './spatial';
+import { SLOT_OF_LEGACY, SLOT_BY_ID, clampFreq, Freq, resolveSound } from './soundSlots';
+import { allSounds } from './soundStore';
 /* Sound loader and playback. Prefers OGG, falls back to MP3, then a tiny live blip
    if a file is missing. Every event ID maps to its own unique sample — nothing is reused. */
 let ctx: AudioContext | null = null, master: GainNode | null = null, muted = false;
@@ -58,6 +61,8 @@ function blip(freq: number, dur: number, type: OscillatorType = 'square', vol = 
 
 function playBuf(id: string, vol = 1) {
   if (!ctx || !master || muted) return false;
+  const slot = SLOT_OF_LEGACY.get(id);
+  if (slot && customBufs.get(slot)?.length) return !!playSlotBuf(slot, vol);
   const b = buffers.get(id); if (!b) return false;
   const s = ctx.createBufferSource(), g = ctx.createGain();
   g.gain.value = vol;
@@ -88,8 +93,8 @@ export function play(name: string, arg?: string) {
   initAudio();
   let id = name;
   switch (name) {
-    case 'shot': id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
-    case 'reload': id = reloadId(arg) || 'sfx_gun_m1911_reload'; break;
+    case 'shot': if (arg && SLOT_BY_ID.has('gun_' + arg + '_fire') && playSlot('gun_' + arg + '_fire')) return; id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
+    case 'reload': if (arg && SLOT_BY_ID.has('gun_' + arg + '_reload') && playSlot('gun_' + arg + '_reload')) return; id = reloadId(arg) || 'sfx_gun_m1911_reload'; break;
     case 'hit': id = arg === 'head' ? 'sfx_zombie_hit_head' : 'sfx_zombie_hit'; break;
     case 'kill': id = arg === 'head' ? 'sfx_zombie_kill_head' : 'sfx_zombie_kill'; break;
     case 'impact': id = 'sfx_bullet_impact_wall'; break;
@@ -180,3 +185,161 @@ export function playEggSong(src: string | undefined, volume = 0.6) {
   }
   play('eggSong');
 }
+
+/* A quiet music-box shimmer while a power-up waits on the map (procedural, original). */
+let humTimer: any = null, humStep = 0;
+const HUM_NOTES = [784, 988, 1175, 988, 1319, 1175, 988, 880];
+export function setPowerHum(on: boolean) {
+  if (on && !humTimer) {
+    humStep = 0;
+    humTimer = setInterval(() => {
+      if (!ctx || !master || muted) return;
+      const f = HUM_NOTES[humStep++ % HUM_NOTES.length], t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.035, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.55);
+    }, 260);
+  } else if (!on && humTimer) { clearInterval(humTimer); humTimer = null; }
+}
+export function isPowerHumOn() { return !!humTimer; }
+
+/* Zombie barrier tear: Artur's own two recordings (public/audio/sfx/zombie_barrier_tear_01/02.m4a, trimmed mono AAC).
+   Decoded once; positional (StereoPanner + smoothstep distance gain); at most 3 at once, farthest dropped. */
+const tearBufs: AudioBuffer[] = []; let tearLoading = false; const tearLast: number[] = [];
+const tearVoices: { src: AudioBufferSourceNode; d: number }[] = [];
+export const TEAR_FILES = ['zombie_barrier_tear_01', 'zombie_barrier_tear_02'];
+export async function loadTearSounds() {
+  if (tearLoading || !ctx) return; tearLoading = true;
+  const root = ((import.meta as any).env?.BASE_URL || './') + 'audio/sfx/';
+  const bufs = await Promise.all(TEAR_FILES.map(f => fetchBuf(root + f + '.m4a')));
+  for (const b of bufs) if (b) tearBufs.push(b);
+}
+let listenerX = 0, listenerY = 0;
+export function setListener(x: number, y: number) { listenerX = x; listenerY = y; }
+export let lastTear: { file: string; gain: number; pan: number } | null = null;
+/** Returns false when skipped (inaudible, limited, or no buffers). */
+export function playTear(x: number, y: number): boolean {
+  if (!ctx || !master || muted) return false;
+  if (hasCustom('zombie_barrier_tear')) { const dx = x - listenerX, d = Math.hypot(dx, y - listenerY), g = spatialGain(d); return g >= SPATIAL_MIN_GAIN && !!playSlotBuf('zombie_barrier_tear', g * 0.9, spatialPan(dx)); }
+  if (!tearBufs.length) { if (!tearLoading) loadTearSounds(); play('tear'); return false; }
+  const dx = x - listenerX, dy = y - listenerY, d = Math.hypot(dx, dy), gain = spatialGain(d);
+  if (gain < SPATIAL_MIN_GAIN) return false;
+  const drop = voiceToDrop(tearVoices.map(v => v.d), d);
+  if (drop === -1) return false;
+  if (drop != null) { const v = tearVoices.splice(drop, 1)[0]; try { v.src.stop(); } catch { /* already done */ } }
+  const i = pickVariant(tearBufs.length, tearLast); tearLast.push(i); if (tearLast.length > 4) tearLast.shift();
+  const src = ctx.createBufferSource(), g = ctx.createGain(), pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+  src.buffer = tearBufs[i]; g.gain.value = gain * 0.9;
+  if (pan) { pan.pan.value = spatialPan(dx); src.connect(g); g.connect(pan); pan.connect(master); } else { src.connect(g); g.connect(master); }
+  const voice = { src, d }; tearVoices.push(voice);
+  src.onended = () => { const k = tearVoices.indexOf(voice); if (k >= 0) tearVoices.splice(k, 1); };
+  src.start();
+  lastTear = { file: TEAR_FILES[i], gain, pan: spatialPan(dx) };
+  return true;
+}
+
+/* ---------- Admin sound slots: uploads (IndexedDB, this device only) override the shipped sounds ---------- */
+const customBufs = new Map<string, { id: string; buf: AudioBuffer }[]>();
+const slotHist = new Map<string, number[]>();
+export async function reloadCustomSounds() {
+  initAudio(); customBufs.clear();
+  if (!ctx) return;
+  for (const f of await allSounds()) {
+    const b = await decode(f.data); if (!b) continue;
+    if (!customBufs.has(f.slot)) customBufs.set(f.slot, []);
+    customBufs.get(f.slot)!.push({ id: f.id, buf: b });
+  }
+}
+export const hasCustom = (slot: string) => !!customBufs.get(slot)?.length;
+export const customCount = (slot: string) => customBufs.get(slot)?.length || 0;
+/** Random take from a slot's uploads, at most one repeat in a row. */
+function pickSlot(slot: string, n: number) { const h = slotHist.get(slot) || []; const i = pickVariant(n, h); h.push(i); if (h.length > 4) h.shift(); slotHist.set(slot, h); return i; }
+function route(src: AudioNode, gain: number, pan?: number) {
+  const g = ctx!.createGain(); g.gain.value = gain; src.connect(g);
+  if (pan != null && typeof (ctx as any).createStereoPanner === "function") { const p = ctx!.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(master!); } else g.connect(master!);
+}
+function playSlotBuf(slot: string, vol = 1, pan?: number, loop = false): AudioBufferSourceNode | null {
+  if (!ctx || !master || muted) return null;
+  const list = customBufs.get(slot); if (!list?.length) return null;
+  const s = ctx.createBufferSource(); s.buffer = list[pickSlot(slot, list.length)].buf; s.loop = loop; route(s, vol, pan); s.start(); return s;
+}
+/** Play a slot: upload, else built-in, else class / group default upload, else procedural. Optional position. */
+export function playSlot(slot: string, at?: { x: number; y: number }, vol = 1): boolean {
+  if (!ctx || !master || muted) return false;
+  let gain = vol, pan: number | undefined;
+  if (at) { const dx = at.x - listenerX, d = Math.hypot(dx, at.y - listenerY); gain *= spatialGain(d); if (gain < SPATIAL_MIN_GAIN) return false; pan = spatialPan(dx); }
+  const r = resolveSound(slot, hasCustom, id => buffers.has(id));
+  if (r.from === 'upload' || r.from === 'class') return !!playSlotBuf(r.slot, gain, pan);
+  if (r.from === 'builtin') { const s = ctx.createBufferSource(); s.buffer = buffers.get(r.ids[pickSlot(slot, r.ids.length)])!; route(s, gain, pan); s.start(); return true; }
+  if (r.from === 'procedural') return procSound(r.proc, gain, pan);
+  return false;
+}
+/* Procedural defaults (code-made, original): gun classes, groans per type, a soft room bed. */
+let noiseBuf: AudioBuffer | null = null;
+function noise() { if (!noiseBuf && ctx) { const n = ctx.sampleRate * 2, b = ctx.createBuffer(1, n, ctx.sampleRate), d = b.getChannelData(0); let last = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = i % 2 ? w : last * 3.5; } noiseBuf = b; } return noiseBuf!; }
+function nBurst(t: number, dur: number, f: number, q: number, g0: number, gain: number, pan?: number, type: BiquadFilterType = 'bandpass') {
+  const s = ctx!.createBufferSource(), fl = ctx!.createBiquadFilter(), g = ctx!.createGain(); s.buffer = noise(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+  g.gain.setValueAtTime(g0 * gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.connect(fl); fl.connect(g); route(g, 1, pan); s.start(t, Math.random()); s.stop(t + dur + 0.02);
+}
+function tone(t: number, dur: number, f0: number, f1: number, type: OscillatorType, g0: number, gain: number, pan?: number) {
+  const o = ctx!.createOscillator(), g = ctx!.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(g0 * gain, t + Math.min(0.03, dur / 4)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g); route(g, 1, pan); o.start(t); o.stop(t + dur + 0.02);
+}
+const GUN_FIRE: Record<string, [number, number, number]> = { pistol: [1800, 0.12, 0.5], smg: [2200, 0.08, 0.4], rifle: [1300, 0.16, 0.6], shotgun: [700, 0.3, 0.8], lmg: [1000, 0.14, 0.6], sniper: [900, 0.35, 0.8], launcher: [300, 0.45, 0.9], wonder: [0, 0, 0], special: [1500, 0.1, 0.4] };
+export function procSound(name: string, gain = 1, pan?: number): boolean {
+  if (!ctx || !master || muted) return false;
+  const t = ctx.currentTime, [kind, a, b] = name.split(':');
+  if (kind === 'gun') {
+    if (b === 'empty') { tone(t, 0.015, 2600, 2400, 'square', 0.15, gain, pan); tone(t + 0.03, 0.02, 1300, 1200, 'square', 0.1, gain, pan); return true; }
+    if (b === 'reload') { for (const [dt, f] of [[0, 1500], [0.18, 900], [0.42, 2100]] as [number, number][]) nBurst(t + dt, 0.05, f, 6, 0.5, gain, pan); return true; }
+    if (a === 'wonder') { tone(t, 0.35, 1400, 180, 'sawtooth', 0.18, gain, pan); tone(t, 0.25, 2600, 600, 'sine', 0.12, gain, pan); return true; }
+    const [f, d, g0] = GUN_FIRE[a] || GUN_FIRE.rifle; nBurst(t, d, f, 0.8, g0, gain, pan, 'lowpass'); tone(t, d * 0.8, 160, 50, 'sine', g0 * 0.6, gain, pan); return true;
+  }
+  if (kind === 'groan') {
+    const base = a === 'brute' ? 65 : a === 'skitter' ? 210 : a === 'gremlin' ? 320 : 105, dur = a === 'skitter' ? 0.45 : 0.9 + Math.random() * 0.4;
+    tone(t, dur, base * (1 + Math.random() * 0.15), base * 0.7, 'sawtooth', 0.09, gain, pan); tone(t + 0.05, dur * 0.9, base * 1.5, base, 'triangle', 0.05, gain, pan);
+    if (a === 'skitter') nBurst(t, 0.4, 3500, 2, 0.12, gain, pan); return true;
+  }
+  return false;
+}
+function procAmbience(): AudioBufferSourceNode | null {
+  if (!ctx || !master) return null;
+  const s = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise(); s.loop = true; fl.type = 'lowpass'; fl.frequency.value = 320; g.gain.value = 0.03;
+  s.connect(fl); fl.connect(g); g.connect(master); s.start(); return s;
+}
+export function previewFile(slot: string, id: string) {
+  initAudio(); if (!ctx || !master) return;
+  const f = customBufs.get(slot)?.find(x => x.id === id); if (!f) return;
+  const s = ctx.createBufferSource(); s.buffer = f.buf; route(s, 1); s.start();
+}
+export function previewSlot(slot: string) {
+  initAudio(); if (slot === 'zombie_barrier_tear' && !hasCustom(slot)) { setListener(0, 0); playTear(0, 0); return; }
+  if (slot === 'powerup_loop' && !hasCustom(slot)) { setPowerHum(true); setTimeout(() => setPowerHum(false), 2200); return; }
+  if (SLOT_BY_ID.get(slot)?.loop) { const r = resolveSound(slot, hasCustom, id => buffers.has(id)); if (r.from === 'procedural') { const a = procAmbience(); setTimeout(() => { try { a?.stop(); } catch { /* */ } }, 2500); return; } if (r.from === 'upload' || r.from === 'class') { const a = playSlotBuf(r.slot, 0.8); setTimeout(() => { try { a?.stop(); } catch { /* */ } }, 6000); return; } }
+  if (!playSlot(slot)) blip(440, 0.12, 'sine', 0.2);
+}
+/** Empty-mag hammer click: an upload for gun_<id>_empty, else a small procedural click. */
+export function playGunEmpty(gun: string) {
+  if (!ctx || !master || muted) return;
+  if (SLOT_BY_ID.has('gun_' + gun + '_empty') && playSlot('gun_' + gun + '_empty', undefined, 0.9)) return;
+  procSound('gun:pistol:empty', 0.9);
+}
+/** How often a trigger-less slot plays (idle groans, ambience one-shots); Admin can change it. */
+export function slotFreq(slot: string): Freq {
+  const def = SLOT_BY_ID.get(slot)?.freq || { min: 4, max: 8 };
+  try { const all = JSON.parse(localStorage.getItem('gy_sound_freq') || '{}'); return clampFreq(all[slot], def); } catch { return def; }
+}
+export function setSlotFreq(slot: string, f: Freq) {
+  try { const all = JSON.parse(localStorage.getItem('gy_sound_freq') || '{}'); all[slot] = clampFreq(f, SLOT_BY_ID.get(slot)?.freq || f); localStorage.setItem('gy_sound_freq', JSON.stringify(all)); } catch { /* private mode */ }
+}
+/* Room ambience: a looping (or every min..max s) upload for the room the player stands in. */
+let ambSlot = '', ambSrc: AudioBufferSourceNode | null = null, ambNext = 0;
+export function setAmbience(slot: string | null, now: number) {
+  if (slot !== ambSlot) { try { ambSrc?.stop(); } catch { /* done */ } ambSrc = null; ambSlot = slot || ''; ambNext = now; }
+  if (!slot || muted || !ctx) return;
+  const r = resolveSound(slot, hasCustom, id => buffers.has(id));
+  const src = r.from === 'upload' || r.from === 'class' ? r.slot : null, f = slotFreq(src || slot);
+  if (f.max <= 0) { if (!ambSrc) ambSrc = src ? playSlotBuf(src, 0.5, undefined, true) : r.from === 'procedural' ? procAmbience() : null; return; }
+  if (now >= ambNext) { if (src) playSlotBuf(src, 0.5); else if (r.from === 'procedural' && !ambSrc) ambSrc = procAmbience(); ambNext = now + f.min + Math.random() * (f.max - f.min); }
+}
+export const ambienceSlot = () => ambSlot;
+export function resolvedFrom(slot: string) { return resolveSound(slot, hasCustom, id => buffers.has(id)); }
