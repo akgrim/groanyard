@@ -35,7 +35,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
   f.gases = w.gases.map(g => [q1(g.x), q1(g.y), g.f, q1(g.t), g.r]);
   for (const p of w.players) {
     f['p' + p.id] = [q1(p.x), q1(p.y), p.f, q2(p.ang), Math.round(p.hp), p.downed ? 1 : 0, p.out ? 1 : 0, q1(p.inv), q1(p.reloadT), q1(p.firedT),
-      p.moving ? 1 : 0, p.cur, p.points, p.score, p.kills, p.nadeArmed ? 1 : 0, q1(p.cookT), q1(p.bleedT), q1(p.reviveT), p.selfRevive ? 1 : 0, p.nades, p.stickies, p.claymores, q1(p.repT), q1(p.downT)];
+      p.moving ? 1 : 0, p.cur, p.points, p.score, p.kills, p.nadeArmed ? 1 : 0, q1(p.cookT), q1(p.bleedT), q1(p.reviveT), p.selfRevive ? 1 : 0, p.nades, p.stickies, p.claymores, q1(p.repT), q1(p.downT), q1(p.vx), q1(p.vy), q2(p.shockT || 0)];
     f['pw' + p.id] = [p.name, p.maxhp, p.weapons.map(s => [s.id, s.up ? 1 : 0, s.mag, s.res, q1(s.upT)]), Object.keys(p.perks).join(','), p.clayOwned ? 1 : 0, p.howie ? 1 : 0, p.nadeKind];
   }
   for (const z of w.zombies) f['Z' + z.id] = [ZT.indexOf(z.type), Math.round(z.x), Math.round(z.y), z.f, Math.round(z.ang * 20) / 20 + 0, Math.round(z.hp), z.maxhp, ZS.indexOf(z.state),
@@ -110,7 +110,7 @@ export function writeWorld(w: World, f: Flat) {
     const a = f['p' + p.id], b = f['pw' + p.id]; if (!a) continue;
     [p.x, p.y, p.f, p.ang] = a; p.hp = a[4]; p.downed = !!a[5]; p.out = !!a[6]; p.inv = a[7]; p.reloadT = a[8]; p.firedT = a[9]; p.moving = !!a[10]; p.cur = a[11];
     p.points = a[12]; p.score = a[13]; p.kills = a[14]; p.nadeArmed = !!a[15]; p.cookT = a[16]; p.bleedT = a[17]; p.reviveT = a[18]; p.selfRevive = !!a[19];
-    p.nades = a[20]; p.stickies = a[21]; p.claymores = a[22]; p.repT = a[23]; p.downT = a[24];
+    p.nades = a[20]; p.stickies = a[21]; p.claymores = a[22]; p.repT = a[23]; p.downT = a[24]; p.vx = a[25] || 0; p.vy = a[26] || 0; p.shockT = a[27] || 0;
     if (b) {
       p.name = b[0]; p.maxhp = b[1]; p.weapons = b[2].map((s: any[]) => ({ id: s[0], up: !!s[1], mag: s[2], res: s[3], upT: s[4] }));
       p.perks = {}; for (const k of (b[3] as string).split(',')) if (k) p.perks[k] = 1;

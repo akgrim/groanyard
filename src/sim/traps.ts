@@ -21,7 +21,11 @@ export const trapName = (k?: TrapKind) => k === 'fire' ? 'Fire trap' : k === 'tu
 export const trapOn = (k?: TrapKind) => k === 'turret' ? TURRET_ON : TRAP_ON;
 export const trapCd = (k?: TrapKind) => k === 'turret' ? TURRET_CD : k === 'fire' ? FIRE_CD : TRAP_CD;
 /** Enough to down a player without Jugger-Nog (100 hp), not enough to drop a 250-hp player in one step. */
-export const TRAP_PLAYER_DMG = 100;
+/** BO1 Kino: the electric trap does not insta-kill players. It shocks them: damage over time (about one downed state's worth
+ *  in 2.5 s with no Jugger-Nog, longer with it) and a slowdown that lingers a moment after they step out. Zombies still die at once. */
+export const TRAP_PLAYER_DPS = 40;
+export const TRAP_SHOCK_T = 0.9;      // seconds the shock slowdown lasts after the last zap
+export const TRAP_SHOCK_SLOW = 0.5;   // speed multiplier while shocked
 export const TRAP_NAME = 'Electric trap';
 
 export interface MapTrap { x: number; y: number; dir: Dir; span: number; cost: number; kind?: TrapKind }

@@ -75,7 +75,12 @@ try {
   const moved = Math.hypot(after[0] - before[0], after[1] - before[1]);
   ok('client input moves player on host', moved > 40, `moved ${moved.toFixed(0)}px`);
   ok('client prediction agrees with host', Math.hypot(bpos[0] - after[0], bpos[1] - after[1]) < 20, `diff ${Math.hypot(bpos[0] - after[0], bpos[1] - after[1]).toFixed(1)}px`);
-  await sleep(6000);
+  // correction metric: while walking, how big are the corrections the client had to apply, and did any snap?
+  await B.evaluate(() => { const sc = window.__gy.scene; sc.perf.corrErr.length = 0; sc.perf.snaps = 0; });
+  await B.keyboard.down('a'); await sleep(900); await B.keyboard.up('a'); await B.keyboard.down('s'); await sleep(900); await B.keyboard.up('s'); await sleep(400);
+  const pm = await B.evaluate(() => window.__gy.perf());
+  ok('client corrections are small and nothing snaps', pm.snaps === 0 && pm.corrMax < 40, `corrections ${pm.corrN}, p95 ${pm.corrP95.toFixed(2)}px, max ${pm.corrMax.toFixed(2)}px, snaps ${pm.snaps}, frame p95 ${pm.p95.toFixed(0)}ms`);
+  await sleep(5000);
   const sync = await Promise.all([A, B].map(p => p.evaluate(() => { const w = window.__gy.sim().world; return { round: w.round, z: w.zombies.length, tick: w.tick }; })));
   ok('round and horde agree', sync[0].round === sync[1].round && Math.abs(sync[0].z - sync[1].z) <= 2, JSON.stringify(sync));
   const bw = await B.evaluate(() => window.__gy.scene.net.client.bandwidthIn());

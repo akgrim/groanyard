@@ -151,7 +151,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
     this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); AU.setPowerHum(false); AU.setAmbience(null, 0); document.getElementById('touch')!.classList.remove('menu-mode'); document.getElementById('t-use')?.classList.remove('menu-off'); });
-    (window as any).__gy = { scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
+    (window as any).__gy = { perf: () => this.perfStats(), scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }
 
   makeLightTexture() {
@@ -226,6 +226,15 @@ export class GameScene extends Phaser.Scene {
   // ---------- loop ----------
   /** One bad frame must not kill the loop: log it, keep going, and only give up if it keeps happening. */
   frameErrors: number[] = [];
+  /** Visual correction offset (client): the sim position is always exact; this decays so a correction glides in, never snaps. */
+  corr = { x: 0, y: 0 };
+  perf = { frames: [] as number[], steps: [] as number[], corrErr: [] as number[], snaps: 0 };
+  perfStats() {
+    const q = (a: number[], k: number) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * k))] : 0; };
+    const P = this.perf;
+    return { n: P.frames.length, p50: q(P.frames, 0.5), p95: q(P.frames, 0.95), max: Math.max(0, ...P.frames), over50: P.frames.filter(x => x > 50).length,
+      stepP95: q(P.steps, 0.95), stepMax: Math.max(0, ...P.steps), corrN: P.corrErr.length, corrMax: Math.max(0, ...P.corrErr), corrP95: q(P.corrErr, 0.95), snaps: P.snaps };
+  }
   update(t: number, deltaMs: number) {
     try { this.update0(t, deltaMs); }
     catch (err) {
@@ -234,13 +243,15 @@ export class GameScene extends Phaser.Scene {
     }
   }
   update0(_t: number, deltaMs: number) {
+    const P = this.perf; P.frames.push(deltaMs); if (P.frames.length > 900) P.frames.shift();
     this.fps = this.fps * 0.95 + (1000 / Math.max(1, deltaMs)) * 0.05;
     if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over && !this.menu) this.setPaused(!this.paused); }
     // online games never pause the world: the pause menu just covers your screen
     if ((!this.paused || this.net) && !this.over) {
-      this.acc += Math.min(deltaMs, 250) / 1000;
-      let n = 0;
-      while (this.acc >= DT && n < 8) {
+      // never try to catch up more than 4 ticks in a frame: on a slow phone that only makes the next frame slower (a spiral)
+      this.acc += Math.min(deltaMs, 150) / 1000;
+      let n = 0; const t0 = performance.now();
+      while (this.acc >= DT && n < 4) {
         this.snapshot();
         const me = this.me, p0 = this.sim.world.players[me]; this.input2.tickAutoR(!!p0.moving, DT);
         const los = losFromPolys(this.sim.level.collision[p0.f]?.bullet || [], this.sim.world.doorsOpen);
@@ -259,10 +270,12 @@ export class GameScene extends Phaser.Scene {
         }
         this.acc -= DT; n++;
       }
-      if (n === 8) this.acc = 0;
+      if (n === 4) this.acc = Math.min(this.acc, DT); // drop the backlog: the game slows a little instead of spiralling
+      if (n) { P.steps.push((performance.now() - t0) / n); if (P.steps.length > 900) P.steps.shift(); }
     }
     if (this.net?.role === 'client') this.clientSync();
     this.alpha = this.acc / DT;
+    { const k = Math.exp(-Math.min(deltaMs, 100) / 1000 * 14); this.corr.x *= k; this.corr.y *= k; if (Math.abs(this.corr.x) + Math.abs(this.corr.y) < 0.05) this.corr.x = this.corr.y = 0; }
     this.draw(deltaMs / 1000);
   }
   /** Client: apply the newest snapshot, replay our unacknowledged inputs, play queued events,
@@ -270,12 +283,16 @@ export class GameScene extends Phaser.Scene {
   clientSync() {
     const c = this.net!.client!, w = this.sim.world, me = w.players[this.me];
     if (c.fresh) {
-      const px = me.x, py = me.y;
+      const px = me.x, py = me.y, pf = me.f;
       writeWorld(w, c.fresh);
       for (const u of c.unacked(c.fresh)) this.sim.predictMove(me, u.c);
-      // small corrections are blended in instead of snapping
-      const ex = me.x - px, ey = me.y - py;
-      if (Math.hypot(ex, ey) < 24 && !me.downed) { me.x = px + ex * 0.35; me.y = py + ey * 0.35; }
+      // The sim position stays exact (authoritative + replayed inputs). The difference to where we were showing the player is
+      // added to a visual offset that decays in ~70 ms, so a correction glides in instead of snapping back.
+      const ex = px - me.x, ey = py - me.y, err = Math.hypot(ex, ey);
+      if (me.f === pf && !me.downed) {
+        if (err > 0.2) { this.perf.corrErr.push(err); if (this.perf.corrErr.length > 900) this.perf.corrErr.shift(); }
+        if (err < 140) { this.corr.x += ex; this.corr.y += ey; } else { this.corr.x = this.corr.y = 0; this.perf.snaps++; } // a teleport-sized jump is not smoothed
+      } else { this.corr.x = this.corr.y = 0; }
       c.fresh = null;
     }
     while (c.evQueue.length) this.handleEvents(c.evQueue.shift()!);
@@ -334,7 +351,11 @@ export class GameScene extends Phaser.Scene {
     for (const z of w.zombies) this.prev.set(z.id, { x: z.x, y: z.y });
     for (const p of w.players) this.prev.set(-1 - p.id, { x: p.x, y: p.y });
   }
-  lerpPos(id: number, x: number, y: number) { const q = this.prev.get(id); if (!q) return { x, y }; return { x: q.x + (x - q.x) * this.alpha, y: q.y + (y - q.y) * this.alpha }; }
+  lerpPos(id: number, x: number, y: number) {
+    const q = this.prev.get(id), o = id === -1 - this.me && this.net?.role === 'client' ? this.corr : null;
+    if (!q) return o ? { x: x + o.x, y: y + o.y } : { x, y };
+    return { x: q.x + (x - q.x) * this.alpha + (o ? o.x : 0), y: q.y + (y - q.y) * this.alpha + (o ? o.y : 0) };
+  }
   playerScreen() {
     const cam = this.cameras.main, p = this.sim.world.players[this.me];
     return { x: (p.x - cam.worldView.x) * cam.zoom, y: (p.y - cam.worldView.y) * cam.zoom };

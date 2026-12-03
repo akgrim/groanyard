@@ -2,6 +2,7 @@
    Button presses are latched until the next tick reads them, so a quick tap is never lost.
    Analog sticks are floating: they spawn exactly where the finger lands (left half = move,
    right half = aim). Knife on the right half is TAP, then TAP-SWIPE (see below). */
+import { shapeStick } from '../sim/move';
 import { Cmd, World, makeCmd, autoShoot as pickAuto, autoRadius, AUTO_R_STILL, LosFn } from '../sim';
 
 import { TouchSticks, STICK_R } from './touch';
@@ -195,7 +196,7 @@ export class Input {
     let use = k.has('e') || k.has('f') || this.touchUse;
     const R = STICK_R;
     const mv = this.touch.vec('move');
-    if (mv.x || mv.y) { mx = mv.x; my = mv.y; }
+    if (mv.x || mv.y) { [mx, my] = shapeStick(mv.x, mv.y); }
     const a = this.touch.aim, av = this.touch.vec('aim');
     let stickAiming = false;
     if (av.x || av.y) { aim = Math.atan2(av.y, av.x); aimed = true; assisted = true; stickAiming = true; if (!this.autoShoot) fire = av.len > R * 0.45; }
@@ -210,7 +211,7 @@ export class Input {
       const btn = (i: number) => !!gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.4);
       const pressed = (i: number) => btn(i) && !this.padPrev[i];
       if (lx || ly || rx || ry || gp.buttons.some(b => b.pressed)) { this.usingPad = true; }
-      if (lx || ly) { mx = lx; my = ly; }
+      if (lx || ly) { [mx, my] = shapeStick(lx, ly); }
       if (Math.hypot(rx, ry) > 0.3) { aim = Math.atan2(ry, rx); aimed = true; assisted = true; padAiming = true; }
       if (btn(7) || btn(5)) fire = true;
       if (btn(0)) use = true;

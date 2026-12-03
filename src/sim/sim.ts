@@ -14,7 +14,8 @@ import { FEEL_HOLD, FEEL_NAME, allFeelsFound, feelsNeeded } from './feels';
 import { resolveCircle, rayHit } from './collide';
 import { GREMLIN_CHANCE, GREMLIN_NAME, GAS_SECONDS, GAS_RADIUS, GAS_DPS } from './power';
 import { hasLOS } from './aim';
-import { TRAP_COST, TRAP_PLAYER_DMG, inTrap, freshTrap, trapCenter, trapName, trapOn, trapCd, TURRET_RANGE, TURRET_RATE } from './traps';
+import { stepVelocity } from './move';
+import { TRAP_COST, TRAP_PLAYER_DPS, TRAP_SHOCK_T, TRAP_SHOCK_SLOW, inTrap, freshTrap, trapCenter, trapName, trapOn, trapCd, TURRET_RANGE, TURRET_RATE } from './traps';
 import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
@@ -398,32 +399,39 @@ export class Sim {
   // ---------- player ----------
   guns() { return this.level.guns; }
   wdef(ws: WeaponSlot): WeaponDef { const d = this.guns()[ws.id]; return ws.up ? upgradedDef(d) : d; }
+  /** The one movement step used by the host AND by client prediction (so they cannot disagree): eased velocity,
+   *  shock slowdown, collision, stairs. Returns true when the player changed floor. */
+  movePlayer(p: Player, cmd: Cmd): boolean {
+    let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
+    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
+    if ((p.shockT || 0) > 0) p.shockT = Math.max(0, (p.shockT || 0) - DT);
+    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1) * (cmd.sprint ? 1.18 : 1) * ((p.shockT || 0) > 0 ? TRAP_SHOCK_SLOW : 1);
+    [p.vx, p.vy] = stepVelocity(p.vx, p.vy, mx * speed, my * speed, speed, DT);
+    p.moving = ml > 0.1;
+    const ox = p.x, oy = p.y;
+    p.x += p.vx * DT; p.y += p.vy * DT;
+    this.collide(p, p.r, p.f, this.pSolid);
+    // what the walls actually allowed becomes the velocity, so you do not keep pushing into a wall
+    p.vx = (p.x - ox) / DT; p.vy = (p.y - oy) / DT;
+    const nf = this.stairCross(p.x, p.y, p.f), changed = nf !== p.f; p.f = nf;
+    p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
+    return changed;
+  }
   /** Client-side prediction for online play: only the movement part of updatePlayer, no rules or events. */
   predictMove(p: Player, cmd: Cmd) {
     if (p.out || p.downed) return;
-    let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
-    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1) * (cmd.sprint ? 1.18 : 1);
-    p.moving = ml > 0.1;
-    p.x += mx * speed * DT; p.y += my * speed * DT;
-    this.collide(p, p.r, p.f, this.pSolid);
-    p.f = this.stairCross(p.x, p.y, p.f);
-    p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
+    this.movePlayer(p, cmd);
   }
   updatePlayer(p: Player, cmd: Cmd) {
     const w = this.world;
     if (p.out) return;
     if (p.inv > 0) p.inv -= DT;
-    if (p.downed) { this.updateDowned(p); p.prevUse = cmd.use; return; }
-    // move
-    let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
-    const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1) * (cmd.sprint ? 1.18 : 1);
-    p.vx = mx * speed; p.vy = my * speed; p.moving = ml > 0.1;
-    p.x += p.vx * DT; p.y += p.vy * DT;
-    this.collide(p, p.r, p.f, this.pSolid);
-    const nf = this.stairCross(p.x, p.y, p.f);
-    if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.ev({ type: 'banner', s: this.level.floors[nf].name + '||#9fd0e8', p: p.id }); this.ev({ type: 'floor', a: nf, p: p.id }); }
+    if (p.downed) { p.vx = 0; p.vy = 0; this.updateDowned(p); p.prevUse = cmd.use; return; }
+    // move (shared with client prediction)
+    const pf0 = p.f;
+    this.movePlayer(p, cmd);
+    const nf = p.f;
+    if (nf !== pf0) { w.navDirty = true; this.updateReach(); this.ev({ type: 'banner', s: this.level.floors[nf].name + '||#9fd0e8', p: p.id }); this.ev({ type: 'floor', a: nf, p: p.id }); }
     p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
     this.updatePlayerNade(p, cmd);
     // dedicated knife lunge (phone tap-then-swipe). Does not spend a gunshot.
@@ -1552,8 +1560,10 @@ export class Sim {
         for (const p of w.players) {
           if (p.out || p.downed || p.f !== tr.f || p.inv > 0) continue;
           if (inTrap(tr, p.x, p.y)) {
-            this.hurtPlayer(p, TRAP_PLAYER_DMG, trapCenter(tr).x, trapCenter(tr).y);
-            this.ev({ type: 'trap', s: 'zap_player', p: p.id, f: p.f, x: p.x, y: p.y });
+            // BO1: a shock (damage over time + slowdown), never an instant kill
+            this.hurtPlayer(p, TRAP_PLAYER_DPS * DT, trapCenter(tr).x, trapCenter(tr).y);
+            if ((p.shockT || 0) <= 0) this.ev({ type: 'trap', s: 'zap_player', p: p.id, f: p.f, x: p.x, y: p.y });
+            p.shockT = TRAP_SHOCK_T;
           }
         }
         if (st.t <= 0) {

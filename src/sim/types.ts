@@ -32,6 +32,8 @@ export interface Player {
   nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind: 'frag' | 'sticky';
   stickies: number; claymores: number; clayOwned: boolean;
   howie: boolean;
+  /** seconds of electric-trap shock left (slows movement) */
+  shockT?: number;
 }
 export type ZType = 'walker' | 'brute' | 'skitter' | 'gremlin';
 export type ZState = 'out' | 'tear' | 'enter' | 'in';
