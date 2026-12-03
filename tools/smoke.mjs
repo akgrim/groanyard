@@ -86,7 +86,8 @@ async function run() {
     await ph.touchscreen.touchEnd();
     const p1 = await ph.evaluate(() => { const p = window.__gy.sim().world.players[0]; return { x: p.x, y: p.y }; });
     check('phone: left thumb stick moves the player', p1.x - p0.x > 40, `moved ${Math.round(p1.x - p0.x)}`);
-    // right-thumb aim stick: drag far = fire
+    // right-thumb aim stick: drag far = fire (turn auto-shoot off so this is a manual trigger)
+    await ph.evaluate(() => { window.__gy.scene.input2.autoShoot = false; });
     const m0 = await ph.evaluate(() => { const w = window.__gy.sim().world.players[0].weapons[0]; return w.mag + w.res; });
     await ph.touchscreen.touchStart(650, 250); await ph.touchscreen.touchMove(700, 200);
     for (let i = 0; i < 10; i++) { await ph.touchscreen.touchMove(700 + (i % 2), 200); await sleep(60); }

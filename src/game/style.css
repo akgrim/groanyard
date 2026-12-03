@@ -41,25 +41,34 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .stick .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(159,208,232,0.55); }
 #stick-aim .knob { background: rgba(255,216,74,0.55); }
 #stick-aim.firing .knob { background: rgba(255,106,77,0.75); }
-.tbtn { position: absolute; border-radius: 50%; width: 76px; height: 76px; padding: 0; background: rgba(35,48,42,0.75); font-weight: 700; touch-action: none; }
+.stick-base { position: absolute; width: 128px; height: 128px; margin: -64px 0 0 -64px; border-radius: 50%; border: 2px dashed rgba(255,255,255,0.22); background: rgba(255,255,255,0.04); pointer-events: none; }
+#touch-actions { position: absolute; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: auto; z-index: 2; }
+.tbtn { position: relative; right: auto; bottom: auto; border-radius: 50%; width: 76px; height: 76px; padding: 0; background: rgba(35,48,42,0.8); font-weight: 700; touch-action: none; margin: 0; }
 .tbtn.small { width: 56px; height: 56px; font-size: 13px; }
 .tbtn.down { background: rgba(155,226,106,0.6); }
-#t-use { right: 22px; bottom: 120px; }
-#t-reload { right: 112px; bottom: 150px; }
-#t-swap { right: 112px; bottom: 210px; }
-
 #h-edit { right: 64px; }
+#h-autoshoot { right: 118px; font-size: 11px; letter-spacing: 0.04em; min-height: 36px; padding: 4px 8px; }
+#h-autoshoot.on { border-color: #9be26a; color: #9be26a; }
 /* ---------- portrait phones: controls and HUD stacked for thumbs ---------- */
 @media (orientation: portrait) and (max-width: 700px) {
   #h-top { font-size: 17px; gap: 12px; }
-  #h-weap { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); }
-  #h-hp { width: 140px; }
-  #t-use { right: 18px; bottom: 96px; width: 70px; height: 70px; }
-  #t-reload { right: 98px; bottom: 100px; }
-  #t-swap { right: 98px; bottom: 162px; }
-  #h-prompt { bottom: 30%; max-width: 92vw; white-space: normal; text-align: center; }
+  #h-weap { bottom: auto; top: max(48px, calc(env(safe-area-inset-top) + 40px)); right: 14px; text-align: right; }
+  #h-hp { width: 140px; bottom: auto; top: max(76px, calc(env(safe-area-inset-top) + 68px)); }
+  #h-fx { top: max(36px, calc(env(safe-area-inset-top) + 28px)); }
+  #h-perks { top: max(52px, calc(env(safe-area-inset-top) + 44px)); }
+  #touch-actions { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 130px); }
+  #t-use { width: 72px; height: 72px; }
+  #h-prompt { bottom: 28%; max-width: 92vw; white-space: normal; text-align: center; }
   #h-banner { top: 14%; }
-  .stick { width: 104px; height: 104px; margin: -52px 0 0 -52px; }
+  .stick { width: 110px; height: 110px; margin: -55px 0 0 -55px; }
+  .stick-base { width: 118px; height: 118px; margin: -59px 0 0 -59px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #h-weap { bottom: auto; top: max(48px, calc(env(safe-area-inset-top) + 40px)); right: 14px; }
+  #h-hp { bottom: auto; top: max(76px, calc(env(safe-area-inset-top) + 68px)); width: 160px; }
+  #h-fx { top: max(36px, calc(env(safe-area-inset-top) + 28px)); }
+  #h-perks { top: max(52px, calc(env(safe-area-inset-top) + 44px)); }
+  #touch-actions { bottom: max(16px, env(safe-area-inset-bottom)); }
 }
 
 /* ---------- map editor (plain placeholder styling) ---------- */

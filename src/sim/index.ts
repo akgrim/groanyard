@@ -9,4 +9,5 @@ export * from './hash';
 export * from './cmd';
 export * from './fov';
 export * from './aim';
+export * from './collide';
 export * from './rng';

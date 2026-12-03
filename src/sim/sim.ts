@@ -8,6 +8,7 @@ import { Floor, Level, Station, cellAt, cellOf } from './level';
 import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
 import { rand, randRange, randInt, pick } from './rng';
 import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, SimEvent } from './types';
+import { resolveCircle, rayHit } from './collide';
 
 const BOARDS = D.windows.boards;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -56,8 +57,10 @@ export class Sim {
   /** Light is blocked by walls and closed doors (windows let light through). */
   lightBlock(f: number, cx: number, cy: number): boolean { const F = this.level.floors[f]; return this.bulletStop(F, cellAt(F, cx, cy)); }
 
-  /** Push a circle out of solid cells. */
+  /** Push a circle out of solid geometry (polygons, with a cell-grid fallback). */
   collide(e: { x: number; y: number }, r: number, f: number, solid: (F: Floor, i: number) => boolean) {
+    const layer = this.level.collision && this.level.collision[f];
+    if (layer && layer.body.length) { resolveCircle(e, r, layer.body, this.world.doorsOpen); return; }
     const F = this.level.floors[f];
     for (let pass = 0; pass < 2; pass++) {
       const x0 = Math.floor((e.x - r) / C), x1 = Math.floor((e.x + r) / C), y0 = Math.floor((e.y - r) / C), y1 = Math.floor((e.y + r) / C);
@@ -621,7 +624,10 @@ export class Sim {
       const F = lv.floors[b.f], sp = Math.hypot(b.vx, b.vy), steps = Math.max(1, Math.ceil(sp * DT / 14)), sdt = DT / steps;
       for (let s = 0; s < steps && !dead; s++) {
         b.x += b.vx * sdt; b.y += b.vy * sdt;
-        if (this.bulletStop(F, cellOf(F, b.x, b.y))) { if (b.splash) this.explode(b, b.x - b.vx * sdt, b.y - b.vy * sdt); this.ev({ type: 'impact', x: b.x - b.vx * sdt, y: b.y - b.vy * sdt, f: b.f }); dead = true; break; }
+        const layer = lv.collision && lv.collision[b.f];
+        const prevX = b.x - b.vx * sdt, prevY = b.y - b.vy * sdt;
+        const hit = layer && layer.bullet.length ? rayHit(prevX, prevY, b.x, b.y, layer.bullet, w.doorsOpen) : (this.bulletStop(F, cellOf(F, b.x, b.y)) ? { x: prevX, y: prevY, t: 0 } : null);
+        if (hit) { if (b.splash) this.explode(b, hit.x, hit.y); this.ev({ type: 'impact', x: hit.x, y: hit.y, f: b.f }); dead = true; break; }
         for (const z of w.zombies) {
           if (z.f !== b.f || z.hp <= 0 || b.hits.includes(z.id)) continue;
           const dx = z.x - b.x, dy = z.y - b.y;

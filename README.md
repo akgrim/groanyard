@@ -21,6 +21,7 @@ npm run preview        # serve the built game at http://localhost:4173 (works of
 - `src/data/difficulty.json` holds every balance number: round sizes, health curve, speed mix, special rounds, director budget/phases, drops, and boards.
 - `src/editor/` is the map editor: `model.ts` holds every edit with no DOM (unit tested), `ui.ts` draws it, and `store.ts` autosaves to IndexedDB.
 - `src/game/` is the Phaser client: drawing, lighting, input (touch, keyboard/mouse, gamepad), HUD, sound, and menus.
+- `src/sim/collide.ts` is polygon collision for walking and bullets (and auto-shoot line of sight). The polygons are merged from the cell grid; you still author maps on the grid.
 - `public/assets/manifest.json` lists the art slots. A missing file means the placeholder is used.
 - `public/sw.js` and `public/manifest.webmanifest` handle install-to-home-screen and offline play.
 
@@ -53,3 +54,11 @@ The build uses relative paths (`base: './'` in `vite.config.ts`, a relative mani
 3. Push (or run the workflow). The site URL shows on the workflow run and in Settings → Pages.
 
 When you ship a new version, bump `VERSION` in `public/sw.js` so installed copies pick up the new files. The headless smoke tests need Chrome, so they run locally and not in the workflow.
+
+## Phone controls
+
+Twin-stick: left thumb walks, right thumb aims. Faint rings at the lower corners mark the resting stick positions — touch near one and the stick snaps to it; touch elsewhere in that half of the screen and the stick appears under your thumb.
+
+**SWAP**, **USE** and **R** sit in a vertical line in the bottom centre, between the sticks, so they stay out of the way of your thumbs.
+
+**Auto-shoot** is on by default. The game fires at the nearest zombie you can see inside a faint ring around you. The ring is full size when you stand still and shrinks while you walk (it eases between the two). Pointing the aim stick picks a target, still inside the ring and in sight. Turn it off from the title screen, the pause menu, or the AUTO button (phones) if you want to fire only by pushing the right stick past the middle (or clicking / holding Space on a computer).

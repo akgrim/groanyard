@@ -8,8 +8,8 @@ import * as AU from './audio';
 import { EditorUI } from '../editor/ui';
 
 const $ = (id: string) => document.getElementById(id)!;
-interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean }
-const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
+interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean }
+const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, ...safeJSON(localStorage.getItem('groanyard_web_save')) };
 function safeJSON(s: string | null) { try { return s ? JSON.parse(s) : {}; } catch { return {}; } }
 function persist() { try { localStorage.setItem('groanyard_web_save', JSON.stringify(save)); } catch { /* private mode */ } }
 
@@ -30,7 +30,17 @@ function updateTitle() {
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
   $('t-sound').textContent = 'Sound: ' + (save.muted ? 'off' : 'on');
   $('t-quality').textContent = 'Lighting: ' + save.quality;
+  syncAuto();
 }
+function syncAuto() {
+  const on = !!save.autoShoot, label = 'Auto-shoot: ' + (on ? 'on' : 'off');
+  for (const id of ['t-autoshoot', 'p-autoshoot', 'h-autoshoot']) {
+    const el = $(id); el.textContent = id === 'h-autoshoot' ? 'AUTO' : label; el.classList.toggle('on', on);
+  }
+  const sc = game.scene.getScene('game') as GameScene;
+  if (sc && sc.input2) sc.input2.autoShoot = on;
+}
+function toggleAuto() { save.autoShoot = !save.autoShoot; persist(); syncAuto(); }
 
 const game = new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', backgroundColor: '#0d1210',
@@ -69,7 +79,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   const floors = await makeFloorCanvases(level, extra);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
-  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist } };
+  const init: GameInit = { level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot } };
   show(null);
   if (game.scene.isActive('game')) game.scene.stop('game');
   game.scene.start('game', init);
@@ -89,6 +99,9 @@ $('t-how').onclick = () => show('scr-how');
 $('how-back').onclick = () => show('scr-title');
 $('t-sound').onclick = () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); updateTitle(); };
 $('t-quality').onclick = () => { save.quality = save.quality === 'high' ? 'low' : 'high'; persist(); updateTitle(); };
+$('t-autoshoot').onclick = toggleAuto;
+$('p-autoshoot').onclick = toggleAuto;
+$('h-autoshoot').onclick = toggleAuto;
 $('t-file').addEventListener('change', async e => {
   const input = e.target as HTMLInputElement, file = input.files && input.files[0]; input.value = '';
   if (!file) return;

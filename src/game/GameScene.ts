@@ -1,7 +1,7 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, aimAssist, hashWorld, upgradedDef, losFromPolys } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
@@ -10,7 +10,7 @@ import { Hud } from './hud';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
-export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean } }
+export interface GameInit { level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -60,7 +60,10 @@ export class GameScene extends Phaser.Scene {
     // input + hud
     this.input2 = new Input(document.getElementById('game')!, document.getElementById('touch')!);
     this.hud = new Hud();
+    this.input2.autoShoot = d.settings.autoShoot;
     this.hud.show(this.input2.usingTouch);
+    document.getElementById('h-autoshoot')!.classList.toggle('hidden', !this.input2.usingTouch);
+    document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
     const p = this.sim.world.players[0]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
     this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.hud.hide(); });
@@ -106,7 +109,9 @@ export class GameScene extends Phaser.Scene {
       let n = 0;
       while (this.acc >= DT && n < 8) {
         this.snapshot();
-        const cmd = this.input2.sample(this.playerScreen(), this.init0.settings.assist ? (a: number) => aimAssist(this.sim.world, 0, a) : undefined);
+        const p0 = this.sim.world.players[0]; this.input2.tickAutoR(!!p0.moving, DT);
+        const los = losFromPolys(this.sim.level.collision[p0.f]?.bullet || [], this.sim.world.doorsOpen);
+        const cmd = this.input2.sample(this.playerScreen(), this.init0.settings.assist ? (a: number) => aimAssist(this.sim.world, 0, a) : undefined, this.sim.world, 0, los);
         this.sim.step([cmd]);
         this.handleEvents(this.sim.world.events);
         this.acc -= DT; n++;
@@ -240,6 +245,10 @@ export class GameScene extends Phaser.Scene {
     }
     // aim line for touch players (helps without a cursor)
     if (this.input2.usingTouch && this.input2.sticks.aim) { fx.lineStyle(1, 0xffffff, 0.25); fx.lineBetween(pp.x, pp.y, pp.x + Math.cos(p.ang) * 160, pp.y + Math.sin(p.ang) * 160); }
+    if (this.input2.autoShoot && p.f === pf && !p.out) {
+      fx.lineStyle(2, 0x9fd0e8, 0.32); fx.strokeCircle(pp.x, pp.y, this.input2.autoR);
+      fx.lineStyle(1, 0x9fd0e8, 0.12); fx.strokeCircle(pp.x, pp.y, this.input2.autoR - 4);
+    }
     this.drawLights(dt);
     this.hud.update(this.sim, this.sim.prompt(p), this.input2);
     this.updateTouchSticks();
@@ -274,13 +283,14 @@ export class GameScene extends Phaser.Scene {
   updateTouchSticks() {
     const show = this.input2.usingTouch && !this.paused && !this.over;
     document.getElementById('touch')!.classList.toggle('hidden', !show);
+    if (show) this.input2.layoutBases();
     for (const s of ['move', 'aim'] as const) {
       const el = document.getElementById('stick-' + s)!, st = this.input2.sticks[s];
       if (!st || !show) { el.classList.add('hidden'); continue; }
       el.classList.remove('hidden'); el.style.left = st.ox + 'px'; el.style.top = st.oy + 'px';
       const dx = st.x - st.ox, dy = st.y - st.oy, l = Math.hypot(dx, dy), m = Math.min(l, 56), k = l > 0 ? m / l : 0;
       (el.firstElementChild as HTMLElement).style.transform = `translate(${dx * k}px, ${dy * k}px)`;
-      if (s === 'aim') el.classList.toggle('firing', l > 56 * 0.55);
+      if (s === 'aim') el.classList.toggle('firing', this.input2.autoShoot ? l > 10 : l > 56 * 0.45);
     }
   }
 

@@ -198,10 +198,46 @@ async function run() {
     await gp.screenshot({ path: 'qa/phone-portrait-title.png' });
     await gp.evaluate(() => window.__gyStart('farm', 31)); await gp.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
     await sleep(3000);
-    const overlap = await gp.evaluate(() => { const r = id => document.getElementById(id).getBoundingClientRect(); const ids = ['t-use', 't-reload', 't-swap']; const rs = ids.map(r); let bad = 0; for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) { const a = rs[i], b = rs[j]; if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) bad++; } return { bad, inView: rs.every(a => !a.width || (a.right <= innerWidth && a.bottom <= innerHeight && a.left >= 0)) }; });
-    check('phone portrait game: touch buttons do not overlap and stay on screen', overlap.bad === 0 && overlap.inView, JSON.stringify(overlap));
+    const overlap = await gp.evaluate(() => {
+      const r = id => document.getElementById(id).getBoundingClientRect();
+      const btns = ['t-swap', 't-use', 't-reload'].map(r);
+      let bad = 0;
+      for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) {
+        const a = btns[i], b = btns[j];
+        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) bad++;
+      }
+      const sticks = ['stick-move-base', 'stick-aim-base'].map(r).filter(a => a.width);
+      let stickHit = 0;
+      for (const a of btns) for (const b of sticks) {
+        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) stickHit++;
+      }
+      const vertical = btns[0].top < btns[1].top && btns[1].top < btns[2].top;
+      const inView = btns.every(a => !a.width || (a.right <= innerWidth && a.bottom <= innerHeight && a.left >= 0));
+      return { bad, stickHit, vertical, inView, bases: sticks.length };
+    });
+    check('phone portrait game: SWAP/USE/R are a vertical stack, do not overlap the sticks, and stay on screen', overlap.bad === 0 && overlap.stickHit === 0 && overlap.vertical && overlap.inView, JSON.stringify(overlap));
     await gp.screenshot({ path: 'qa/phone-portrait-play.png' });
+    await gp.screenshot({ path: 'qa/phone-portrait-controls.png' });
     await gp.close();
+    const gl = await browser.newPage();
+    await gl.setViewport({ width: 844, height: 390, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await gl.goto(URL0, { waitUntil: 'load' }); await gl.waitForFunction('window.__gyReady === true', { timeout: 20000 });
+    await gl.evaluate(() => window.__gyStart('farm', 31)); await gl.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
+    await sleep(1500);
+    const lo = await gl.evaluate(() => {
+      const r = id => document.getElementById(id).getBoundingClientRect();
+      const btns = ['t-swap', 't-use', 't-reload'].map(r);
+      const sticks = ['stick-move-base', 'stick-aim-base'].map(r).filter(a => a.width);
+      let stickHit = 0;
+      for (const a of btns) for (const b of sticks) {
+        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) stickHit++;
+      }
+      const vertical = btns[0].top < btns[1].top && btns[1].top < btns[2].top;
+      return { stickHit, vertical, bases: sticks.length };
+    });
+    check('phone landscape game: SWAP/USE/R stay in a vertical line and miss the sticks', lo.stickHit === 0 && lo.vertical && lo.bases === 2, JSON.stringify(lo));
+    await gl.screenshot({ path: 'qa/phone-landscape-controls.png' });
+    await gl.close();
   } finally { await browser.close(); stopServer(); }
 }
 run().then(() => { console.log(results.join('\n')); console.log(failed ? '\nEDITOR SMOKE: FAIL' : '\nEDITOR SMOKE: ALL PASS'); process.exit(failed ? 1 : 0); })

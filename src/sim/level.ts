@@ -4,6 +4,7 @@
 import { CELL as C } from './data';
 import { CODE, DIRV, Dir, GMap, components } from './map';
 import { WEAPONS, PERKS, UPGRADE_COST } from './data';
+import { CollisionSet, buildCollision } from './collide';
 
 export interface Floor {
   idx: number; name: string; cols: number; rows: number; grid: Uint8Array;
@@ -17,10 +18,11 @@ export interface Station { id: number; f: number; kind: StationKind; x: number; 
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
+  collision: CollisionSet;
 }
 
 export function buildLevel(map: GMap): Level {
-  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false };
+  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [] };
   map.floors.forEach((f, fi) => {
     const n = f.cols * f.rows;
     lv.floors.push({ idx: fi, name: f.name, cols: f.cols, rows: f.rows, grid: new Uint8Array(f.cells), winOf: new Int16Array(n).fill(-1), doorOf: new Int16Array(n).fill(-1), stairOf: new Int16Array(n).fill(-1), bg: f.bg, bgStyle: f.bgStyle || null });
@@ -82,6 +84,7 @@ export function buildLevel(map: GMap): Level {
     }
   }
   lv.pspawn = pspawn || { f: 0, x: C, y: C };
+  lv.collision = buildCollision(lv.floors);
   return lv;
 }
 
