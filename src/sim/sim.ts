@@ -389,7 +389,7 @@ export class Sim {
     p.x += p.vx * DT; p.y += p.vy * DT;
     this.collide(p, p.r, p.f, this.pSolid);
     const nf = this.stairCross(p.x, p.y, p.f);
-    if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.banner(this.level.floors[nf].name, '', '#9fd0e8'); this.ev({ type: 'floor', a: nf, p: p.id }); }
+    if (nf !== p.f) { p.f = nf; w.navDirty = true; this.updateReach(); this.ev({ type: 'banner', s: this.level.floors[nf].name + '||#9fd0e8', p: p.id }); this.ev({ type: 'floor', a: nf, p: p.id }); }
     p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
     this.updatePlayerNade(p, cmd);
     // dedicated knife lunge (phone tap-then-swipe). Does not spend a gunshot.

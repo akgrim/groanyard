@@ -88,13 +88,17 @@ $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer 
 - Online leaderboard (high round, kills, points, per-map) must be $0 and must not require Artur to create an account for us to ship. **No write-capable public backend can be provisioned without someone opening an account**, so the game ships a pluggable adapter: local IndexedDB is the default (works offline, per-device), plus a documented remote hook. `LEADERBOARD_SETUP.md` will give Artur plain, free-tier steps if he later wants a shared online board. No paid tiers, no spending.
 - Submitted scores get basic anti-cheat sanity checks (round vs time, points vs kills, obvious impossible values rejected).
 
-- [ ] Username + PIN sign-in, salted hash, uniqueness, family-friendly filter, random-name button, guest play.
-- [ ] Pluggable leaderboard adapter (local default + optional remote). Anti-cheat checks. LEADERBOARD_SETUP.md.
-- [ ] Final playthrough, fix errors, polish, performance check on a simulated mid-range phone.
-- [ ] Update README / ART_SPEC / SOUNDS.md.
-- [ ] Final report.
+- [x] Username + PIN sign-in, salted hash, uniqueness, family-friendly filter, random-name button, guest play.
+- [x] Pluggable leaderboard adapter (local default + optional remote). Anti-cheat checks. LEADERBOARD_SETUP.md.
+- [x] Final playthrough, fix errors, polish, performance check on a simulated mid-range phone.
+- [x] Update README / ART_SPEC / SOUNDS.md.
+- [x] Final report.
 
-**Phase D status:** not started
+**Phase D status:** DONE (3 Dec 2026, about 4:45 AM America/New_York).
+- Accounts: name + 4–6 digit PIN, PBKDF2-SHA-256 with a 16-byte random salt per user (60k rounds), PIN never stored; unique names ignoring case; family-friendly filter (leetspeak, spacing, whole-word list, allow-list for names like Cassidy/Hancock); BO1-parody random names; guests get a random "Guest …" name and device-only scores; 5 wrong PINs lock the name 30 s+.
+- Leaderboard: per map, best round / points / kills, one line per player; anti-cheat checks (whole numbers, ranges, minimum time per round, kills vs spawnable zombies, points vs kills). Local IndexedDB board by default; optional shared board via `public/leaderboard-config.json` + `leaderboard/worker.js` (Cloudflare free tier, unit tested with a fake KV, not deployed: needs Artur's free account). Steps in LEADERBOARD_SETUP.md.
+- Final pass: floor-change banners are now per player in co-op; README phone-controls text updated to the triangle layout. Phone perf (390×844 @2x, CPU 4× slower, software GPU, round 8): about 47 fps (lighting high) / 51 fps (low).
+- Tests: tests/account.test.ts (11), tests/worker.test.ts (1); browser check tools/account-smoke.mjs (11 checks) all pass.
 
 ---
 

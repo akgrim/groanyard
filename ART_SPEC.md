@@ -122,3 +122,8 @@ Original generated art lives in `art-src/` (magenta-keyed JPGs). `python3 tools/
 - Menu: `room_wide.jpg`, `tv.png` (screen is transparent; the menu renders inside it), `mason_seated.png`, `mason_free.png`, `chair.png`. The protagonist is an original parody (“Alex Mace-on”), no real likeness, no real logos.
 
 To replace any of these, drop a PNG with the same name and size into `public/assets/hd/`.
+
+## Menu panels and online markers (code-drawn, no image files)
+
+- The menu panels (Play, Online co-op, Sign in, High scores, Settings) are HTML drawn inside the TV's transparent screen with a green CRT style; no extra art needed.
+- Online: teammates get a green ring and a name tag above them (red with "DOWN" when downed); your ring is blue. The room code and a team list (name, points, DOWN/OUT) sit at the top left of the HUD.

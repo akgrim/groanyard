@@ -168,3 +168,7 @@ Total unique sounds: **152**.
 
 The loader (`src/game/audio.ts`) reads `public/assets/sounds/manifest.json`, tries `.ogg` first, then `.mp3`. If a file is missing it falls back to a tiny live synth blip so the game still runs.
 
+
+## Online co-op (no new files)
+
+Online games reuse the same sounds. Each player hears every gunshot, hit and explosion, but only their own buy, deny, reload, perk and hurt sounds, so the shop noises of three teammates don't stack up.

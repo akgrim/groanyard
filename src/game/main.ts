@@ -5,6 +5,7 @@ import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
 import { initMenu, showPanel } from './menu';
+import { initAccountUI, currentName, submitScore } from './accountUI';
 import { initOnline, leave as leaveOnline, gameOver as onlineOver } from './online';
 import type { NetInit } from './GameScene';
 import * as AU from './audio';
@@ -21,7 +22,7 @@ function persist() { try { localStorage.setItem('groanyard_web_save', JSON.strin
 
 let manifest: Manifest = { version: 1, sprites: {}, images: {}, floorArt: {} };
 let lastStart: { map: GMap; mapId: string; fromEditor: boolean } | null = null;
-let onlineGame = false;
+let onlineGame = false, gameStartAt = 0, gamePlayers = 1;
 let editor: EditorUI | null = null;
 
 class BootScene extends Phaser.Scene {
@@ -115,7 +116,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   const floors = await makeFloorCanvases(level, extra);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
-  onlineGame = !!net;
+  onlineGame = !!net; gameStartAt = Date.now(); gamePlayers = net ? net.n : 1;
   $('o-again').classList.toggle('hidden', onlineGame);
   const pr = $('p-room'); pr.classList.toggle('hidden', !net); pr.textContent = net ? `ROOM ${net.code} · online games keep running while paused` : '';
   const init: GameInit = { net, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
@@ -129,6 +130,11 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
     save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();
     $('o-round').textContent = String(r.round); $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
     $('o-best').textContent = best ? 'New best round!' : 'Best round: ' + save.bestRound;
+    const mapId = lastStart?.mapId || 'custom';
+    if (BUILTIN_MAPS.some(m => m.id === mapId) && !lastStart?.fromEditor) {
+      submitScore({ map: mapId, round: r.round, kills: r.kills, points: r.score, players: gamePlayers, secs: Math.round((Date.now() - gameStartAt) / 1000) })
+        .then(s => { if (s) $('o-best').textContent += ' · ' + s; });
+    }
     show('scr-over');
   };
   sc.onPause = () => show('scr-pause');
@@ -163,15 +169,9 @@ $('o-title').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = fal
 document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.over && !sc.paused) sc.setPaused(true); });
 
 // ---------- online co-op ----------
-export function playerName(): string {
-  const acct = (window as any).__gyAccount?.name?.();
-  if (acct) return acct;
-  let n = localStorage.getItem('gy_guest_name');
-  if (!n) { n = 'Guest' + Math.floor(100 + Math.random() * 900); try { localStorage.setItem('gy_guest_name', n); } catch { /* */ } }
-  return n;
-}
+initAccountUI();
 initOnline({
-  name: playerName,
+  name: currentName,
   startGame: (mapId, seed, net) => { const m = BUILTIN_MAPS.find(x => x.id === mapId) || BUILTIN_MAPS[0]; start(m.make(), m.id, seed, false, net); },
   ended: why => {
     onlineGame = false; AU.stopEggSong();

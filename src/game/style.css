@@ -248,3 +248,10 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 #tv-online #on-status.err { color: #ff9a8a; }
 #p-room { color: #ffd76a; letter-spacing: 2px; }
 @media (orientation: portrait) and (max-width: 600px) { #h-team { top: 150px; font-size: 11px; } }
+
+/* ---------- accounts + high scores ---------- */
+.hs-list li { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
+.hs-list li b { color: #ffe9a8; font-weight: normal; }
+.hs-list li.me { color: #8fd0ff; }
+#ac-msg.err { color: #ff9a8a; }
+#ac-msg { min-height: 1.2em; }

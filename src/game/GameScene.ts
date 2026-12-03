@@ -230,7 +230,7 @@ export class GameScene extends Phaser.Scene {
     const mine = (e: SimEvent) => e.p === undefined || e.p === this.me;
     for (const e of evs) {
       // in co-op, only your own money, pain and shop sounds reach your screen
-      if ((e.type === 'points' || e.type === 'hurt' || e.type === 'deny' || e.type === 'buy' || e.type === 'perk' || e.type === 'reload') && this.net && !mine(e)) continue;
+      if ((e.type === 'points' || e.type === 'hurt' || e.type === 'banner' || e.type === 'floor' || e.type === 'deny' || e.type === 'buy' || e.type === 'perk' || e.type === 'reload') && this.net && !mine(e)) continue;
       const f = e.f ?? this.viewFloor;
       switch (e.type) {
         case 'shot': AU.play('shot', e.s); this.flashes.push({ x: e.x!, y: e.y!, f, r: 190, power: 0.95, life: 0.07, max: 0.07 }); break;

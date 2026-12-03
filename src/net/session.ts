@@ -9,6 +9,7 @@
 import { Cmd, World, SimEvent } from '../sim/types';
 import { packCmd, unpackCmd } from '../sim/cmd';
 import { EMPTY_CMD } from '../sim/types';
+import { isFamilyFriendly } from '../account/names';
 import { Flat, Delta, flatten, diff, applyDelta, bytes, newCache } from './snapshot';
 
 export const NET_VERSION = 1;
@@ -184,12 +185,10 @@ export class NetClient {
   leave() { try { this.link.sendRel({ t: 'bye' }); } catch { /* closed */ } this.link.close(); }
 }
 
-const BAD = /(fuck|shit|cunt|nigg|fag|bitch|whore|slut|rape|nazi|hitler|dick|cock|pussy|penis|vagina|porn|sex)/i;
 export function cleanName(n: unknown): string {
   if (typeof n !== 'string') return '';
   const s = n.replace(/[^\w \-.']/g, '').trim().slice(0, 16);
-  if (BAD.test(s.replace(/[\s_.\-']/g, '').replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's'))) return '';
-  return s;
+  return isFamilyFriendly(s) ? s : '';
 }
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';

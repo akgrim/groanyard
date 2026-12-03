@@ -67,6 +67,14 @@ Pinch or mouse wheel to zoom. Drag empty space (or use **Pan**, right-drag or Sp
 
 Gameplay numbers (zombie health, round size, points, prices) live in `src/data/*.json`. Sources are listed in `src/data/SOURCES.md`. Names are spoofs (Jugger-Nog, Speedy Cola, Double Tapioca, Quick Re-Vive, Pack-a-Lunch, Ray Gum, Thunder Gunk, Wunderwaffle, Keno der Toten).
 
+## Menu, accounts and high scores
+
+The title is an interrogation room: the menu runs on the big TV. (Wiggle both hidden sticks, A/D and ←/→ or both screen halves, to break Mace-on free; walk him around the bottom half and sit back down to return.)
+
+- **Online co-op**: Quick match, Host a room (5-character code), or Join by code. 2–4 players, free, peer-to-peer. Details and limits: `NETCODE.md`.
+- **Sign in**: a name plus a 4–6 digit PIN, or *Random name*, or play as a guest. The PIN is only stored as a salted PBKDF2-SHA-256 hash.
+- **High scores**: best round, points or kills per map. Scores are kept on each device today; `LEADERBOARD_SETUP.md` explains how to switch on a free shared online board in about 15 minutes.
+
 ## Deploy (GitHub Pages, free)
 
 The build uses relative paths (`base: './'` in `vite.config.ts`, a relative manifest `start_url`/`scope`, and the service worker registered as `./sw.js` with scope `./`), so it works at `https://<user>.github.io/<repo>/` or any subfolder with no changes.
@@ -83,6 +91,6 @@ When you ship a new version, bump `VERSION` in `public/sw.js` so installed copie
 
 Twin-stick: left thumb walks, right thumb aims. Faint rings at the lower corners mark the resting stick positions — touch near one and the stick snaps to it; touch elsewhere in that half of the screen and the stick appears under your thumb.
 
-**SWAP**, **USE** and **R** sit in a vertical line in the bottom centre, between the sticks, so they stay out of the way of your thumbs.
+The main buttons form a triangle at the bottom centre: **USE** on top, **R** (reload) and **NADE** below it. The extras sit in a small arc beside them: **SWAP**, **RUN** (sprint toggle), **AUTO**, **CLING** and **CLAY**. There is no knife button: tap the right side, then quickly swipe, to knife in that direction.
 
 **Auto-shoot** is on by default. The game fires at the nearest zombie you can see inside a faint ring around you. The ring is full size when you stand still and shrinks while you walk (it eases between the two). Pointing the aim stick picks a target, still inside the ring and in sight. Turn it off from the title screen, the pause menu, or the AUTO button (phones) if you want to fire only by pushing the right stick past the middle (or clicking / holding Space on a computer).
