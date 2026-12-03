@@ -3,6 +3,7 @@ import { BUILTIN_MAPS } from '../sim';
 import type { NetInit } from './GameScene';
 import type { HostHandle, ClientHandle } from '../net/peer';
 import type { LobbyInfo } from '../net/session';
+import { Voice, peerWire, localWire, busWire, opusSdp, VOICE_KBPS } from '../net/voice';
 
 const $ = (id: string) => document.getElementById(id)!;
 type Handle = { kind: 'host'; h: HostHandle } | { kind: 'client'; c: ClientHandle };
@@ -16,6 +17,10 @@ export interface OnlineHooks {
 }
 
 let cur: Handle | null = null, busy = false, inGame = false;
+let voice: Voice | null = null;
+/** Push-to-talk for the current room (null when offline). */
+export function currentVoice() { return voice; }
+export const voiceHooks = { changed: () => {}, ready: (_v: Voice) => {} };
 let hooks: OnlineHooks;
 
 const net = () => import('../net/peer');
@@ -40,11 +45,25 @@ function renderLobby(l: LobbyInfo, mySeat: number, isHost: boolean) {
   status(isHost ? (l.players.length < 2 ? 'Share the code. You can also start alone.' : `${l.players.length} players ready.`) : '');
 }
 
+function startVoice(hd: Handle) {
+  try {
+    const local = /[?&]net=local/.test(location.search);
+    const code = hd.kind === 'host' ? hd.h.host.code : hd.c.client.code;
+    const me = hd.kind === 'host' ? hd.h.me : hd.c.me;
+    const targets = hd.kind === 'host' ? () => hd.h.peers() : () => [hd.c.hostId];
+    const wire = local ? (/[?&]voicewire=bus/.test(location.search) ? busWire(me, targets) : localWire(code, me, targets)) : peerWire(hd.kind === 'host' ? hd.h.peer : hd.c.peer, targets);
+    voice = new Voice(wire, hd.kind, hooks.name());
+    voice.onChange = () => voiceHooks.changed();
+    voiceHooks.ready(voice);
+  } catch (e) { console.info('[voice] off:', e); voice = null; }
+}
+
 function attach(hd: Handle) {
   cur = hd;
+  startVoice(hd);
   if (hd.kind === 'host') {
     const host = hd.h.host;
-    host.onLobby = l => renderLobby(l, 0, true);
+    host.onLobby = l => { renderLobby(l, 0, true); voice?.relayToNew(); };
     host.onPeerLeft = (seat, name) => hooks.peerLeft(seat, name);
     renderLobby(host.lobby(), 0, true);
   } else {
@@ -68,6 +87,8 @@ async function go(fn: () => Promise<Handle>) {
 export function leave() {
   inGame = false;
   if (!cur) return;
+  try { voice?.close(); } catch { /* audio already gone */ }
+  voice = null;
   try { if (cur.kind === 'host') cur.h.close(); else cur.c.close(); } catch { /* already closed */ }
   cur = null; view(false);
 }
@@ -98,5 +119,5 @@ export function initOnline(h: OnlineHooks) {
     inGame = true;
     hooks.startGame(host.mapId, seed, { role: 'host', host, n: names.length, me: 0, names, code: host.code });
   };
-  (window as any).__gyOnline = { state: () => ({ cur: cur?.kind || null, busy, inGame }) };
+  (window as any).__gyOnline = { state: () => ({ cur: cur?.kind || null, busy, inGame }), voice: () => voice, opusSdp, VOICE_KBPS };
 }

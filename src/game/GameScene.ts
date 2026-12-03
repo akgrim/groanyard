@@ -7,6 +7,7 @@ import { Input } from './input';
 import { Lighting, Light } from './lighting';
 import * as AU from './audio';
 import { Hud } from './hud';
+import { isTalking } from './voiceUI';
 import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass } from './gunArt';
 import { bloodPlan, decalCap } from './blood';
 import { PROP_DEFS, MapProp, propSize, propCoverOf } from '../sim/props';
@@ -17,7 +18,8 @@ import { writeWorld } from '../net/snapshot';
 import { EMPTY_CMD } from '../sim/types';
 import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, nearChair } from '../sim/menuRoom';
 
-interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
+interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number; shape?: 'puff' | 'star' | 'chip'; grow?: number; rise?: number }
+interface Ring { x: number; y: number; f: number; r0: number; r1: number; life: number; max: number; color: number; w: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
 export type ZoomMode = 'in' | 'normal' | 'out';
 /** Online play: the host runs the real sim; clients mirror it (see src/net). */
@@ -35,7 +37,7 @@ export class GameScene extends Phaser.Scene {
   heldGuns: Phaser.GameObjects.Image[] = [];
   dropSprites = new Map<number, Phaser.GameObjects.Image>();
   dyn!: Phaser.GameObjects.Graphics; fxg!: Phaser.GameObjects.Graphics; decals!: Phaser.GameObjects.Graphics;
-  parts: Part[] = []; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number; life?: number; max?: number }[] = [];
+  parts: Part[] = []; rings: Ring[] = []; crateT = 0; flashes: Flash[] = []; splats: { x: number; y: number; f: number; r: number; c: number; life?: number; max?: number }[] = [];
   propImgs: { im: Phaser.GameObjects.Image; f: number }[] = [];
   eggImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
   feelImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
@@ -69,7 +71,7 @@ export class GameScene extends Phaser.Scene {
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
     this.zoomMode = d.settings.zoom || 'in';
-    this.prev.clear(); this.zSprites.clear(); this.dropSprites.clear(); this.parts = []; this.flashes = []; this.splats = []; this.acc = 0; this.over = false; this.paused = false;
+    this.prev.clear(); this.zSprites.clear(); this.dropSprites.clear(); this.parts = []; this.rings = []; this.flashes = []; this.splats = []; this.acc = 0; this.over = false; this.paused = false;
     // floors
     this.floorImgs = d.floors.map((cv, i) => {
       const key = 'floor' + i + '_' + d.seed; if (this.textures.exists(key)) this.textures.remove(key);
@@ -109,6 +111,7 @@ export class GameScene extends Phaser.Scene {
     this.input2.autoShoot = d.settings.autoShoot;
     this.hud.show(this.input2.usingTouch);
     document.getElementById('touch')!.classList.toggle('menu-mode', this.menu);
+    document.getElementById('t-walkie')!.classList.toggle('hidden', !this.net); // push-to-talk only in online games
     if (this.menu) {
       this.hud.hide(); document.getElementById('touch')!.classList.toggle('hidden', !this.input2.usingTouch);
       this.menuTxt = this.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#f4ecd0', stroke: '#000', strokeThickness: 4, align: 'center' }).setOrigin(0.5, 1).setDepth(9).setResolution(2);
@@ -309,16 +312,18 @@ export class GameScene extends Phaser.Scene {
         case 'round': AU.play('round', e.s); break;
         case 'roundEnd': AU.play('roundEnd', e.s); break;
         case 'power': AU.play('power'); break;
-        case 'buy': case 'perk': AU.play('buy'); break;
+        case 'buy': AU.play('buy'); break;
+        case 'perk': AU.play('buy'); this.perkFx(e.s || '', e.x || 0, e.y || 0, f); break;
         case 'deny': AU.play('deny'); break;
         case 'power-up': AU.play('power-up', e.s); break;
         case 'reload': AU.play('reload', e.s); break;
         case 'groan': AU.play('groan'); break;
         case 'drop': AU.play('drop', e.s); break;
-        case 'door': AU.play('door'); break;
-        case 'crate': AU.play('crate', e.s); break;
-        case 'bench': AU.play('bench'); break;
-        case 'upgraded': AU.play('upgraded'); break;
+        case 'door': AU.play('door'); this.doorFx(e.x || 0, e.y || 0, f); break;
+        case 'crate': AU.play('crate', e.s); this.crateFx(e.s || '', f); break;
+        case 'wallbuy': this.wallBuyFx(e.x || 0, e.y || 0, f); break;
+        case 'bench': AU.play('bench'); this.benchFx(e.x || 0, e.y || 0, f, 'start'); break;
+        case 'upgraded': { AU.play('upgraded'); const pl = this.sim.world.players[e.p ?? this.me]; if (pl) this.benchFx(pl.x, pl.y, pl.f, 'done'); break; }
         case 'egg': AU.play('egg', e.s); break;
         case 'eggSong': AU.play('eggSong'); AU.playEggSong(this.level.egg?.song, this.level.egg?.volume ?? 0.6); break;
         case 'swipe': AU.play('swipe'); break;
@@ -337,6 +342,75 @@ export class GameScene extends Phaser.Scene {
         case 'gas': AU.play('gas'); break;
         case 'gameover': AU.play('gameover'); this.over = true; this.input2.reset(); this.input2.enabled = false; { const p = this.sim.world.players[this.me]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
       }
+    }
+  }
+  // ---------- machine and room animation cues (all cosmetic: never read by the sim) ----------
+  puff(x: number, y: number, f: number, n: number, color: number, speed: number, size: number, life = 0.9, grow = 14) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = speed * (0.3 + Math.random() * 0.7);
+      this.parts.push({ x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 10, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: life * (0.7 + Math.random() * 0.5), max: life * 1.2, color, size, f, drag: 0.93, shape: 'puff', grow, rise: -8 });
+    }
+  }
+  sparks(x: number, y: number, f: number, n: number, color: number, speed: number, size = 3, life = 0.8, rise = -40) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = speed * (0.3 + Math.random() * 0.8);
+      this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: life * (0.6 + Math.random() * 0.6), max: life * 1.2, color, size: size * (0.7 + Math.random() * 0.6), f, drag: 0.94, shape: 'star', rise });
+    }
+  }
+  chips(x: number, y: number, f: number, n: number, colors: number[], speed: number) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.7);
+      this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.5 + Math.random() * 0.5, max: 1, color: colors[i % colors.length], size: 2 + Math.random() * 3, f, drag: 0.9, shape: 'chip' });
+    }
+  }
+  capParts() { if (this.parts.length > 600) this.parts.splice(0, this.parts.length - 600); }
+  ring(x: number, y: number, f: number, r0: number, r1: number, color: number, life = 0.5, w = 3) { this.rings.push({ x, y, f, r0, r1, life, max: life, color, w }); if (this.rings.length > 24) this.rings.shift(); }
+  doorFx(x: number, y: number, f: number) {
+    this.capParts();
+    this.puff(x, y, f, 14, 0xb9ab94, 70, 14, 1.3, 22);              // room dust rolling out as the barrier lets go
+    this.puff(x, y, f, 8, 0x8a7b66, 40, 18, 1.6, 26);
+    this.chips(x, y, f, 14, [0x7a5632, 0x9b7a4a, 0x5c4328, 0x8d8d8d], 150); // splinters and rubble
+    this.flashes.push({ x, y, f, r: 150, power: 0.5, life: 0.18, max: 0.18 }); this.shake = Math.max(this.shake, 3);
+  }
+  crateFx(kind: string, f: number) {
+    this.capParts();
+    const w = this.sim.world, st = this.sim.level.stations[w.crate.station]; if (!st) return;
+    const bx = st.x, by = st.y, bf = st.f;
+    if (kind === 'spin') { this.ring(bx, by, bf, 8, 46, 0xffe27a, 0.6); this.sparks(bx, by, bf, 10, 0xfff0a0, 80); }
+    else if (kind === 'ready') { this.ring(bx, by, bf, 6, 54, 0xfff6c0, 0.7, 4); this.sparks(bx, by, bf, 16, 0xffffff, 110); this.flashes.push({ x: bx, y: by, f: bf, r: 200, power: 0.8, life: 0.25, max: 0.25 }); }
+    else if (kind === 'take') { this.sparks(bx, by, bf, 14, 0xffe27a, 90); this.ring(bx, by, bf, 6, 36, 0xffe27a, 0.4); }
+    else if (kind === 'teddy') { this.puff(bx, by, bf, 16, 0xe9e2d4, 90, 14, 1.2, 24); this.puff(bx, by, bf, 6, 0xc9a06a, 50, 12, 1.0, 18); this.sparks(bx, by, bf, 8, 0xff9ac8, 100); this.ring(bx, by, bf, 6, 60, 0xffffff, 0.5); this.flashes.push({ x: bx, y: by, f: bf, r: 170, power: 0.6, life: 0.3, max: 0.3 }); }
+    else if (kind === 'moved') { this.puff(bx, by, bf, 12, 0xe9e2d4, 70, 12, 1.0, 20); this.sparks(bx, by, bf, 18, 0xffe27a, 120); this.ring(bx, by, bf, 6, 64, 0xffe27a, 0.6); }
+    void f;
+  }
+  wallBuyFx(x: number, y: number, f: number) { this.capParts(); this.puff(x, y, f, 7, 0xe6e3da, 45, 8, 0.7, 12); this.sparks(x, y, f, 8, 0xfff0a0, 70, 2.5, 0.6); this.ring(x, y, f, 4, 26, 0xfff0a0, 0.35, 2); }
+  perkFx(perk: string, x: number, y: number, f: number) {
+    this.capParts();
+    const col: Record<string, number> = { ironhide: 0xff5a4a, quickhands: 0x5fe08a, secondwind: 0x5fb4ff, rapidpulse: 0xffa24a };
+    const c = col[perk] ?? 0x9fe8ff;
+    this.ring(x, y, f, 6, 52, c, 0.6, 3); this.ring(x, y, f, 3, 30, 0xffffff, 0.4, 2);
+    this.sparks(x, y, f, 18, c, 110, 3, 0.9); this.puff(x, y, f, 6, c, 40, 10, 0.8, 16);
+    this.flashes.push({ x, y, f, r: 210, power: 0.8, life: 0.3, max: 0.3 });
+  }
+  benchFx(x: number, y: number, f: number, phase: 'start' | 'done') {
+    this.capParts();
+    if (phase === 'start') { this.ring(x, y, f, 10, 44, 0xc58bff, 0.6, 3); this.sparks(x, y, f, 14, 0xd9b0ff, 70, 3, 1.1, -20); this.puff(x, y, f, 5, 0x7a4fb0, 25, 10, 1.0, 12); this.flashes.push({ x, y, f, r: 170, power: 0.6, life: 0.3, max: 0.3 }); }
+    else { this.ring(x, y, f, 6, 70, 0xe0b8ff, 0.7, 4); this.ring(x, y, f, 4, 40, 0xffffff, 0.5, 2); this.sparks(x, y, f, 28, 0xe9c8ff, 150, 3.5, 1.1); this.puff(x, y, f, 8, 0xb070e8, 70, 12, 0.9, 20); this.flashes.push({ x, y, f, r: 280, power: 1, life: 0.35, max: 0.35 }); }
+  }
+  /** Things that keep going while a machine is busy: the box sparkles while it spins/waits, the PaP bench swirls while packing. */
+  ambientFx(dt: number) {
+    const w = this.sim.world, lv = this.sim.level, c = w.crate;
+    this.crateT += dt;
+    if (this.crateT > 0.07 && (c.state === 'spin' || c.state === 'ready')) {
+      this.crateT = 0; const st = lv.stations[c.station];
+      if (st) {
+        const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 16;
+        this.parts.push({ x: st.x + Math.cos(a) * r, y: st.y + Math.sin(a) * r, vx: 0, vy: 0, life: 0.7, max: 0.8, color: c.state === 'spin' ? 0xffe27a : 0xffffff, size: 2.5 + Math.random() * 2, f: st.f, drag: 0.95, shape: 'star', rise: -34 });
+      }
+    }
+    for (const pl of w.players) for (const ws of pl.weapons) if (ws.upT > 0 && Math.random() < dt * 14) {
+      const a = Math.random() * Math.PI * 2;
+      this.parts.push({ x: pl.x + Math.cos(a) * 14, y: pl.y + Math.sin(a) * 14, vx: Math.cos(a + 1.57) * 30, vy: Math.sin(a + 1.57) * 30, life: 0.6, max: 0.7, color: 0xd9b0ff, size: 2.5, f: pl.f, drag: 0.96, shape: 'star', rise: -26 });
     }
   }
   burst(x: number, y: number, f: number, n: number, color: number, speed: number, size: number) {
@@ -542,7 +616,7 @@ export class GameScene extends Phaser.Scene {
       const sp = this.pSprites[i], q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
       sp.setVisible(pl.f === pf && !pl.out).setPosition(q.x, q.y).setRotation(pl.ang).setScale(spriteScale('player'));
       const tag = this.nameTags[i];
-      if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText(pl.downed ? `${pl.name} · DOWN` : pl.name).setColor(pl.downed ? '#ff8080' : '#bff5c8');
+      if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText((isTalking(pl.name) ? '🔊 ' : '') + (pl.downed ? `${pl.name} · DOWN` : pl.name)).setColor(pl.downed ? '#ff8080' : '#bff5c8');
       sp.setAlpha(pl.downed ? 0.45 : pl.inv > 0 && Math.floor(w.time * 10) % 2 === 0 ? 0.5 : 1);
       this.animate(sp, 'player', pl.downed ? 'down' : pl.firedT > 0 ? 'shoot' : pl.reloadT > 0 ? 'reload' : pl.moving ? 'walk' : 'idle', null);
       const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
@@ -624,8 +698,20 @@ export class GameScene extends Phaser.Scene {
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const q = this.parts[i]; q.life -= dt; if (q.life <= 0) { this.parts.splice(i, 1); continue; }
       q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.pow(q.drag, dt * 30); q.vy *= Math.pow(q.drag, dt * 30);
-      if (q.f === pf) fx.fillStyle(q.color, Math.min(1, q.life / q.max + 0.2)).fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
+      if (q.rise) q.vy += q.rise * dt; if (q.grow) q.size += q.grow * dt;
+      if (q.f !== pf) continue;
+      const k = q.life / q.max;
+      if (q.shape === 'puff') fx.fillStyle(q.color, 0.5 * Math.min(1, k * 1.4)).fillCircle(q.x, q.y, q.size * 0.6);
+      else if (q.shape === 'star') { const a = Math.min(1, k * 1.6), r = q.size * (0.6 + 0.6 * k); fx.fillStyle(q.color, a * 0.35).fillCircle(q.x, q.y, r * 1.8); fx.fillStyle(q.color, a).fillRect(q.x - r, q.y - 0.7, r * 2, 1.4).fillRect(q.x - 0.7, q.y - r, 1.4, r * 2); fx.fillStyle(0xffffff, a).fillCircle(q.x, q.y, 1); }
+      else fx.fillStyle(q.color, Math.min(1, k + 0.2)).fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
     }
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i]; r.life -= dt; if (r.life <= 0) { this.rings.splice(i, 1); continue; }
+      if (r.f !== pf) continue;
+      const k = 1 - r.life / r.max, rad = r.r0 + (r.r1 - r.r0) * (1 - Math.pow(1 - k, 2));
+      fx.lineStyle(r.w, r.color, (1 - k) * 0.85).strokeCircle(r.x, r.y, rad);
+    }
+    this.ambientFx(dt);
     this.drawTrapsGasTele(fx, w, pf);
     // aim line for touch players (helps without a cursor)
     if (this.input2.usingTouch && this.input2.sticks.aim) { fx.lineStyle(1, 0xffffff, 0.25); fx.lineBetween(pp.x, pp.y, pp.x + Math.cos(p.ang) * 160, pp.y + Math.sin(p.ang) * 160); }

@@ -12,6 +12,8 @@ npm test               # simulation unit tests (determinism, pathing, rules, map
 npm run build          # production build into dist/
 npm run smoke          # headless Chrome test on desktop + phone sizes, screenshots in qa/
 npm run smoke:online   # two players over a same-browser link: lobby, quick match, play, host leaving
+npm run smoke:voice    # walkie: 3 Chrome pages with a fake mic, hold-to-talk, relay, icons, mute, denied message
+npm run smoke:fx       # drives real door / box / perk / PaP actions and screenshots the particle cues
 npm run smoke:editor   # headless Chrome test of the map editor (uploads, paint, place, pinch, export, autosave, play-test)
 npm run preview        # serve the built game at http://localhost:4173 (works offline after one visit)
 ```
@@ -71,6 +73,7 @@ Gameplay numbers (zombie health, round size, points, prices) live in `src/data/*
 
 The title is a playable level: a small interrogation room in the game's own engine and art, with no zombies; the menu runs on the big TV across the top. Mace-on starts strapped in the chair. Wiggle both sticks side to side (or A/D and ←/→) to break free, walk around with the normal controls, and walk back to the chair and press USE (E) to sit down.
 
+- **Walkie (online)**: hold the WALKIE button (or V) to talk to your team; Opus mono ~20 kbps, a static click on start/end, 🔊 by the speaker's name; "Voice chat" in settings mutes others. The mic is only asked for on your first press.
 - **Online co-op**: Quick match, Host a room (5-character code), or Join by code. 2–4 players, free, peer-to-peer. Details and limits: `NETCODE.md`.
 - **Sign in**: a name plus a 4–6 digit PIN, or *Random name*, or play as a guest. The PIN is only stored as a salted PBKDF2-SHA-256 hash.
 - **High scores**: best round, points or kills per map. Scores are kept on each device today; `LEADERBOARD_SETUP.md` explains how to switch on a free shared online board in about 15 minutes.

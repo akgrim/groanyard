@@ -13,7 +13,9 @@
     "smoke:editor": "node tools/smoke-editor.mjs",
     "smoke:online": "node tools/online-smoke.mjs local",
     "smoke:touch": "node tools/touch-e2e.mjs 60",
-    "smoke:qa": "node tools/qa-shots.mjs"
+    "smoke:qa": "node tools/qa-shots.mjs",
+    "smoke:voice": "node tools/voice-smoke.mjs",
+    "smoke:fx": "node tools/fx-shots.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

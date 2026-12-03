@@ -663,11 +663,12 @@ export class Sim {
       const s = lv.stations[pr.ref], have = p.weapons.find(x => x.id === s.ref);
       if (!this.pay(p, pr.cost)) return;
       if (have) { const d = this.wdef(have); have.mag = d.mag; have.res = d.reserve; } else this.giveWeapon(p, s.ref);
+      this.ev({ type: 'wallbuy', s: s.ref, x: s.x, y: s.y, f: s.f, p: p.id });
     } else if (pr.kind === 'perk') {
       const s = lv.stations[pr.ref]; if (!this.pay(p, pr.cost)) return;
       p.perks[s.ref] = 1;
       if (s.ref === 'ironhide') { p.maxhp = D.player.ironHideHp; p.hp = p.maxhp; }
-      this.ev({ type: 'perk', s: s.ref, p: p.id });
+      this.ev({ type: 'perk', s: s.ref, p: p.id, x: s.x, y: s.y, f: s.f });
     } else if (pr.kind === 'power') {
       if (!this.pay(p, pr.cost)) return;
       this.turnPowerOn();
@@ -677,7 +678,7 @@ export class Sim {
       else if (c.state === 'ready' && c.owner === p.id) { this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
     } else if (pr.kind === 'bench') {
       const ws = p.weapons[p.cur]; if (!this.pay(p, pr.cost)) return;
-      ws.upT = UPGRADE_SECONDS; p.reloadT = 0; this.ev({ type: 'bench', s: ws.id });
+      ws.upT = UPGRADE_SECONDS; p.reloadT = 0; { const bs = lv.stations[pr.ref]; this.ev({ type: 'bench', s: ws.id, p: p.id, x: bs?.x, y: bs?.y, f: bs?.f }); }
     } else if (pr.kind === 'trap') {
       if (!this.pay(p, pr.cost)) return;
       const st = w.traps[pr.ref]; if (!st) return;

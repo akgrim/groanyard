@@ -2,6 +2,7 @@
 import Phaser from 'phaser';
 import { BUILTIN_MAPS, GMap, buildLevel, parseMap, serializeMap, menuRoomMap } from '../sim';
 import { installErrorNet } from './errors';
+import { initVoiceUI } from './voiceUI';
 import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
@@ -14,7 +15,7 @@ import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 
 const $ = (id: string) => document.getElementById(id)!;
-interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
+interface Save { voiceMute?: boolean; bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
 const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, gore: true, zoom: 'in', ...safeJSON(localStorage.getItem('groanyard_web_save')) };
 if (save.gore == null) save.gore = true;
 if (save.zoom !== 'in' && save.zoom !== 'normal' && save.zoom !== 'out') save.zoom = 'in';
@@ -199,6 +200,7 @@ installErrorNet(() => {
 
 // ---------- online co-op ----------
 initAccountUI();
+initVoiceUI({ muted: () => !!save.voiceMute, setMuted: m => { save.voiceMute = m; persist(); } });
 initOnline({
   name: currentName,
   startGame: (mapId, seed, net) => { const m = BUILTIN_MAPS.find(x => x.id === mapId) || BUILTIN_MAPS[0]; start(m.make(), m.id, seed, false, net); },

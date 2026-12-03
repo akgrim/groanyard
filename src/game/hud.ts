@@ -1,6 +1,7 @@
 /* The HUD is plain HTML on top of the canvas: crisp text at any size, cheap to update. */
 import { Sim, Prompt, POWERS, PERKS, WEAPONS, upgradedDef } from '../sim';
 import { Input } from './input';
+import { isTalking, talkVersion } from './voiceUI';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -90,11 +91,11 @@ export class Hud {
     const el = document.getElementById('h-team'); if (!el) return;
     const ps = sim.world.players;
     if (!room) { if (this.teamKey) { el.innerHTML = ''; this.teamKey = ''; } el.classList.add('hidden'); return; }
-    const key = room + ps.map(p => `${p.name}${p.points}${p.downed ? 1 : 0}${p.out ? 1 : 0}`).join();
+    const key = room + talkVersion + ps.map(p => `${p.name}${p.points}${p.downed ? 1 : 0}${p.out ? 1 : 0}`).join();
     if (key === this.teamKey) return;
     this.teamKey = key; el.classList.remove('hidden');
     const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
-    el.innerHTML = `<div class="tm-room">ROOM ${esc(room)}</div>` + ps.map((p, i) => `<div class="tm-p${i === me ? ' me' : ''}${p.downed ? ' down' : ''}${p.out ? ' out' : ''}"><span>${esc(p.name || 'P' + (i + 1))}</span><b>${p.out ? 'OUT' : p.downed ? 'DOWN' : p.points}</b></div>`).join('');
+    el.innerHTML = `<div class="tm-room">ROOM ${esc(room)}</div>` + ps.map((p, i) => `<div class="tm-p${i === me ? ' me' : ''}${p.downed ? ' down' : ''}${p.out ? ' out' : ''}"><span>${isTalking(p.name || '') ? '<i class="talk">🔊</i>' : ''}${esc(p.name || 'P' + (i + 1))}</span><b>${p.out ? 'OUT' : p.downed ? 'DOWN' : p.points}</b></div>`).join('');
   }
   update(sim: Sim, pr: Prompt | null, input: Input, me = 0, room = '') {
     this.tickPops();

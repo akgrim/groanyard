@@ -111,6 +111,13 @@ $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer 
 - [x] Error net (`src/game/errors.ts`): frame errors logged (localStorage `gy_errors`), a burst shows "Something broke" with Back to menu / Reload.
 - [x] Tests: `tests/touch.test.ts`, `tests/walls.test.ts`, `tests/bot.test.ts` (input bot buys every door, power, perks, box, then plays rounds 1–5; and rounds 1–4 with doors shut), `tools/touch-e2e.mjs` (CDP multi-touch, 60 cycles), `tools/qa-shots.mjs` (menu room, rooms, arrows + reload ring, game over).
 
+## Walkie + animation cues (3 Dec 2026)
+
+- [x] Push-to-talk voice (`src/net/voice.ts`, `src/game/voiceUI.ts`): WebRTC audio over PeerJS media calls (each call is its own RTCPeerConnection, so the game's data channels and the 30 Hz tick are untouched). Star topology: clients call the host, the host relays each client to the others and sends its own mic to everyone (2–4 players). Opus mono, SDP capped at 20 kbps (`maxaveragebitrate`, `b=AS:24`, FEC + DTX on, sender `maxBitrate`), echo cancellation / noise suppression / auto gain on. Hold the WALKIE button in the arc (or hold V). The mic permission is asked on the first press only; the mic is gated through a WebAudio gain so nothing is sent between presses. Static click on talk start and end (heard by the talker and the listeners). 🔊 on the speaker's name tag and in the team list; "Voice chat" toggle in settings mutes others; a readable message if the mic is blocked or the page isn't https.
+- [x] Animation cues (cosmetic only, never read by the sim): door opening throws dust clouds + wood/rubble chips; wall-buy chalk puff + sparkles; perk bottle ring + coloured sparks; mystery box sparkles while spinning/waiting, flash + ring when ready, teddy smoke puff, moved-box puff; Pack-a-Lunch swirl while packing, big purple burst when done. Sim events gained positions (`wallbuy`, `perk`, `bench`).
+- Tests: `tests/voice.test.ts` (8), `tests/fx-events.test.ts` (2), `tools/voice-smoke.mjs` (3 real Chrome pages, fake mic), `tools/fx-shots.mjs`.
+- Limits: the box this was built on blocks WebRTC UDP, so live PeerJS media (real network, STUN) has only been exercised through the signalling-free test bus plus a local SDP negotiation, not end to end across the internet.
+
 ---
 
 ## Loop / credit guards

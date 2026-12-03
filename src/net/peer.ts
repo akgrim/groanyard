@@ -10,6 +10,7 @@ export const ICE: RTCIceServer[] = [
   { urls: 'stun:global.stun.twilio.com:3478' }
 ];
 export const PREFIX = 'groanyard-v1-';
+export const IS_LOCAL_NET = typeof location !== 'undefined' && /[?&]net=local/.test(location.search);
 export const QUICK_ROOMS = 6;
 export const CONNECT_FAIL = "Couldn't connect. The other player may be behind a strict network (school, office or some mobile data). Try Wi-Fi, or host your own room and share the code.";
 
@@ -46,22 +47,23 @@ function localHost(c: string, name: string): HostHandle {
     if (!l) { l = { id: from, sendRel: x => ch.postMessage({ from: 'host', to: from, m: x }), sendFast: x => ch.postMessage({ from: 'host', to: from, m: x }), close: () => {} }; links.set(from, l); }
     host.handle(l, m);
   };
-  return { host, peer: null as unknown as PeerT, close: () => { host.endAll('The host closed the room.'); setTimeout(() => ch.close(), 200); } };
+  return { host, peer: null as unknown as PeerT, me: 'host', hostId: 'host', peers: () => [...links.keys()], close: () => { host.endAll('The host closed the room.'); setTimeout(() => ch.close(), 200); } };
 }
 function localJoin(code: string, name: string, timeoutMs: number): Promise<ClientHandle> {
-  const ch = new BroadcastChannel(PREFIX + normCode(code)), me = 'c' + Math.random().toString(36).slice(2, 8);
+  const ch = new BroadcastChannel(PREFIX + normCode(code)), me = 'c' + Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36)).join('');
   const link: Link = { id: 'host', sendRel: m => ch.postMessage({ from: me, to: 'host', m }), sendFast: m => ch.postMessage({ from: me, to: 'host', m }), close: () => ch.close() };
   const client = new NetClient(link, name);
   ch.onmessage = e => { if (e.data?.to === me) client.handle(e.data.m); };
   return new Promise((res, rej) => {
     const t = setTimeout(() => { ch.close(); rej(new Error('No room with that code. Check the code and try again.')); }, timeoutMs);
-    client.onWelcome = () => { clearTimeout(t); res({ client, peer: null as unknown as PeerT, close: () => client.leave() }); };
+    client.onWelcome = () => { clearTimeout(t); res({ client, peer: null as unknown as PeerT, me, hostId: 'host', close: () => client.leave() }); };
     client.onReject = why => { clearTimeout(t); ch.close(); rej(new Error(why)); };
     client.hello();
   });
 }
 
-export interface HostHandle { host: NetHost; peer: PeerT; close(): void }
+/** `me` / `hostId` / `peers()` are for voice chat: who to call (separate media connections). */
+export interface HostHandle { host: NetHost; peer: PeerT; me: string; hostId: string; peers(): string[]; close(): void }
 export async function hostRoom(name: string, code?: string): Promise<HostHandle> {
   const c = code || makeRoomCode();
   if (LOCAL) return localHost(c, name);
@@ -78,10 +80,10 @@ export async function hostRoom(name: string, code?: string): Promise<HostHandle>
     conn.on('close', gone); conn.on('error', gone);
   });
   peer.on('disconnected', () => { try { peer.reconnect(); } catch { /* broker gone; existing links keep working */ } });
-  return { host, peer, close: () => { host.endAll('The host closed the room.'); setTimeout(() => peer.destroy(), 300); } };
+  return { host, peer, me: peer.id, hostId: peer.id, peers: () => [...links.keys()], close: () => { host.endAll('The host closed the room.'); setTimeout(() => peer.destroy(), 300); } };
 }
 
-export interface ClientHandle { client: NetClient; peer: PeerT; close(): void }
+export interface ClientHandle { client: NetClient; peer: PeerT; me: string; hostId: string; close(): void }
 /** Connect to a room. Resolves once the host says welcome; rejects with a readable message. */
 export async function joinRoom(code: string, name: string, timeoutMs = 9000): Promise<ClientHandle> {
   if (LOCAL) return localJoin(code, name, Math.min(timeoutMs, 2500));
@@ -103,7 +105,7 @@ export async function joinRoom(code: string, name: string, timeoutMs = 9000): Pr
       client.hello();
     });
     rel.on('close', () => { if (!done) fail(CONNECT_FAIL, 'closed before welcome'); else client.onEnd('Lost the connection to the host.'); });
-    client.onWelcome = () => { if (done) return; done = true; clearTimeout(t); res({ client, peer, close: () => { client.leave(); setTimeout(() => peer.destroy(), 300); } }); };
+    client.onWelcome = () => { if (done) return; done = true; clearTimeout(t); res({ client, peer, me: peer.id, hostId: target, close: () => { client.leave(); setTimeout(() => peer.destroy(), 300); } }); };
     client.onReject = why => fail(why);
   });
 }
