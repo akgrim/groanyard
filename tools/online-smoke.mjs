@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
 // `broker` checks the real free PeerJS broker (room creation, wrong code). This box blocks UDP, so
 // real WebRTC data can't flow here; that path is covered by the loopback unit tests.
 const MODE = process.argv[2] || 'local';
-const PORT = 4182, URL0 = `http://127.0.0.1:${PORT}/` + (MODE === 'local' ? '?net=local' : '');
+const PORT = 4182, URL0 = (process.env.GY_URL || `http://127.0.0.1:${PORT}/`) + (MODE === 'local' ? '?net=local' : '');
 mkdirSync('qa', { recursive: true });
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
 process.on('exit', () => { try { process.kill(-server.pid); } catch {} });
