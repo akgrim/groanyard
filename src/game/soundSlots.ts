@@ -85,7 +85,7 @@ const CLASS_SLOTS: SoundSlot[] = GUN_CLASSES.flatMap(cls => GUN_EVENTS.map(ev =>
   id: `gunclass_${cls}_${ev}`, label: `Class default, ${cls}: ${evLabel(ev)}`, section: 'guns' as SoundSection, legacy: [], maxBytes: SFX_MAX,
   proc: `gun:${cls}:${ev}`, covers: PER_GUN.filter(g => g.fallback === `gunclass_${cls}_${ev}`).map(g => g.id)
 }))).filter(s => s.covers!.length);
-export const GUN_SLOTS: SoundSlot[] = [...CLASS_SLOTS, ...PER_GUN];
+export const GUN_SLOTS: SoundSlot[] = [...PER_GUN, ...CLASS_SLOTS];
 export const SOUND_SLOTS: SoundSlot[] = [...GENERAL, ...GROAN_SLOTS, ...MUSIC_SLOTS, ...GUN_SLOTS];
 export const SLOT_BY_ID = new Map(SOUND_SLOTS.map(s => [s.id, s]));
 /** legacy id -> slot id, so old play() calls find uploads */

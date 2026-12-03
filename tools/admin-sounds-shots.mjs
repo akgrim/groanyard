@@ -40,13 +40,17 @@ const up = await page.evaluate(async () => {
   const bad = await window.__gySoundAdmin.addFiles('zombie_groan_walker', [new File([b], 'x.flac', { type: 'audio/flac' })]);
   return { files: [...document.querySelectorAll('[data-slot=zombie_groan_walker] .sa-file span')].map(e => e.textContent), msg: document.getElementById('sa-msg').textContent };
 });
+const junk = await page.evaluate(async () => { await window.__gySoundAdmin.addFiles('zombie_groan_walker', [new File([new Uint8Array(500)], 'broken.wav', { type: 'audio/wav' })]); return document.getElementById('sa-msg').textContent; });
+ok(/cannot decode/.test(junk), 'an undecodable file is refused with a message: ' + junk);
 ok(up.files.length === 1 && /zombie_groan_walker_01\.wav/.test(up.files[0]), 'upload is stored and renamed to slot_nn ' + JSON.stringify(up));
 await page.screenshot({ path: 'qa/sound-admin-upload-phone.png' });
 const left = await page.evaluate(async () => { document.querySelector('[data-slot=zombie_groan_walker] [data-act=reset]').click(); await new Promise(r => setTimeout(r, 500)); return document.querySelectorAll('[data-slot=zombie_groan_walker] .sa-file').length; });
 ok(left === 0, 'reset to default removes the uploads');
 const all = await page.evaluate(async () => {
   window.__gyNoConfirm = true;
-  const b = new Uint8Array([82,73,70,70,36,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,64,31,0,0,128,62,0,0,2,0,16,0,100,97,116,97,0,0,0,0]).buffer;
+  const sr = 8000, n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b); const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin(i / 4) * 8000, true);
   window.__gySoundAdmin.setTab('guns');
   await window.__gySoundAdmin.addFiles('gunclass_pistol_fire', [new File([b], 'pew.wav', { type: 'audio/wav' })]);
   await window.__gySoundAdmin.setToAll('gunclass_pistol_fire'); await new Promise(r => setTimeout(r, 400));

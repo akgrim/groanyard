@@ -9,24 +9,35 @@ let tab: SoundSection = 'sfx', files: SoundFile[] = [];
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
 const msg = (t: string, err = false) => { const m = $('sa-msg'); m.textContent = t; m.classList.toggle('err', err); };
 
-async function refresh() { files = await allSounds(); await AU.reloadCustomSounds(); render(); }
+async function refresh() {
+  files = await allSounds(); const bad = await AU.reloadCustomSounds();
+  if (bad.length) { // never leave a file that cannot play looking like it works
+    for (const id of bad) await deleteSound(id);
+    files = await allSounds(); msg(`${bad.length} file(s) could not be decoded on this device and were removed. Try an .m4a (AAC) or .wav.`, true);
+  }
+  render();
+}
 function nextN(slot: string) { let n = 1; const used = new Set(files.filter(f => f.slot === slot).map(f => f.name)); while ([...used].some(u => u.startsWith(uploadName(slot, n, '').slice(0, -1)))) n++; return n; }
 async function addFiles(slot: SoundSlot, list: FileList | File[], replaceId?: string) {
   for (const file of Array.from(list)) {
     const why = uploadProblem(slot, file.name, file.type, file.size); if (why) { msg(`${file.name}: ${why}`, true); continue; }
     const have = files.filter(f => f.slot === slot.id).length;
     if (!replaceId && have >= MAX_FILES_PER_SLOT) { msg(`A slot holds at most ${MAX_FILES_PER_SLOT} files.`, true); break; }
+    const data = await file.arrayBuffer();
+    if (!(await AU.canDecode(data))) { msg(`${file.name}: this device cannot decode that file. Try an .m4a (AAC) or .wav.`, true); continue; }
     const ext = (file.name.split('.').pop() || 'm4a').toLowerCase(), old = replaceId ? files.find(f => f.id === replaceId) : null;
     const name = old ? old.name.replace(/\.[a-z0-9]+$/, '.' + ext) : uploadName(slot.id, nextN(slot.id), ext);
-    await putSound({ id: old?.id || slot.id + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 7), slot: slot.id, name, orig: file.name, type: file.type, size: file.size, at: Date.now(), data: await file.arrayBuffer() });
+    await putSound({ id: old?.id || slot.id + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 7), slot: slot.id, name, orig: file.name, type: file.type, size: file.size, at: Date.now(), data });
     files = await allSounds();
-    msg(`${old ? 'Replaced' : 'Added'} ${name}.`);
+    msg(`${old ? 'Replaced' : 'Added'} ${name}.` + (slot.covers ? ' This is a default: it only plays for slots with no sound of their own. Use "Set to all" to apply it to all ' + slot.covers.length + '.' : ' It plays right away, even mid-match.'));
   }
   await refresh();
 }
 function pickFile(multiple: boolean, cb: (fl: FileList) => void) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = '.m4a,.mp3,.ogg,.wav,audio/*'; i.multiple = multiple;
-  i.onchange = () => { if (i.files && i.files.length) cb(i.files); }; i.click();
+  // stays in the page until it answers (iOS drops a detached input before its change event)
+  i.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'; document.body.appendChild(i);
+  i.onchange = () => { if (i.files && i.files.length) cb(i.files); i.remove(); }; i.addEventListener('cancel', () => i.remove()); i.click();
 }
 function srcLabel(id: string) {
   const r = AU.resolvedFrom(id);

@@ -17,7 +17,8 @@
     "smoke:voice": "node tools/voice-smoke.mjs",
     "smoke:fx": "node tools/fx-shots.mjs",
     "smoke:hud": "node tools/hud-shots.mjs",
-    "smoke:admin": "node tools/admin-sounds-shots.mjs"
+    "smoke:admin": "node tools/admin-sounds-shots.mjs",
+    "smoke:gunsound": "node tools/gun-sound-smoke.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

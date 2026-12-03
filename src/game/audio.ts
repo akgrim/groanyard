@@ -1,6 +1,7 @@
 import { spatialGain, spatialPan, pickVariant, voiceToDrop, SPATIAL_MIN_GAIN } from './spatial';
 import { SLOT_OF_LEGACY, SLOT_BY_ID, clampFreq, Freq, resolveSound } from './soundSlots';
 import { allSounds } from './soundStore';
+import { gunClass } from './gunClass';
 /* Sound loader and playback. Prefers OGG, falls back to MP3, then a tiny live blip
    if a file is missing. Every event ID maps to its own unique sample — nothing is reused. */
 let ctx: AudioContext | null = null, master: GainNode | null = null, muted = false;
@@ -12,7 +13,11 @@ let eggPlaying = false;
 
 export function initAudio() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-  try { ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = muted ? 0 : 0.35; master.connect(ctx.destination); } catch { ctx = null; }
+  try {
+    ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = muted ? 0 : 0.35; master.connect(ctx.destination);
+    // iOS starts the context suspended until a touch; uploads decoded before that are decoded again once it runs
+    ctx.onstatechange = () => { if (ctx?.state === 'running' && needRedecode) { needRedecode = false; reloadCustomSounds().catch(() => {}); } };
+  } catch { ctx = null; }
 }
 export function setMuted(m: boolean) {
   muted = m;
@@ -24,8 +29,15 @@ export function isEggSongPlaying() { return eggPlaying && !muted; }
 
 async function decode(buf: ArrayBuffer): Promise<AudioBuffer | null> {
   if (!ctx) return null;
-  try { return await ctx.decodeAudioData(buf.slice(0)); } catch { return null; }
+  const c = ctx, copy = buf.slice(0);
+  // promise form (a rejection means the file is bad); only very old Safari lacks it and needs the callback form
+  let r: Promise<AudioBuffer> | undefined;
+  try { r = c.decodeAudioData(copy) as any; } catch { r = undefined; }
+  if (r && typeof (r as any).then === 'function') { try { return await r; } catch { return null; } }
+  return new Promise(res => { try { const q: any = c.decodeAudioData(buf.slice(0), b => res(b), () => res(null)); q?.catch?.(() => {}); } catch { res(null); } });
 }
+/** Can this device decode the file? Used by the admin upload so a bad file is refused instead of silently never playing. */
+export async function canDecode(data: ArrayBuffer): Promise<boolean> { initAudio(); return !!(await decode(data)); }
 async function fetchBuf(url: string): Promise<AudioBuffer | null> {
   try {
     const r = await fetch(url, { cache: 'force-cache' });
@@ -70,6 +82,8 @@ function playBuf(id: string, vol = 1) {
   return true;
 }
 
+/** Slot for a gun event; a gun that has no slot of its own (custom-map guns) uses its class default. */
+function gunSlotFor(gun: string, ev: 'fire' | 'reload' | 'empty') { const id = 'gun_' + gun + '_' + ev; return SLOT_BY_ID.has(id) ? id : 'gunclass_' + gunClass(gun) + '_' + ev; }
 function fireId(gun?: string) { return gun ? 'sfx_gun_' + gun + '_fire' : ''; }
 function reloadId(gun?: string) { return gun ? 'sfx_gun_' + gun + '_reload' : ''; }
 
@@ -93,8 +107,8 @@ export function play(name: string, arg?: string) {
   initAudio();
   let id = name;
   switch (name) {
-    case 'shot': if (arg && SLOT_BY_ID.has('gun_' + arg + '_fire') && playSlot('gun_' + arg + '_fire')) return; id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
-    case 'reload': if (arg && SLOT_BY_ID.has('gun_' + arg + '_reload') && playSlot('gun_' + arg + '_reload')) return; id = reloadId(arg) || 'sfx_gun_m1911_reload'; break;
+    case 'shot': if (arg && playSlot(gunSlotFor(arg, 'fire'))) return; id = fireId(arg) || 'sfx_gun_m1911_fire'; break;
+    case 'reload': if (arg && playSlot(gunSlotFor(arg, 'reload'))) return; id = reloadId(arg) || 'sfx_gun_m1911_reload'; break;
     case 'hit': id = arg === 'head' ? 'sfx_zombie_hit_head' : 'sfx_zombie_hit'; break;
     case 'kill': id = arg === 'head' ? 'sfx_zombie_kill_head' : 'sfx_zombie_kill'; break;
     case 'impact': id = 'sfx_bullet_impact_wall'; break;
@@ -238,16 +252,28 @@ export function playTear(x: number, y: number): boolean {
 }
 
 /* ---------- Admin sound slots: uploads (IndexedDB, this device only) override the shipped sounds ---------- */
-const customBufs = new Map<string, { id: string; buf: AudioBuffer }[]>();
+let customBufs = new Map<string, { id: string; buf: AudioBuffer }[]>();
+/** QA trail: the last sounds played through the slot system (which source won). */
+export const playLog: { slot: string; from: string; at: number }[] = [];
+const logPlay = (slot: string, from: string) => { playLog.push({ slot, from, at: Date.now() }); if (playLog.length > 60) playLog.shift(); };
 const slotHist = new Map<string, number[]>();
-export async function reloadCustomSounds() {
-  initAudio(); customBufs.clear();
-  if (!ctx) return;
-  for (const f of await allSounds()) {
-    const b = await decode(f.data); if (!b) continue;
-    if (!customBufs.has(f.slot)) customBufs.set(f.slot, []);
-    customBufs.get(f.slot)!.push({ id: f.id, buf: b });
-  }
+let needRedecode = false, reloading: Promise<string[]> | null = null;
+/** Decode every upload and swap the table in one step (a play never sees a half-empty table). Returns the ids that would not decode. */
+export function reloadCustomSounds(): Promise<string[]> {
+  // calls made while one is running chain after it, so the last call always wins
+  const run = async () => {
+    initAudio(); const next = new Map<string, { id: string; buf: AudioBuffer }[]>(), bad: string[] = [];
+    if (!ctx) return bad;
+    needRedecode = ctx.state !== 'running';
+    for (const f of await allSounds()) {
+      const b = await decode(f.data); if (!b) { bad.push(f.id); continue; }
+      if (!next.has(f.slot)) next.set(f.slot, []);
+      next.get(f.slot)!.push({ id: f.id, buf: b });
+    }
+    customBufs = next; return bad;
+  };
+  reloading = (reloading || Promise.resolve([] as string[])).then(run, run);
+  return reloading;
 }
 export const hasCustom = (slot: string) => !!customBufs.get(slot)?.length;
 export const customCount = (slot: string) => customBufs.get(slot)?.length || 0;
@@ -260,7 +286,7 @@ function route(src: AudioNode, gain: number, pan?: number) {
 function playSlotBuf(slot: string, vol = 1, pan?: number, loop = false): AudioBufferSourceNode | null {
   if (!ctx || !master || muted) return null;
   const list = customBufs.get(slot); if (!list?.length) return null;
-  const s = ctx.createBufferSource(); s.buffer = list[pickSlot(slot, list.length)].buf; s.loop = loop; route(s, vol, pan); s.start(); return s;
+  const s = ctx.createBufferSource(); s.buffer = list[pickSlot(slot, list.length)].buf; s.loop = loop; route(s, vol, pan); s.start(); logPlay(slot, 'upload'); return s;
 }
 /** Play a slot: upload, else built-in, else class / group default upload, else procedural. Optional position. */
 export function playSlot(slot: string, at?: { x: number; y: number }, vol = 1): boolean {
@@ -268,9 +294,9 @@ export function playSlot(slot: string, at?: { x: number; y: number }, vol = 1): 
   let gain = vol, pan: number | undefined;
   if (at) { const dx = at.x - listenerX, d = Math.hypot(dx, at.y - listenerY); gain *= spatialGain(d); if (gain < SPATIAL_MIN_GAIN) return false; pan = spatialPan(dx); }
   const r = resolveSound(slot, hasCustom, id => buffers.has(id));
-  if (r.from === 'upload' || r.from === 'class') return !!playSlotBuf(r.slot, gain, pan);
-  if (r.from === 'builtin') { const s = ctx.createBufferSource(); s.buffer = buffers.get(r.ids[pickSlot(slot, r.ids.length)])!; route(s, gain, pan); s.start(); return true; }
-  if (r.from === 'procedural') return procSound(r.proc, gain, pan);
+  if (r.from === 'upload' || r.from === 'class') { const ok = !!playSlotBuf(r.slot, gain, pan); if (ok && r.slot !== slot) logPlay(slot, 'class'); return ok; }
+  if (r.from === 'builtin') { logPlay(slot, 'builtin'); const s = ctx.createBufferSource(); s.buffer = buffers.get(r.ids[pickSlot(slot, r.ids.length)])!; route(s, gain, pan); s.start(); return true; }
+  if (r.from === 'procedural') { logPlay(slot, 'procedural'); return procSound(r.proc, gain, pan); }
   return false;
 }
 /* Procedural defaults (code-made, original): gun classes, groans per type, a soft room bed. */
@@ -320,7 +346,7 @@ export function previewSlot(slot: string) {
 /** Empty-mag hammer click: an upload for gun_<id>_empty, else a small procedural click. */
 export function playGunEmpty(gun: string) {
   if (!ctx || !master || muted) return;
-  if (SLOT_BY_ID.has('gun_' + gun + '_empty') && playSlot('gun_' + gun + '_empty', undefined, 0.9)) return;
+  if (playSlot(gunSlotFor(gun, 'empty'), undefined, 0.9)) return;
   procSound('gun:pistol:empty', 0.9);
 }
 /** How often a trigger-less slot plays (idle groans, ambience one-shots); Admin can change it. */
