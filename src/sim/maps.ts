@@ -1,6 +1,8 @@
 /* Built-in maps, made from rooms so they are easy to read and change. They produce the same
    "groanyard-map" format the editor exports, so custom maps and built-in maps share every rule. */
 import { CODE, DEFAULT_LEGEND, Dir, GMap, MapFloor, MapObject, MapStairs } from './map';
+import { kenoMap } from './keno';
+export { kenoMap } from './keno';
 
 interface Room { x0: number; y0: number; x1: number; y1: number }
 interface FloorSpec {
@@ -118,6 +120,7 @@ export function farmMap(): GMap {
 }
 
 export const BUILTIN_MAPS: { id: string; make: () => GMap; blurb: string }[] = [
+  { id: 'keno', make: kenoMap, blurb: 'Keno der Toten. A big two-floor spoof: spawn windows, buyable doors, perks, the box, Pack-a-Lunch, and a training loop.' },
   { id: 'farm', make: farmMap, blurb: 'Bigger, two floors. The kitchen stairs go up to the hay loft.' },
   { id: 'house', make: houseMap, blurb: 'The original PocketOS house. Four rooms, tight and fast.' }
 ];

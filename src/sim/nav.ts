@@ -6,7 +6,9 @@
      expensive, so flankers loop around and come in from the side or behind.
    Floors with no player on them flow toward the stairs that lead to a player's floor. */
 import { CELL as C } from './data';
-import { Floor, Level } from './level';
+import { Level } from './level';
+
+export interface NavGrid { cols: number; rows: number; cell: number }
 
 export const INF = 0x3fffffff;
 export interface NavFloor { direct: Int32Array; flank: Int32Array; nearWall: Uint8Array; density: Uint8Array }
@@ -36,10 +38,10 @@ class Heap {
 const heap = new Heap();
 
 export function makeNav(lv: Level): NavFloor[] {
-  return lv.floors.map(F => { const n = F.cols * F.rows; return { direct: new Int32Array(n).fill(INF), flank: new Int32Array(n).fill(INF), nearWall: new Uint8Array(n), density: new Uint8Array(n) }; });
+  return lv.floors.map(F => { const n = (F.navCols || F.cols) * (F.navRows || F.rows); return { direct: new Int32Array(n).fill(INF), flank: new Int32Array(n).fill(INF), nearWall: new Uint8Array(n), density: new Uint8Array(n) }; });
 }
 
-export function computeNearWall(F: Floor, nf: NavFloor, walk: (i: number) => boolean) {
+export function computeNearWall(F: NavGrid, nf: NavFloor, walk: (i: number) => boolean) {
   for (let y = 0; y < F.rows; y++) for (let x = 0; x < F.cols; x++) {
     const i = y * F.cols + x; let near = 0;
     if (walk(i)) for (const [dx, dy] of N8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= F.cols || ny >= F.rows || !walk(ny * F.cols + nx)) { near = 1; break; } }
@@ -48,7 +50,7 @@ export function computeNearWall(F: Floor, nf: NavFloor, walk: (i: number) => boo
 }
 
 /** Fill `out` with weighted distances from the source cells. */
-export function dijkstra(F: Floor, out: Int32Array, sources: number[], walk: (i: number) => boolean, extra: (i: number) => number) {
+export function dijkstra(F: NavGrid, out: Int32Array, sources: number[], walk: (i: number) => boolean, extra: (i: number) => number) {
   out.fill(INF); heap.n = 0;
   for (const s of sources) if (s >= 0 && out[s] !== 0) { out[s] = 0; heap.push(0, s); }
   while (heap.n > 0) {
@@ -68,8 +70,8 @@ export function dijkstra(F: Floor, out: Int32Array, sources: number[], walk: (i:
 }
 
 /** Front-of-player penalty used by the flank field: cells within ~7 cells, inside the aim cone. */
-export function frontPenalty(F: Floor, i: number, players: NavSource[]): number {
-  const x = (i % F.cols + 0.5) * C, y = (Math.floor(i / F.cols) + 0.5) * C; let pen = 0;
+export function frontPenalty(F: NavGrid, i: number, players: NavSource[]): number {
+  const cs = F.cell || C; const x = (i % F.cols + 0.5) * cs, y = (Math.floor(i / F.cols) + 0.5) * cs; let pen = 0;
   for (const p of players) {
     const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy);
     if (d < C * 1.5 || d > C * 7) continue;
@@ -80,7 +82,7 @@ export function frontPenalty(F: Floor, i: number, players: NavSource[]): number 
 }
 
 /** Steepest-descent neighbour on a field. Returns the cell index or -1. */
-export function bestStep(F: Floor, field: Int32Array, i: number, walk: (i: number) => boolean): number {
+export function bestStep(F: NavGrid, field: Int32Array, i: number, walk: (i: number) => boolean): number {
   const cx = i % F.cols, cy = (i - cx) / F.cols; let best = field[i], bi = -1;
   for (const [dx, dy] of N8) {
     const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= F.cols || ny >= F.rows) continue;

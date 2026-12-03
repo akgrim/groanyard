@@ -2,9 +2,10 @@
    step() advances exactly one fixed tick (1/30 s) from a list of per-player commands.
    Same map + same seed + same commands = same world, bit for bit, on the same JS engine.
    That is what makes replays, tests, and a future server-authoritative co-op mode possible. */
-import { CELL as C, D, DT, WEAPONS, WEAPON_IDS, PERKS, POWERS, POWER_IDS, START_WEAPON, UPGRADED_AMMO_COST, CRATE_COST, CRATE_SPIN, CRATE_WAIT, UPGRADE_SECONDS, upgradedDef, WeaponDef } from './data';
+import { CELL as C, D, DT, PERKS, POWERS, POWER_IDS, START_WEAPON, UPGRADED_AMMO_COST, CRATE_SPIN, CRATE_WAIT, UPGRADE_SECONDS, upgradedDef, WeaponDef, perkCost, BOX_NAME, PAP_NAME } from './data';
 import { CODE } from './map';
-import { Floor, Level, Station, cellAt, cellOf } from './level';
+import { Floor, Level, Station, cellAt, cellOf, navAt, navGrid } from './level';
+import { rollBox, pickOtherBox, TEDDY_NAME } from './box';
 import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
 import { rand, randRange, randInt, pick } from './rng';
 import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, SimEvent } from './types';
@@ -20,7 +21,7 @@ export class Sim {
   private navEvery: number;
   constructor(level: Level, world: World) {
     this.level = level; this.world = world; this.nav = makeNav(level);
-    const biggest = Math.max(...level.floors.map(F => F.cols * F.rows));
+    const biggest = Math.max(...level.floors.map(F => (F.navCols || F.cols) * (F.navRows || F.rows)));
     this.navEvery = biggest <= 8000 ? 1 : biggest <= 40000 ? 3 : 6;
     this.refreshNav(true);
   }
@@ -29,12 +30,12 @@ export class Sim {
   static create(level: Level, seed: number, playerCount = 1): Sim {
     const w: World = {
       version: 1, seed: seed | 0, rng: seed | 0, tick: 0, time: 0, mode: 'play',
-      round: 0, roundState: 'break', breakT: D.firstBreakSeconds, special: false, toSpawn: 0, spawned: 0, brutesLeft: 0, dropsRound: 0,
+      round: 0, roundState: 'break', breakT: D.firstBreakSeconds, special: false, toSpawn: 0, spawned: 0, brutesLeft: 0, dropsRound: 0, dropCredit: 0, dropThresh: D.drops.pointsBase, nextDogRound: 0, dogRounds: 0,
       dir: { phase: 'build', phaseT: 0, spawnCd: 0, pressure: 0, budget: 0 },
       players: [], zombies: [], bullets: [], drops: [],
       doorsOpen: level.doors.map(() => false), boards: level.windows.map(() => BOARDS), winActive: level.windows.map(() => false),
       power: !level.hasPower,
-      crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1 },
+      crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1, uses: 0, hintF: 0, hintX: 0, hintY: 0 },
       fx: { twice: 0, onetap: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: []
     };
     const crates = level.stations.filter(s => s.kind === 'crate');
@@ -102,30 +103,33 @@ export class Sim {
     w.navDirty = false;
     const alive = w.players.filter(p => !p.out && !p.downed);
     const targets = alive.length ? alive : w.players.filter(p => !p.out);
-    const zWalk = (F: Floor) => (i: number) => this.pWalk(F, i);
+    const nWalk = (F: Floor) => (i: number) => !!F.navWalk[i] || (F.navDoorOf && F.navDoorOf[i] >= 0 && !!w.doorsOpen[F.navDoorOf[i]]);
     lv.floors.forEach((F, fi) => {
-      const nf = this.nav[fi], walk = zWalk(F);
-      computeNearWall(F, nf, walk);
+      const G = navGrid(F), nf = this.nav[fi], walk = nWalk(F);
+      computeNearWall(G, nf, walk);
       nf.density.fill(0);
-      for (const z of w.zombies) if (z.f === fi && z.state === 'in') { const i = cellOf(F, z.x, z.y); if (i >= 0 && nf.density[i] < 250) nf.density[i] += z.type === 'brute' ? 3 : 1; }
+      for (const z of w.zombies) if (z.f === fi && z.state === 'in') { const i = navAt(F, z.x, z.y); if (i >= 0 && nf.density[i] < 250) nf.density[i] += z.type === 'brute' ? 3 : 1; }
       const here = targets.filter(p => p.f === fi);
       let sources: number[];
-      if (here.length) sources = here.map(p => cellOf(F, p.x, p.y));
+      if (here.length) sources = here.map(p => navAt(F, p.x, p.y));
       else {
         const pf = new Set(targets.map(p => p.f)); sources = [];
+        const cs = G.cell;
         for (const s of lv.stairs) if ((s.f === fi && pf.has(s.to)) || (s.to === fi && pf.has(s.f)))
-          for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) sources.push(cellAt(F, x, y));
+          for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) sources.push(navAt(F, (x + 0.5) * C, (y + 0.5) * C));
+        void cs;
       }
+      sources = sources.filter(i => i >= 0);
       if (!sources.length) { nf.direct.fill(INF); nf.flank.fill(INF); return; }
       const srcs: NavSource[] = here.map(p => ({ x: p.x, y: p.y, ang: p.ang }));
-      dijkstra(F, nf.direct, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 6);
-      dijkstra(F, nf.flank, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 20 + (srcs.length ? frontPenalty(F, i, srcs) : 0));
+      dijkstra(G, nf.direct, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 6);
+      dijkstra(G, nf.flank, sources, walk, i => nf.nearWall[i] * 4 + nf.density[i] * 20 + (srcs.length ? frontPenalty(G, i, srcs) : 0));
     });
   }
 
   // ---------- events and points ----------
   ev(e: SimEvent) { this.world.events.push(e); }
-  addPoints(p: Player, n: number) { const v = this.world.fx.twice > 0 ? n * 2 : n; p.points += v; p.score += v; }
+  addPoints(p: Player, n: number) { const v = this.world.fx.twice > 0 ? n * 2 : n; p.points += v; p.score += v; this.world.dropCredit = (this.world.dropCredit || 0) + v; }
   banner(text: string, sub = '', color = '#ffe9c7') { this.ev({ type: 'banner', s: text + '|' + sub + '|' + color }); }
 
   // ---------- main step ----------
@@ -146,20 +150,52 @@ export class Sim {
   }
 
   // ---------- rounds and the horde director ----------
-  zombieHp(r: number) { const h = D.health; return r < h.expFromRound ? h.base + h.perRound * (r - 1) : h.expStart * Math.pow(h.expGrowth, r - (h.expFromRound - 1)); }
-  roundCount(r: number) { const c = D.roundCount; return r <= 1 ? c.first : Math.min(c.max, Math.floor(c.base + r * c.linear + r * r * c.quad)); }
-  isSwarm(r: number) { return r >= D.specials.swarmFrom && r % D.specials.swarmEvery === 0; }
+  zombieHp(r: number) {
+    const h = D.health;
+    if (r <= (h.flatUntil || 9)) return Math.floor(h.base + h.perRound * (r - 1));
+    return Math.floor(h.expStart * Math.pow(h.expGrowth, r - (h.expOffset || 9)));
+  }
+  /** Solo or scaled player-count zombie quota for a normal (non-dog) round. */
+  roundCount(r: number, players = 1) {
+    const c = D.roundCount, extra = Math.max(0.5, players - 1) * 6;
+    if (r < 10) {
+      const core = (c.base || 24) + extra * Math.max(1, r / 5);
+      const m = (c.earlyMult && c.earlyMult[r] != null) ? c.earlyMult[r] : 1;
+      return Math.min(c.max || 2000, Math.floor(core * m));
+    }
+    return Math.min(c.max || 2000, Math.floor((c.base || 24) + extra * (r / 5) * r * (c.lateQuad || 0.15)));
+  }
+  spawnDelay(r: number) {
+    const s = D.spawn || { delayStart: 2, delayMult: 0.95, delayMin: 0.08 };
+    return Math.max(s.delayMin, s.delayStart * Math.pow(s.delayMult, Math.max(0, r - 1)));
+  }
+  isSwarm(r: number) { return r > 0 && r === this.world.nextDogRound; }
   budget(r: number) { const d = D.director; return Math.min(d.budgetMax, d.budgetBase + d.budgetPerRound * r); }
+  repairCap(r: number) {
+    const w = D.windows as any;
+    if (w.repairCapBase != null) return Math.min(w.repairCapMax || 490, w.repairCapBase + (w.repairCapPerRound || 50) * Math.max(0, r - 1));
+    return w.repairPointsCapPerRound || 300;
+  }
 
   startRound(r: number) {
     const w = this.world, s = D.specials;
-    w.round = r; w.special = this.isSwarm(r);
-    w.toSpawn = w.special ? Math.floor(s.swarmCountBase + r * s.swarmCountPerRound) * Math.max(1, w.players.length) : Math.round(this.roundCount(r) * (1 + 0.5 * (w.players.length - 1)));
-    w.spawned = 0; w.dropsRound = 0; for (const p of w.players) p.repairPts = 0;
-    w.brutesLeft = !w.special && r >= s.bruteFrom && r % s.bruteEvery === 0 ? 1 + Math.floor((r - s.bruteFrom) / s.bruteExtraEvery) : 0;
-    w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0; w.dir.spawnCd = 1.2;
-    if (w.special) this.banner('ROUND ' + r, 'Skitter swarm! They squeeze through the boards!', '#d58cff');
-    else this.banner('ROUND ' + r, w.brutesLeft ? 'Something big is coming...' : r === 1 ? 'Hold the house!' : '', '#ff5d4d');
+    w.round = r;
+    if (!w.nextDogRound) w.nextDogRound = randInt(w, (s.dogFirstMax || 8) - (s.dogFirstMin || 5) + 1) + (s.dogFirstMin || 5);
+    w.special = r === w.nextDogRound;
+    const n = Math.max(1, w.players.length);
+    if (w.special) {
+      w.dogRounds++;
+      w.nextDogRound = r + randInt(w, (s.dogEveryMax || 6) - (s.dogEveryMin || 4) + 1) + (s.dogEveryMin || 4);
+      w.toSpawn = (w.dogRounds <= (s.dogEarlyRounds || 2) ? (s.dogCountEarly || 6) : (s.dogCountLate || 8)) * n;
+    } else {
+      w.toSpawn = this.roundCount(r, n);
+    }
+    w.spawned = 0; w.dropsRound = 0; w.dropCredit = 0; w.dropThresh = Math.round((D.drops.pointsBase || 2000) * Math.pow(D.drops.pointsGrowth || 1.14, r - 1));
+    for (const p of w.players) p.repairPts = 0;
+    w.brutesLeft = 0;
+    w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0; w.dir.spawnCd = this.spawnDelay(r);
+    if (w.special) this.banner('ROUND ' + r, 'Dog round! They come in packs — last one drops Max Ammo.', '#d58cff');
+    else this.banner('ROUND ' + r, r === 1 ? 'Hold the room!' : '', '#ff5d4d');
     this.ev({ type: 'round', a: r, s: w.special ? 'swarm' : '' });
   }
   endRound() {
@@ -196,7 +232,7 @@ export class Sim {
           else if (w.round >= D.specials.lateBruteFrom && rand(w) < D.specials.lateBruteChance) type = 'brute';
           if (this.spawnZombie(type)) { w.spawned++; made++; } else break;
         }
-        dir.spawnCd = w.special ? randRange(w, d.swarmGap[0], d.swarmGap[1]) : Math.max(d.spawnGapMin, d.spawnGapBase - w.round * d.spawnGapPerRound) * randRange(w, 0.6, 1.3) * (made > 1 ? 1.6 : 1);
+        dir.spawnCd = w.special ? randRange(w, d.swarmGap[0], d.swarmGap[1]) : this.spawnDelay(w.round);
         if (!made) dir.spawnCd = 0.3;
       }
     } else if (alive === 0) this.endRound();
@@ -237,12 +273,12 @@ export class Sim {
     if (wi >= 0) { const win = lv.windows[wi]; x = win.spX; y = win.spY; f = win.f; }
     else {
       // no windows: use spawn zones the zombies can walk from
-      const ok = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = cellOf(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
+      const ok = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = navAt(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
       if (!ok.length) return null;
       const z = pick(w, ok); x = z.x; y = z.y; f = z.f; state = 'in';
     }
     let hp = this.zombieHp(r), speed: number;
-    if (type === 'skitter') { const s = D.types.skitter; hp = s.hpBase + s.hpPerRound * r; speed = randRange(w, s.speed[0], s.speed[1]); }
+    if (type === 'skitter') { const s = D.types.skitter as any; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.35))); speed = randRange(w, s.speed[0], s.speed[1]); }
     else if (type === 'brute') { hp *= D.types.brute.hpMult; speed = D.types.brute.speed; }
     else {
       const S = D.speed, run = clamp((r - S.runChance.fromRound + 1) * S.runChance.perRound, 0, S.runChance.max), jog = clamp((r - S.jogChance.fromRound + 1) * S.jogChance.perRound, 0, S.jogChance.max), roll = rand(w);
@@ -277,7 +313,8 @@ export class Sim {
   }
 
   // ---------- player ----------
-  wdef(ws: WeaponSlot): WeaponDef { return ws.up ? upgradedDef(ws.id) : WEAPONS[ws.id]; }
+  guns() { return this.level.guns; }
+  wdef(ws: WeaponSlot): WeaponDef { const d = this.guns()[ws.id]; return ws.up ? upgradedDef(d) : d; }
   updatePlayer(p: Player, cmd: Cmd) {
     const w = this.world;
     if (p.out) return;
@@ -286,7 +323,7 @@ export class Sim {
     // move
     let mx = clamp(cmd.mx, -100, 100) / 100, my = clamp(cmd.my, -100, 100) / 100;
     const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
-    const speed = 190;
+    const speed = 190 * (this.wdef(p.weapons[p.cur]).move ?? 1);
     p.vx = mx * speed; p.vy = my * speed; p.moving = ml > 0.1;
     p.x += p.vx * DT; p.y += p.vy * DT;
     this.collide(p, p.r, p.f, this.pSolid);
@@ -302,11 +339,26 @@ export class Sim {
     if (cmd.reload) this.startReload(p);
     if (cmd.swap && p.weapons.length > 1 && ws.upT <= 0) { p.cur = (p.cur + 1) % p.weapons.length; p.reloadT = 0; p.fireCd = 0.25; this.ev({ type: 'swap', p: p.id }); }
     const cw = p.weapons[p.cur], cd = this.wdef(cw);
-    if (cmd.fire && p.fireCd <= 0 && p.reloadT <= 0 && cw.upT <= 0) {
-      if (cw.mag > 0) { this.fire(p, cw, cd); p.fireCd = 1 / (cd.rate * (p.perks.rapidpulse ? 1.3 : 1)); if (cw.mag === 0 && cw.res > 0) this.startReload(p); }
+    const edge = !!cmd.fire && !p.prevFire;
+    const mode = cd.mode || 'auto';
+    let want = false;
+    if (mode === 'semi') want = !!cmd.fire; // rate-limited by fireCd; auto-shoot holds fire
+    else if (mode === 'burst') {
+      if (p.burstLeft > 0) want = true;
+      else if (edge) { p.burstLeft = Math.max(1, cd.burst || 3); want = true; }
+    } else want = !!cmd.fire;
+    if (!cmd.fire && mode !== 'burst') p.burstLeft = 0;
+    const knifed = want && edge && p.reloadT <= 0 && cw.upT <= 0 && this.tryKnife(p);
+    if (!knifed && want && p.fireCd <= 0 && p.reloadT <= 0 && cw.upT <= 0) {
+      if (cw.mag > 0) {
+        this.fire(p, cw, cd); p.fireCd = 1 / (cd.rate * (p.perks.rapidpulse ? 1.3 : 1));
+        if (mode === 'burst' && p.burstLeft > 0) p.burstLeft--;
+        if (cw.mag === 0 && cw.res > 0) this.startReload(p);
+      }
       else if (cw.res > 0) this.startReload(p);
       else { p.fireCd = 0.4; this.ev({ type: 'empty', p: p.id }); }
     }
+    p.prevFire = cmd.fire;
     // regen
     if (w.time - p.lastHurt > D.player.regenDelay && p.hp < p.maxhp) p.hp = Math.min(p.maxhp, p.hp + D.player.regenPerSecond * DT);
     // use: press buys, hold rebuilds / revives
@@ -318,6 +370,22 @@ export class Sim {
     p.prevUse = cmd.use;
     // pick up drops
     for (let i = w.drops.length - 1; i >= 0; i--) { const dr = w.drops[i]; if (dr.f === p.f && Math.hypot(dr.x - p.x, dr.y - p.y) < 30) { w.drops.splice(i, 1); this.applyPower(p, dr.type, dr.x, dr.y); } }
+  }
+  tryKnife(p: Player): boolean {
+    const w = this.world, range = (D.player as any).knifeRange || 34, dmg = (D.player as any).knifeDmg || 150;
+    let best: any = null, bd = range;
+    for (const z of w.zombies) {
+      if (z.f !== p.f || z.hp <= 0) continue;
+      const d = Math.hypot(z.x - p.x, z.y - p.y) - z.r;
+      if (d < bd) { bd = d; best = z; }
+    }
+    if (!best) return false;
+    p.fireCd = (D.player as any).knifeCooldown || 0.55;
+    p.firedT = 0.12;
+    const nx = (best.x - p.x) || 1, ny = (best.y - p.y) || 0, L = Math.hypot(nx, ny) || 1;
+    this.damageZombie(best, dmg, p.id, nx / L, ny / L, 'knife');
+    this.ev({ type: 'knife', x: best.x, y: best.y, f: p.f, p: p.id });
+    return true;
   }
   startReload(p: Player) {
     const ws = p.weapons[p.cur], d = this.wdef(ws);
@@ -335,6 +403,16 @@ export class Sim {
       w.bullets.push(b);
     }
     this.ev({ type: 'shot', x: mx, y: my, f: p.f, a: p.ang, s: d.snd, p: p.id });
+    if (d.knockback) {
+      for (const z of w.zombies) {
+        if (z.f !== p.f || z.hp <= 0 || z.state === 'out') continue;
+        const dx = z.x - p.x, dy = z.y - p.y, dist = Math.hypot(dx, dy); if (dist < 8 || dist > 280) continue;
+        const dot = (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / dist; if (dot < 0.55) continue;
+        const k = d.knockback * (1 - dist / 280);
+        z.x += Math.cos(p.ang) * k * 0.15; z.y += Math.sin(p.ang) * k * 0.15;
+        z.hp -= d.dmg * 0.5; if (z.hp <= 0) this.killZombie(z, p);
+      }
+    }
   }
   hurtPlayer(p: Player, dmg: number, fromX: number, fromY: number) {
     const w = this.world;
@@ -398,34 +476,35 @@ export class Sim {
     const w = this.world, pr: Prompt = { kind: s.kind, ref: s.id, cost: 0, text: '', can: true, hold: false };
     const needPower = s.power && !w.power;
     if (s.kind === 'gun') {
-      const W = WEAPONS[s.ref], have = p.weapons.find(x => x.id === s.ref);
-      if (have) { pr.cost = have.up ? UPGRADED_AMMO_COST : s.ammo; pr.text = 'Ammo for ' + (have.up ? upgradedDef(s.ref).name : W.name); }
+      const W = this.guns()[s.ref], have = p.weapons.find(x => x.id === s.ref);
+      if (have) { pr.cost = have.up ? UPGRADED_AMMO_COST : s.ammo; pr.text = 'Ammo for ' + (have.up ? upgradedDef(W).name : W.name); }
       else { pr.cost = s.cost; pr.text = 'Buy ' + W.name; }
     } else if (s.kind === 'perk') {
       const P = PERKS[s.ref];
       if (p.perks[s.ref]) { pr.text = 'You have ' + P.name; pr.can = false; }
       else if (needPower) { pr.text = P.name + ' needs the power on'; pr.can = false; }
-      else { pr.cost = s.cost; pr.text = 'Drink ' + P.name + ' (' + P.desc + ')'; }
+      else { pr.cost = perkCost(s.ref, w.players.length); pr.text = 'Drink ' + P.name + ' (' + P.desc + ')'; }
     } else if (s.kind === 'power') {
       if (w.power) { pr.text = 'The power is on'; pr.can = false; } else { pr.cost = s.cost; pr.text = 'Turn the power on'; }
     } else if (s.kind === 'crate') {
       const c = w.crate;
-      if (c.state === 'idle') { pr.cost = CRATE_COST; pr.text = 'Lucky Locker: random weapon'; }
-      else if (c.state === 'spin') { pr.text = 'Lucky Locker is spinning...'; pr.can = false; }
-      else if (c.owner !== p.id) { pr.text = 'Not your Lucky Locker pick'; pr.can = false; }
-      else pr.text = 'Take the ' + WEAPONS[c.weapon].name;
+      if (c.state === 'idle') { pr.cost = this.level.box.cost; pr.text = BOX_NAME + ': random weapon'; }
+      else if (c.state === 'spin') { pr.text = BOX_NAME + ' is spinning...'; pr.can = false; }
+      else if (c.owner !== p.id) { pr.text = 'Not your ' + BOX_NAME + ' pick'; pr.can = false; }
+      else pr.text = c.weapon === 'teddy' ? 'The teddy bear ran off with the box!' : 'Take the ' + (this.guns()[c.weapon]?.name || c.weapon);
     } else if (s.kind === 'bench') {
       const ws = p.weapons[p.cur];
-      if (needPower) { pr.text = 'The Overclocker needs the power on'; pr.can = false; }
-      else if (ws.upT > 0) { pr.text = 'Overclocking...'; pr.can = false; }
+      if (needPower) { pr.text = 'The ' + PAP_NAME + ' needs the power on'; pr.can = false; }
+      else if (ws.upT > 0) { pr.text = 'Packing a lunch...'; pr.can = false; }
       else if (ws.up) { pr.text = 'Already overclocked'; pr.can = false; }
-      else { pr.cost = s.cost; pr.text = 'Overclock your ' + WEAPONS[ws.id].name; }
+      else { pr.cost = s.cost; pr.text = PAP_NAME + ' your ' + (this.guns()[ws.id]?.name || ws.id); }
     }
     return pr;
   }
   pay(p: Player, cost: number): boolean { if (p.points < cost) { this.ev({ type: 'deny', p: p.id }); return false; } p.points -= cost; this.ev({ type: 'buy', p: p.id, a: cost }); return true; }
   giveWeapon(p: Player, id: string) {
-    const d = WEAPONS[id], slot: WeaponSlot = { id, up: false, mag: d.mag, res: d.reserve, upT: 0 };
+    const d = this.guns()[id]; if (!d) return;
+    const slot: WeaponSlot = { id, up: false, mag: d.mag, res: d.reserve, upT: 0 };
     if (p.weapons.length < 2) { p.weapons.push(slot); p.cur = p.weapons.length - 1; }
     else p.weapons[p.cur] = slot;
     p.reloadT = 0;
@@ -451,7 +530,7 @@ export class Sim {
       w.power = true; this.banner('POWER ON', 'Machines that need power work now', '#9fd0e8'); this.ev({ type: 'power' });
     } else if (pr.kind === 'crate') {
       const c = w.crate;
-      if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; this.ev({ type: 'crate', s: 'spin' }); }
+      if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; c.uses++; this.ev({ type: 'crate', s: 'spin' }); }
       else if (c.state === 'ready' && c.owner === p.id) { this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
     } else if (pr.kind === 'bench') {
       const ws = p.weapons[p.cur]; if (!this.pay(p, pr.cost)) return;
@@ -466,7 +545,7 @@ export class Sim {
         p.repT = 0;
         if (w.boards[pr.ref] < BOARDS) {
           w.boards[pr.ref]++;
-          if (p.repairPts < D.windows.repairPointsCapPerRound) { p.repairPts += D.windows.repairPoints; this.addPoints(p, D.windows.repairPoints); }
+          if (p.repairPts < this.repairCap(w.round || 1)) { p.repairPts += D.windows.repairPoints; this.addPoints(p, D.windows.repairPoints); }
           const win = this.level.windows[pr.ref]; this.ev({ type: 'board', x: win.cx, y: win.cy, f: win.f, a: pr.ref });
         }
       }
@@ -478,24 +557,55 @@ export class Sim {
   }
   finishUpgrade(p: Player, ws: WeaponSlot) {
     ws.up = true; ws.upT = 0; const d = this.wdef(ws); ws.mag = d.mag; ws.res = d.reserve;
-    this.banner(d.name.toUpperCase(), 'Overclocked!', '#c58bff'); this.ev({ type: 'upgraded', s: ws.id, p: p.id });
+    this.banner(d.name.toUpperCase(), 'Packed a lunch!', '#c58bff'); this.ev({ type: 'upgraded', s: ws.id, p: p.id });
   }
 
   // ---------- crate ----------
   updateCrate() {
-    const w = this.world, c = w.crate;
+    const w = this.world, c = w.crate, cfg = this.level.box;
     if (c.state === 'spin') {
       c.t -= DT; c.tick -= DT;
       if (c.tick <= 0) { c.tick = 0.09; c.icon = this.crateRoll(); }
       if (c.t <= 0) {
         const owner = w.players.find(p => p.id === c.owner);
-        const pool = WEAPON_IDS.filter(id => !owner || !owner.weapons.some(x => x.id === id));
-        c.weapon = pool.length ? pick(w, pool) : 'hailstorm'; c.icon = c.weapon; c.state = 'ready'; c.t = CRATE_WAIT;
-        this.ev({ type: 'crate', s: 'ready' });
+        const boxes = this.level.stations.filter(s => s.kind === 'crate');
+        const ids = Object.keys(this.guns()).filter(id => (cfg.weights[id] ?? this.guns()[id].weight ?? 0) > 0 || this.guns()[id].crate);
+        const have = new Set(owner ? owner.weapons.map(x => x.id) : []);
+        const prefer = ids.filter(id => !have.has(id));
+        const roll = rollBox(w, cfg, c.uses, prefer.length ? prefer : (ids.length ? ids : Object.keys(this.guns())), boxes.length >= 2);
+        if (roll.type === 'teddy') {
+          if (owner) { owner.points += cfg.cost; owner.score += cfg.cost; }
+          const next = pickOtherBox(w, boxes, c.station);
+          const st = this.level.stations[next];
+          c.state = 'flee'; c.t = 1.6; c.weapon = 'teddy'; c.icon = 'teddy'; c.owner = -1;
+          c.hintF = st.f; c.hintX = st.x; c.hintY = st.y;
+          this.ev({ type: 'crate', s: 'teddy', x: st.x, y: st.y, f: st.f, a: next });
+          this.banner(TEDDY_NAME.toUpperCase(), 'The box is moving!', '#ffcf6a');
+        } else {
+          c.weapon = roll.id; c.icon = roll.id; c.state = 'ready'; c.t = CRATE_WAIT;
+          this.ev({ type: 'crate', s: 'ready' });
+        }
       }
     } else if (c.state === 'ready') { c.t -= DT; if (c.t <= 0) { c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'gone' }); } }
+    else if (c.state === 'flee') {
+      c.t -= DT;
+      if (c.t <= 0) {
+        const boxes = this.level.stations.filter(s => s.kind === 'crate');
+        const next = boxes.find(s => s.id !== c.station) ? pickOtherBox(w, boxes, c.station) : c.station;
+        // hint was already chosen when the teddy appeared; use it if it still points at a box
+        if (this.level.stations[c.hintF !== undefined ? -1 : -1]) { /* noop */ }
+        const dest = this.level.stations.find(s => s.kind === 'crate' && Math.hypot(s.x - c.hintX, s.y - c.hintY) < 4 && s.f === c.hintF) || this.level.stations[next];
+        if (dest) c.station = dest.id;
+        c.state = 'idle'; c.weapon = ''; c.icon = START_WEAPON;
+        this.ev({ type: 'crate', s: 'moved', a: c.station, x: dest?.x, y: dest?.y, f: dest?.f });
+      }
+    }
   }
-  crateRoll(): string { return pick(this.world, WEAPON_IDS); }
+  crateRoll(): string {
+    const ids = Object.keys(this.guns()).filter(id => (this.level.box.weights[id] ?? this.guns()[id].weight ?? 0) > 0);
+    const r = rollBox(this.world, { ...this.level.box, teddyChance: 0, teddyMinUses: 99 }, 0, ids.length ? ids : Object.keys(this.guns()), false);
+    return r.type === 'gun' ? r.id : START_WEAPON;
+  }
 
   // ---------- zombies ----------
   nearestPlayer(z: Zombie): Player | null {
@@ -514,20 +624,20 @@ export class Sim {
       if (z.swipe > 0) z.swipe -= DT;
       const p = this.nearestPlayer(z);
       if (z.state !== 'in') { this.windowBehaviour(z, p); continue; }
-      const F = lv.floors[z.f], nf = this.nav[z.f], walk = (i: number) => this.pWalk(F, i);
-      const ci = cellOf(F, z.x, z.y);
+      const F = lv.floors[z.f], nf = this.nav[z.f], G = navGrid(F), walk = (i: number) => !!F.navWalk[i] || (F.navDoorOf && F.navDoorOf[i] >= 0 && !!w.doorsOpen[F.navDoorOf[i]]);
+      const ci = navAt(F, z.x, z.y); const cellI = cellOf(F, z.x, z.y);
       let dx = 0, dy = 0;
       const sameFloor = p && p.f === z.f;
       const pd = p ? Math.hypot(p.x - z.x, p.y - z.y) : 1e9;
       if (sameFloor && p && pd < C * 1.6) { dx = p.x - z.x; dy = p.y - z.y; }
-      else if (ci >= 0 && F.stairOf[ci] >= 0 && p && p.f !== z.f) {
+      else if (cellI >= 0 && F.stairOf[cellI] >= 0 && p && p.f !== z.f) {
         // on stairs that lead toward the player's floor: keep walking across them
-        const s = lv.stairs[F.stairOf[ci]], v = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[s.dir]!;
+        const s = lv.stairs[F.stairOf[cellI]], v = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[s.dir]!;
         const sign = z.f === s.f ? 1 : -1; dx = v[0] * sign; dy = v[1] * sign;
       } else {
         const field = z.flank && pd > C * 3 ? nf.flank : nf.direct;
-        const ni = ci >= 0 ? bestStep(F, field, ci, walk) : -1;
-        if (ni >= 0) { dx = (ni % F.cols + 0.5) * C - z.x; dy = (Math.floor(ni / F.cols) + 0.5) * C - z.y; }
+        const ni = ci >= 0 ? bestStep(G, field, ci, walk) : -1;
+        if (ni >= 0) { dx = (ni % G.cols + 0.5) * G.cell - z.x; dy = (Math.floor(ni / G.cols) + 0.5) * G.cell - z.y; }
         else if (p && sameFloor) { dx = p.x - z.x; dy = p.y - z.y; }
       }
       let dl = Math.hypot(dx, dy);
@@ -634,7 +744,13 @@ export class Sim {
           if (dx * dx + dy * dy > (z.r + 3) * (z.r + 3)) continue;
           b.hits.push(z.id);
           if (b.splash) { this.explode(b, b.x, b.y); dead = true; break; }
-          this.damageZombie(z, b.dmg, b.owner, b.vx / sp, b.vy / sp);
+          const hx = z.x + Math.cos(z.ang) * z.r * 0.55, hy = z.y + Math.sin(z.ang) * z.r * 0.55;
+          const head = Math.hypot(b.x - hx, b.y - hy) + 0.5 < Math.hypot(b.x - z.x, b.y - z.y);
+          const pl = w.players.find(q => q.id === b.owner);
+          const def = pl ? this.wdef(pl.weapons[pl.cur]) : null;
+          const mult = head && def && def.head ? def.head : 1;
+          this.damageZombie(z, b.dmg * mult, b.owner, b.vx / sp, b.vy / sp, head ? 'head' : 'torso');
+
           if (b.pierce-- <= 0) { dead = true; break; }
         }
       }
@@ -651,25 +767,51 @@ export class Sim {
       if (d < b.splash + z.r) { const k = 1 - 0.5 * d / (b.splash + z.r); this.damageZombie(z, b.dmg * k, b.owner, (z.x - x) / (d || 1), (z.y - y) / (d || 1)); }
     }
   }
-  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number) {
+  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number, kind: 'torso' | 'head' | 'knife' | 'limb' = 'torso') {
     const w = this.world, p = w.players.find(q => q.id === owner);
     if (w.fx.onetap > 0) dmg = z.hp + 1;
     z.hp -= dmg; z.hitT = 0.08; z.kx += nx * (z.type === 'brute' ? 4 : 18); z.ky += ny * (z.type === 'brute' ? 4 : 18);
     this.ev({ type: 'hit', x: z.x, y: z.y, f: z.f, s: z.type });
-    if (p) this.addPoints(p, 10);
-    if (z.hp <= 0) this.killZombie(z, p || null);
+    const P = (D as any).points || { hit: 10, torso: 60, head: 100, knife: 130, limb: 50 };
+    if (z.hp > 0) { if (p) this.addPoints(p, P.hit); }
+    else this.killZombie(z, p || null, kind);
   }
-  killZombie(z: Zombie, by: Player | null) {
+  killPoints(kind: string) {
+    const P = (D as any).points || { torso: 60, head: 100, knife: 130, limb: 50, neck: 70 };
+    if (kind === 'head') return P.head; if (kind === 'knife') return P.knife; if (kind === 'limb') return P.limb; if (kind === 'neck') return P.neck; return P.torso;
+  }
+  killZombie(z: Zombie, by: Player | null, kind: string = 'torso') {
     const w = this.world; z.hp = 0;
     this.ev({ type: 'kill', x: z.x, y: z.y, f: z.f, s: z.type });
     if (!by) return;
-    by.kills++; this.addPoints(by, z.pts);
+    by.kills++; this.addPoints(by, this.killPoints(kind));
     let dx = z.x, dy = z.y;
     if (z.state !== 'in') { const win = this.level.windows[z.win]; if (win) { dx = win.inX; dy = win.inY; } }
     const remaining = w.zombies.filter(o => o.hp > 0).length;
     const lastOfSwarm = w.special && w.spawned >= w.toSpawn && remaining === 0;
     if (lastOfSwarm) this.spawnDrop('fullclip', dx, dy, z.f);
-    else if (w.dropsRound < D.drops.maxPerRound && rand(w) < D.drops.chance) { w.dropsRound++; this.spawnDrop(pick(w, POWER_IDS), dx, dy, z.f); }
+    else this.maybeDrop(dx, dy, z.f);
+  }
+  maybeDrop(x: number, y: number, f: number) {
+    const w = this.world, d = D.drops;
+    if (w.dropsRound >= (d.maxPerRound || 4)) return;
+    const byChance = rand(w) < (d.chance || 0.02);
+    const byPoints = (w.dropCredit || 0) >= (w.dropThresh || 2000);
+    if (!byChance && !byPoints) return;
+    const type = this.pickDrop();
+    if (!type) return;
+    if (byPoints) w.dropCredit = 0;
+    w.dropsRound++;
+    this.spawnDrop(type, x, y, f);
+  }
+  pickDrop(): string | null {
+    const w = this.world, ids = POWER_IDS.slice();
+    const broken = w.boards.filter(b => b < BOARDS).length;
+    if (broken < (D.drops.carpenterMinBroken || 5)) {
+      const i = ids.indexOf('boardblitz'); if (i >= 0) ids.splice(i, 1);
+    }
+    if (!ids.length) return null;
+    return pick(w, ids);
   }
 
   // ---------- drops ----------
@@ -680,19 +822,19 @@ export class Sim {
     if (type === 'fullclip') for (const pl of w.players) for (const ws of pl.weapons) { const d = this.wdef(ws); ws.mag = d.mag; ws.res = d.reserve; }
     else if (type === 'twicenice') w.fx.twice = P.dur || 30;
     else if (type === 'onetap') w.fx.onetap = P.dur || 30;
-    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, 400); this.ev({ type: 'bigboom', x, y }); }
-    else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, 200); }
+    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
+    else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, ((D as any).points && (D as any).points.carpenter) || 200); }
     this.banner(P.name.toUpperCase(), P.desc, '#ffd84a');
     this.ev({ type: 'power-up', s: type, x, y, p: p.id });
   }
 }
 
 export function newPlayer(id: number, lv: Level, slot: number): Player {
-  const d = WEAPONS[START_WEAPON], off = [[0, 0], [30, 0], [0, 30], [30, 30]][slot] || [0, 0];
+  const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0], off = [[0, 0], [30, 0], [0, 30], [30, 30]][slot] || [0, 0];
   return {
     id, name: 'Player ' + (id + 1), x: lv.pspawn.x + off[0], y: lv.pspawn.y + off[1], f: lv.pspawn.f, r: 14, ang: -Math.PI / 2, vx: 0, vy: 0,
     hp: D.player.hp, maxhp: D.player.hp, lastHurt: -99, inv: 0, downed: false, downT: 0, selfRevive: false, bleedT: 0, reviveBy: -1, reviveT: 0, out: false,
-    weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, perks: {},
+    weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
     points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0
   };
 }

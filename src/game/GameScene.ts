@@ -93,11 +93,11 @@ export class GameScene extends Phaser.Scene {
 
   stationLabel(id: number): string {
     const s = this.level.stations[id];
-    if (s.kind === 'gun') return WEAPONS[s.ref].name + ' · ' + s.cost;
+    if (s.kind === 'gun') return (this.sim.level.guns[s.ref] || WEAPONS[s.ref]).name + ' · ' + s.cost;
     if (s.kind === 'perk') return PERKS[s.ref].name + ' · ' + s.cost;
     if (s.kind === 'power') return 'Power' + (s.cost ? ' · ' + s.cost : '');
-    if (s.kind === 'bench') return 'Overclocker · ' + s.cost;
-    return 'Lucky Locker · 950';
+    if (s.kind === 'bench') return 'Pack-a-Lunch · ' + s.cost;
+    return 'Mystery Box · ' + (this.sim.level.box?.cost || 950);
   }
 
   // ---------- loop ----------
@@ -188,11 +188,18 @@ export class GameScene extends Phaser.Scene {
       s.obj.setVisible(vis); s.label.setVisible(vis);
       const st = lv.stations[s.id];
       if (st.power && !w.power) s.obj.setAlpha(0.55); else s.obj.setAlpha(1);
-      if (s.kind === 'crate' && w.crate.state !== 'idle') s.label.setText(w.crate.state === 'spin' ? '? ? ?' : WEAPONS[w.crate.weapon].name + ' - take it!');
+      if (s.kind === 'crate' && w.crate.state !== 'idle') s.label.setText(w.crate.state === 'spin' ? '? ? ?' : (w.crate.weapon === 'teddy' ? 'The box is moving!' : (this.sim.level.guns[w.crate.weapon] || WEAPONS[w.crate.weapon] || { name: '?' }).name + ' - take it!'));
       else if (s.kind === 'crate') s.label.setText(this.stationLabel(s.id));
     }
     // boards and window state
     const g = this.dyn; g.clear();
+    const c = w.crate;
+    if (c.hintX && (c.state === 'flee' || c.weapon === 'teddy' || c.uses > 0) && c.hintF === pf) {
+      const pulse = 0.6 + 0.4 * Math.sin(w.time * 6);
+      g.fillStyle(0xffe27a, pulse).lineStyle(2, 0x3a2a10, 1);
+      g.fillTriangle(c.hintX, c.hintY - 18, c.hintX - 10, c.hintY, c.hintX + 10, c.hintY);
+    }
+
     for (const win of lv.windows) {
       if (win.f !== pf) continue;
       const b = w.boards[win.id], horiz = win.dir[1] !== 0;
@@ -302,5 +309,8 @@ export class GameScene extends Phaser.Scene {
   }
 }
 
-export function weaponName(p: Player): string { const ws = p.weapons[p.cur]; return ws.up ? upgradedDef(ws.id).name : WEAPONS[ws.id].name; }
+export function weaponName(p: Player, guns?: Record<string, { name: string } & any>): string {
+  const cat = guns || WEAPONS, ws = p.weapons[p.cur], d = cat[ws.id] || WEAPONS[ws.id];
+  return ws.up ? upgradedDef(d).name : d.name;
+}
 export { POWERS };

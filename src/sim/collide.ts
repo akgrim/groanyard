@@ -1,7 +1,5 @@
 /* Polygon collisions for players, zombies and bullets.
-   Today's maps build these polygons from the cell grid (merged rectangles). An SVG map can later
-   supply its own outlines through the same CollisionSet — this file never draws, and it never
-   imports Phaser. */
+   Maps build these polygons from the cell grid or the 8×8 sub-grid (merged rectangles). */
 import { CELL as C } from './data';
 import { CODE } from './map';
 
@@ -94,7 +92,7 @@ export function rectPoly(x: number, y: number, w: number, h: number, door?: numb
 }
 
 /** Merge same-kind solid cells into rectangles, plus a one-cell-thick frame around the floor. */
-export function polysFromGrid(F: GridFloor, kind: 'body' | 'bullet'): Poly[] {
+export function polysFromGrid(F: GridFloor, kind: 'body' | 'bullet', cellSize = C): Poly[] {
   const { cols, rows, grid, doorOf } = F;
   const solid = (i: number) => {
     if (i < 0) return { on: true, door: -1 };
@@ -122,14 +120,14 @@ export function polysFromGrid(F: GridFloor, kind: 'body' | 'bullet'): Poly[] {
       if (grow) h++;
     }
     for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) used[yy * cols + xx] = 1;
-    out.push(rectPoly(x * C, y * C, w * C, h * C, s.door >= 0 ? s.door : undefined));
+    out.push(rectPoly(x * cellSize, y * cellSize, w * cellSize, h * cellSize, s.door >= 0 ? s.door : undefined));
   }
   // off-map frame so nothing walks out
-  const W = cols * C, H = rows * C, b = C * 4;
+  const W = cols * cellSize, H = rows * cellSize, b = Math.max(C * 4, cellSize * 4);
   out.push(rectPoly(-b, -b, W + b * 2, b), rectPoly(-b, H, W + b * 2, b), rectPoly(-b, 0, b, H), rectPoly(W, 0, b, H));
   return out;
 }
 
-export function buildCollision(floors: GridFloor[]): CollisionSet {
-  return floors.map(F => ({ body: polysFromGrid(F, 'body'), bullet: polysFromGrid(F, 'bullet') }));
+export function buildCollision(floors: GridFloor[], cellSize = C): CollisionSet {
+  return floors.map(F => ({ body: polysFromGrid(F, 'body', cellSize), bullet: polysFromGrid(F, 'bullet', cellSize) }));
 }

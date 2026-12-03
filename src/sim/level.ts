@@ -1,14 +1,18 @@
 /* Turns a map file into the runtime Level: grids per floor plus windows, doors, stairs and stations.
    A Level never changes during a game (doors and boards live in the World state), and building it
    uses no randomness, so every machine builds the same Level from the same map. */
-import { CELL as C } from './data';
-import { CODE, DIRV, Dir, GMap, components } from './map';
-import { WEAPONS, PERKS, UPGRADE_COST } from './data';
+import { CELL as C, PERKS, UPGRADE_COST, WeaponDef } from './data';
+import { CODE, DIRV, Dir, GMap, MapTexture, components } from './map';
 import { CollisionSet, buildCollision } from './collide';
+import { expandCells, fineLogic, SUB } from './subgrid';
+import { mergeGuns } from './weapons';
+import { BoxSettings, parseBox } from './box';
 
 export interface Floor {
   idx: number; name: string; cols: number; rows: number; grid: Uint8Array;
   winOf: Int16Array; doorOf: Int16Array; stairOf: Int16Array; bg: string | null; bgStyle: string | null;
+  logic: Uint8Array; navCols: number; navRows: number; navCell: number; navWalk: Uint8Array; navDoorOf: Int16Array;
+  paint?: Uint16Array;
 }
 export interface Win { id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string }
@@ -19,13 +23,19 @@ export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
   collision: CollisionSet;
+  guns: Record<string, WeaponDef>;
+  box: BoxSettings;
+  textures: MapTexture[];
 }
 
 export function buildLevel(map: GMap): Level {
-  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [] };
+  const guns = mergeGuns(map.guns);
+  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [] };
   map.floors.forEach((f, fi) => {
     const n = f.cols * f.rows;
-    lv.floors.push({ idx: fi, name: f.name, cols: f.cols, rows: f.rows, grid: new Uint8Array(f.cells), winOf: new Int16Array(n).fill(-1), doorOf: new Int16Array(n).fill(-1), stairOf: new Int16Array(n).fill(-1), bg: f.bg, bgStyle: f.bgStyle || null });
+    const logic = (f.logicSub && f.logicSub.length === n * SUB * SUB) ? new Uint8Array(f.logicSub) : expandCells(f.cells, f.cols, f.rows);
+    const navCols = f.cols * SUB, navRows = f.rows * SUB, navWalk = new Uint8Array(navCols * navRows);
+    lv.floors.push({ idx: fi, name: f.name, cols: f.cols, rows: f.rows, grid: new Uint8Array(f.cells), winOf: new Int16Array(n).fill(-1), doorOf: new Int16Array(n).fill(-1), stairOf: new Int16Array(n).fill(-1), bg: f.bg, bgStyle: f.bgStyle || null, logic, navCols, navRows, navCell: C / SUB, navWalk, navDoorOf: new Int16Array(navCols * navRows).fill(-1), paint: f.paintSub });
   });
   let pspawn: { f: number; x: number; y: number } | null = null;
   map.floors.forEach((f, fi) => {
@@ -61,7 +71,7 @@ export function buildLevel(map: GMap): Level {
       if (o.t === 'pspawn') { if (!pspawn) pspawn = { f: fi, x: X, y: Y }; continue; }
       if (o.t === 'zspawn') { lv.zspawns.push({ f: fi, x: X, y: Y }); continue; }
       const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power };
-      if (o.t === 'gun') { const w = o.weapon || ''; if (!WEAPONS[w]) continue; st.ref = w; st.cost = o.cost != null ? o.cost | 0 : WEAPONS[w].cost || 1000; st.ammo = o.ammo != null ? o.ammo | 0 : Math.ceil(st.cost / 2); }
+      if (o.t === 'gun') { const w = o.weapon || ''; if (!guns[w]) continue; st.ref = w; st.cost = o.cost != null ? o.cost | 0 : guns[w].cost || 1000; st.ammo = o.ammo != null ? o.ammo | 0 : Math.ceil(st.cost / 2); }
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
       else if (o.t === 'bench') { st.cost = o.cost != null ? o.cost | 0 : UPGRADE_COST; }
@@ -84,9 +94,39 @@ export function buildLevel(map: GMap): Level {
     }
   }
   lv.pspawn = pspawn || { f: 0, x: C, y: C };
-  lv.collision = buildCollision(lv.floors);
+  lv.collision = lv.floors.map(F => {
+    const fine = fineLogic(F.logic, F.cols, F.rows, F.doorOf);
+    const n = fine.cols * fine.rows;
+    const step = n > 40000 ? 4 : n > 12000 ? 2 : 1;
+    F.navCols = Math.ceil(fine.cols / step);
+    F.navRows = Math.ceil(fine.rows / step);
+    F.navCell = (C / SUB) * step;
+    F.navWalk = new Uint8Array(F.navCols * F.navRows);
+    F.navDoorOf = new Int16Array(F.navCols * F.navRows).fill(-1);
+    const walkable = (k: number) => k === CODE.walk || k === CODE.stairs || k === CODE.zspawn || k === CODE.pspawn;
+    for (let ny = 0; ny < F.navRows; ny++) for (let nx = 0; nx < F.navCols; nx++) {
+      let open = 0, door = -1;
+      for (let sy = 0; sy < step; sy++) for (let sx = 0; sx < step; sx++) {
+        const x = nx * step + sx, y = ny * step + sy;
+        if (x >= fine.cols || y >= fine.rows) continue;
+        const i = y * fine.cols + x;
+        if (walkable(fine.grid[i])) open++;
+        if (fine.doorOf[i] >= 0) door = fine.doorOf[i];
+      }
+      const i = ny * F.navCols + nx;
+      F.navWalk[i] = open === step * step ? 1 : 0;
+      F.navDoorOf[i] = door;
+    }
+    return buildCollision([fine], C / SUB)[0];
+  });
   return lv;
 }
 
 export function cellAt(F: Floor, x: number, y: number): number { return x < 0 || y < 0 || x >= F.cols || y >= F.rows ? -1 : y * F.cols + x; }
 export function cellOf(F: Floor, wx: number, wy: number): number { return cellAt(F, Math.floor(wx / C), Math.floor(wy / C)); }
+export function navGrid(F: Floor) { return { cols: F.navCols || F.cols, rows: F.navRows || F.rows, cell: F.navCell || C }; }
+export function navAt(F: Floor, wx: number, wy: number): number {
+  const cs = F.navCell || C, cols = F.navCols || F.cols, rows = F.navRows || F.rows;
+  const x = Math.floor(wx / cs), y = Math.floor(wy / cs);
+  return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x;
+}

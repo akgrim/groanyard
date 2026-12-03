@@ -1,20 +1,172 @@
 {
   "_readme": "Art slots for Groanyard. Put a PNG in public/assets/ and set its \"file\". Leave file null to keep the placeholder. See ART_SPEC.md.",
-  "version": 1,
+  "version": 2,
   "sprites": {
-    "player":          { "file": null, "frameWidth": 64, "frameHeight": 64, "scale": 0.5, "anims": { "idle": { "frames": [0], "fps": 1 }, "walk": { "frames": [1, 2, 3, 4], "fps": 10, "loop": true }, "shoot": { "frames": [5], "fps": 12 }, "reload": { "frames": [6, 7], "fps": 4, "loop": true }, "down": { "frames": [8], "fps": 1 } } },
-    "zombie_walker":   { "file": null, "frameWidth": 64, "frameHeight": 64, "scale": 0.5, "anims": { "walk": { "frames": [0, 1, 2, 3], "fps": 6, "loop": true }, "tear": { "frames": [4, 5], "fps": 4, "loop": true }, "attack": { "frames": [6, 7], "fps": 10 } } },
-    "zombie_brute":    { "file": null, "frameWidth": 96, "frameHeight": 96, "scale": 0.5, "anims": { "walk": { "frames": [0, 1, 2, 3], "fps": 4, "loop": true }, "tear": { "frames": [4, 5], "fps": 3, "loop": true }, "attack": { "frames": [6, 7], "fps": 8 } } },
-    "zombie_skitter":  { "file": null, "frameWidth": 48, "frameHeight": 48, "scale": 0.5, "anims": { "walk": { "frames": [0, 1, 2, 3], "fps": 14, "loop": true }, "tear": { "frames": [0, 1], "fps": 10, "loop": true }, "attack": { "frames": [4, 5], "fps": 12 } } }
+    "player": {
+      "file": "starter/player.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.7,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "shoot": {
+          "frames": [
+            5
+          ],
+          "fps": 12
+        },
+        "reload": {
+          "frames": [
+            6,
+            7
+          ],
+          "fps": 4,
+          "loop": true
+        },
+        "down": {
+          "frames": [
+            8
+          ],
+          "fps": 1
+        }
+      }
+    },
+    "zombie_walker": {
+      "file": "starter/zombie_walker.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "scale": 0.7,
+      "anims": {
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            4,
+            5
+          ],
+          "fps": 4,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            6,
+            7
+          ],
+          "fps": 10
+        }
+      }
+    },
+    "zombie_brute": {
+      "file": "starter/zombie_brute.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "scale": 0.7,
+      "anims": {
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 4,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            4,
+            5
+          ],
+          "fps": 3,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            6,
+            7
+          ],
+          "fps": 8
+        }
+      }
+    },
+    "zombie_skitter": {
+      "file": "starter/zombie_skitter.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "scale": 0.85,
+      "anims": {
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 14,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            0,
+            1
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            4,
+            5
+          ],
+          "fps": 12
+        }
+      }
+    }
   },
   "images": {
-    "station_gun": null, "station_perk": null, "station_power": null, "station_bench": null, "station_crate": null,
-    "door_closed": null, "window_board": null,
-    "drop_fullclip": null, "drop_twicenice": null, "drop_bigboom": null, "drop_onetap": null, "drop_boardblitz": null,
-    "fx_muzzle": null, "fx_spark": null, "fx_goo": null
+    "station_gun": "starter/station_gun.png",
+    "station_perk": "starter/station_perk.png",
+    "station_power": "starter/station_power.png",
+    "station_bench": "starter/station_bench.png",
+    "station_crate": "starter/station_crate.png",
+    "door_closed": "starter/door_closed.png",
+    "window_board": "starter/window_board.png",
+    "drop_fullclip": "starter/drop_fullclip.png",
+    "drop_twicenice": "starter/drop_twicenice.png",
+    "drop_bigboom": "starter/drop_bigboom.png",
+    "drop_onetap": "starter/drop_onetap.png",
+    "drop_boardblitz": "starter/drop_boardblitz.png",
+    "fx_muzzle": "starter/fx_muzzle.png",
+    "fx_spark": "starter/fx_spark.png",
+    "fx_goo": "starter/fx_goo.png"
   },
   "floorArt": {
     "_readme": "Optional background picture per built-in map floor (the editor stores its own pictures inside map files).",
-    "farm/0": null, "farm/1": null, "house/0": null
+    "farm/0": null,
+    "farm/1": null,
+    "house/0": null
   }
 }

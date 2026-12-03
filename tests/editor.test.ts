@@ -109,7 +109,7 @@ describe('editor: round trip', () => {
 });
 
 describe('editor: placing objects', () => {
-  it('wall guns, tonics and the Overclocker get sensible defaults and editable prices', () => {
+  it('wall guns, perk machines and Pack-a-Lunch get sensible defaults and editable prices', () => {
     const m = new EditorModel(newMap(10, 10));
     const gi = m.placeObject('gun', 2, 2), g = m.floor().objects[gi];
     expect(g).toMatchObject({ t: 'gun', weapon: 'longtom', x: 2, y: 2 });

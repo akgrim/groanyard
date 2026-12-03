@@ -1,7 +1,9 @@
 /* Map editor UI (plain placeholder styling). Draws on its own 2D canvas; all edits go through EditorModel. */
-import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV } from '../sim';
+import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV, PRESET_GUNS, GUN_GROUPS, blankGun, gunIdFromName, parseGun, defaultBox, BOX_NAME, PAP_NAME, CRATE_COST, STARTER_TEXTURES, TEX, SUB, BRUSH } from '../sim';
 import { EditorModel, PAINT_CODES, PaintCode, LABEL, OBJ_TYPES, ObjType, CLASSES, legendOf, hexRgb, newMap, bbox } from './model';
 import { saveAutosave, loadAutosave } from './store';
+import { swapLayer, EdLayer } from './layers';
+import { fileToDataURL, listStored, putStored } from './texdb';
 
 type Tool = 'select' | 'paint' | 'place' | 'pan';
 const MAX_IMG = 2048;
@@ -22,7 +24,16 @@ export class EditorUI {
   saveT: any = null; status = ''; lastSavedAt = 0;
   onPlaytest: (map: GMap) => void = () => {};
   onExit: () => void = () => {};
+  layer: EdLayer = 'logic';
+  layerTool: Record<EdLayer, Tool> = { paint: 'paint', logic: 'paint' };
+  subBrush = 8;
+  paintKind: 'brush' | 'fill' | 'rect' | 'eraser' | 'eyedrop' = 'brush';
+  texId = 1;
+  sideTab: 'map' | 'tex' | 'guns' | 'box' = 'map';
+  paintDirty = true;
+  crop: { src: string; sx: number; sy: number; sw: number; sh: number } | null = null;
   private raf = 0; private needsDraw = true;
+
 
   constructor(root: HTMLElement) {
     this.root = root; this.model = new EditorModel();
@@ -38,7 +49,7 @@ export class EditorUI {
       (this as any)._loaded = true;
       const saved = await loadAutosave();
       if (saved) { try { this.attach(EditorModel.fromJSON(saved.json)); this.setStatus('Picked up where you left off (saved on this device).'); } catch { this.setStatus('The saved map could not be read, so this is a new map.', true); } }
-      else this.setStatus('New map. Load a background picture and a colour collision picture, or paint walls.');
+      else this.setStatus('New map. Switch to PAINT to stamp textures, or stay on LOGIC to place walls, doors and machines.');
     }
     this.resize(); this.fit(); this.refresh(); this.loop();
   }
@@ -63,13 +74,14 @@ export class EditorUI {
       el('select', { id: 'ed-floor', onchange: (e: Event) => { this.model.setFloor(+(e.target as HTMLSelectElement).value); this.overlayDirty = true; this.refresh(); } }),
       el('button', { text: '+ Floor', onclick: () => { this.model.push(); this.model.addFloor(); this.model.changed(false); } }),
       el('button', { text: '− Floor', onclick: () => { if (this.model.map.floors.length < 2) return this.setStatus('A map needs at least one floor.', true); if (!confirm('Delete this floor?')) return; this.model.push(); this.model.removeFloor(); this.model.changed(false); } }),
+      el('button', { id: 'ed-layer', class: 'layer-tog', text: 'LOGIC', title: 'Switch between painting textures and placing walls / items (Tab)', onclick: () => this.swapEdLayer() }),
       el('span', { class: 'sep' }),
-      ...(['select', 'paint', 'place', 'pan'] as Tool[]).map(t => el('button', { id: 'ed-t-' + t, class: 'tool', text: t[0].toUpperCase() + t.slice(1), onclick: () => { this.tool = t; this.refresh(); } })),
+      ...(['select', 'paint', 'place', 'pan'] as Tool[]).map(t => el('button', { id: 'ed-t-' + t, class: 'tool', text: t[0].toUpperCase() + t.slice(1), onclick: () => { this.tool = t; this.layerTool[this.layer] = t; this.refresh(); } })),
       el('span', { class: 'sep' }),
       el('button', { id: 'ed-undo', text: 'Undo', onclick: () => this.model.undo() }),
       el('button', { id: 'ed-redo', text: 'Redo', onclick: () => this.model.redo() }),
       el('span', { class: 'sep' }),
-      el('button', { id: 'ed-play', class: 'go', text: '▶ Play test', onclick: () => this.playtest() }),
+      el('button', { id: 'ed-play', class: 'go test-big', text: 'TEST', title: 'Play this map right now. Back to Editor keeps your work.', onclick: () => this.playtest() }),
       el('span', { id: 'ed-saved', class: 'saved' })
     ]);
     const wrap = el('div', { class: 'ed-canvaswrap' });
@@ -97,6 +109,9 @@ export class EditorUI {
     fsel.textContent = '';
     m.map.floors.forEach((f, i) => { const o = el('option', { value: i, text: `${i + 1}. ${f.name}` }); if (i === m.fi) (o as HTMLOptionElement).selected = true; fsel.appendChild(o); });
     for (const t of ['select', 'paint', 'place', 'pan']) this.root.querySelector('#ed-t-' + t)!.classList.toggle('on', this.tool === t);
+    const lb = this.root.querySelector('#ed-layer') as HTMLButtonElement | null;
+    if (lb) { lb.textContent = this.layer === 'paint' ? 'PAINT' : 'LOGIC'; lb.classList.toggle('paint', this.layer === 'paint'); }
+
     (this.root.querySelector('#ed-undo') as HTMLButtonElement).disabled = !m.undoStack.length;
     (this.root.querySelector('#ed-redo') as HTMLButtonElement).disabled = !m.redoStack.length;
     this.renderSide();
@@ -106,11 +121,22 @@ export class EditorUI {
   renderSide() {
     const m = this.model, s = this.side, f = m.floor(), leg = legendOf(m.map);
     s.textContent = '';
+    const tabs = el('div', { class: 'ed-tabs' }, ([['map', 'Map'], ['tex', 'Textures'], ['guns', 'Guns'], ['box', 'Box']] as const).map(([id, n]) =>
+      el('button', { class: this.sideTab === id ? 'on' : '', text: n, onclick: () => { this.sideTab = id; this.refresh(); } })));
+    s.appendChild(tabs);
+    if (this.sideTab === 'tex') { this.renderTexPanel(); return; }
+    if (this.sideTab === 'guns') { this.renderGunPanel(); return; }
+    if (this.sideTab === 'box') { this.renderBoxPanel(); return; }
     const sec = (title: string, kids: (Node | null)[], open = true) => { const d = el('details', { class: 'sec', open: open ? 'open' : false }, [el('summary', { text: title }), ...kids]); s.appendChild(d); return d; };
     const chip = (text: string, on: boolean, fn: () => void, color?: string) => { const b = el('button', { class: 'chip' + (on ? ' on' : ''), text, onclick: (e: Event) => { e.preventDefault(); fn(); } }); if (color) b.style.borderColor = color; return b; };
     // tool options
     const opts: Node[] = [];
-    if (this.tool === 'select') opts.push(el('p', { class: 'hint', text: 'Tap something to select it; drag it to move it. Drag empty space to scroll. Pinch or mouse wheel to zoom. Keys: Del delete, R rotate, arrows move, Ctrl+Z / Ctrl+Y.' }));
+    opts.push(el('p', { class: 'hint', text: this.layer === 'paint' ? 'PAINT layer: stamp textures. The logic layer is still visible, just dimmed. Tab swaps layers.' : 'LOGIC layer: walls, windows, doors, stairs and machines. Textures stay visible but dim. Tab swaps layers.' }));
+    const sizes: [string, number][] = [['Cell', 8], ['½', 4], ['¼', 2], ['⅛', 1]];
+    opts.push(el('div', { class: 'chips' }, sizes.map(([n, v]) => chip('Brush ' + n, this.subBrush === v, () => { this.subBrush = v; this.brush = v === 8 ? 1 : 1; this.refresh(); }))));
+    const kinds: ['brush' | 'fill' | 'rect' | 'eraser' | 'eyedrop', string][] = [['brush', 'Brush'], ['fill', 'Fill'], ['rect', 'Rect'], ['eraser', 'Eraser'], ['eyedrop', 'Eyedrop']];
+    if (this.tool === 'paint') opts.push(el('div', { class: 'chips' }, kinds.map(([k, n]) => chip(n, this.paintKind === k, () => { this.paintKind = k; this.refresh(); }))));
+    if (this.tool === 'select') opts.push(el('p', { class: 'hint', text: 'Tap something to select it; drag it to move it. Drag empty space to scroll. Pinch or mouse wheel to zoom. Keys: Del delete, R rotate, arrows move, Ctrl+Z / Ctrl+Y, Tab layer.' }));
     if (this.tool === 'pan') opts.push(el('p', { class: 'hint', text: 'Drag to scroll. Pinch or mouse wheel to zoom.' }));
     if (this.tool === 'paint') {
       opts.push(el('div', { class: 'chips' }, PAINT_CODES.map(p => chip(LABEL[p], this.paintCode === p, () => { this.paintCode = p; this.refresh(); }, p === 'walk' ? '#fff' : (leg as any)[p]))));
@@ -199,7 +225,7 @@ export class EditorUI {
         out.push(this.field('Price', num(it.cost, v => set('cost', v))));
         out.push(this.field('Needs power', check(!!it.power, b => set('power', b))));
       } else if (it.t === 'power') out.push(this.field('Price (0 = free)', num(it.cost || 0, v => set('cost', v))));
-      else if (it.t === 'crate') out.push(el('p', { class: 'hint', text: 'Each game the Lucky Locker appears at one of its spots.' }));
+      else if (it.t === 'crate') out.push(el('p', { class: 'hint', text: 'Each game the Mystery Box appears at one of its spots. A teddy bear can move it.' }));
       else out.push(el('p', { class: 'hint', text: it.t === 'pspawn' ? 'Where the player starts (one per map).' : 'Zombies can also appear here (handy on maps with no windows).' }));
     }
     const mv = (dx: number, dy: number) => () => { m.push(); if (m.moveSel(dx, dy)) m.changed(false); else m.undoStack.pop(); };
@@ -275,7 +301,14 @@ export class EditorUI {
     const w = this.model.warnings();
     this.saveNow().catch(() => {});
     if (w.length) this.setStatus(w.join(' '), true);
-    this.onPlaytest(parseMap(this.model.toJSON()));
+    const map = parseMap(this.model.toJSON());
+    if (!this.model.playerSpawn()) {
+      const f = map.floors[this.model.fi] || map.floors[0];
+      const x = Math.max(0, Math.min(f.cols - 1, Math.floor(this.cam.x / C)));
+      const y = Math.max(0, Math.min(f.rows - 1, Math.floor(this.cam.y / C)));
+      f.objects.push({ t: 'pspawn', x, y });
+    }
+    this.onPlaytest(map);
   }
 
   // ---------- view ----------
@@ -319,10 +352,20 @@ export class EditorUI {
       else this.stroke = { pan: true, x: p.x, y: p.y, deselect: true, sx: p.x, sy: p.y };
       return;
     }
+    const world = this.toWorld(p.x, p.y);
+    if (this.layer === 'paint' && this.tool === 'paint') {
+      this.beginPaintStroke(world, p);
+      return;
+    }
     if (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door'))) {
       const code: PaintCode = this.tool === 'paint' ? this.paintCode : this.place as PaintCode;
-      m.push(); m.paint(c.x, c.y, code, this.brush); this.overlayDirty = true; this.needsDraw = true;
-      this.stroke = { paint: true, code, last: c, changed: true, regroup: true };
+      m.push();
+      if (this.tool === 'paint' && this.paintKind === 'fill') m.fillLogicWorld(world.x, world.y, code);
+      else if (this.tool === 'paint' && this.paintKind === 'eyedrop') { const v = m.sampleLogicWorld(world.x, world.y); const hit = (Object.keys(CODE) as PaintCode[]).find(k => CODE[k] === v); if (hit) this.paintCode = hit; this.refresh(); return; }
+      else if (this.tool === 'paint' && this.paintKind === 'rect') { this.stroke = { subrect: true, a: world, b: world, logic: true, code }; return; }
+      else if (this.subBrush < 8 && this.tool === 'paint') { m.paintLogicWorld(world.x, world.y, this.subBrush, this.paintKind === 'eraser' ? 'walk' : code); this.stroke = { subpaint: true, last: world, logic: true, code: this.paintKind === 'eraser' ? 'walk' : code, changed: true, regroup: true }; }
+      else { m.paint(c.x, c.y, code, this.brush); this.stroke = { paint: true, code, last: c, changed: true, regroup: true }; }
+      this.overlayDirty = true; this.needsDraw = true;
       return;
     }
     if (this.tool === 'place') {
@@ -345,6 +388,13 @@ export class EditorUI {
     const c = this.toCell(p.x, p.y), m = this.model;
     if (s.pan) { this.cam.x -= (p.x - s.x) / this.cam.z; this.cam.y -= (p.y - s.y) / this.cam.z; s.x = p.x; s.y = p.y; }
     else if (s.paint) { if (c.x !== s.last.x || c.y !== s.last.y) { m.paintLine(s.last, c, s.code, this.brush); s.last = c; this.overlayDirty = true; } }
+    else if (s.subpaint) {
+      const w = this.toWorld(p.x, p.y);
+      if (s.logic) m.paintLogicWorld(w.x, w.y, this.subBrush, s.code);
+      else m.paintTexWorld(w.x, w.y, this.subBrush, s.tex);
+      s.last = w; this.overlayDirty = true; this.paintDirty = true;
+    } else if (s.subrect) s.b = this.toWorld(p.x, p.y);
+
     else if (s.move) {
       const dx = c.x - s.cell.x, dy = c.y - s.cell.y;
       if (dx || dy) { if (!s.pushed) { m.push(); s.pushed = true; } if (m.moveSel(dx, dy)) { s.cell = c; this.overlayDirty = true; s.changed = true; } }
@@ -356,6 +406,13 @@ export class EditorUI {
     const s = this.stroke; this.stroke = null; if (!s) return;
     const m = this.model;
     if (s.pan && s.deselect && Math.hypot(p.x - s.sx, p.y - s.sy) < 6) { m.sel = null; this.refresh(); }
+    else if (s.subrect) {
+      m.push();
+      if (s.logic) m.rectLogicWorld(s.a.x, s.a.y, s.b.x, s.b.y, s.code);
+      else m.rectTexWorld(s.a.x, s.a.y, s.b.x, s.b.y, s.tex);
+      m.changed(s.logic);
+    }
+    else if (s.subpaint) m.changed(!!s.logic);
     else if (s.paint) {
       m.changed(true);
       if (this.tool === 'place') { const list = s.code === 'window' ? m.floor().windows : m.floor().doors, i = list.findIndex(w => w.cells.some(q => q[0] === s.last.x && q[1] === s.last.y)); if (i >= 0) { m.sel = { kind: s.code as any, i }; this.refresh(); } }
@@ -370,6 +427,8 @@ export class EditorUI {
     const tag = (e.target as HTMLElement).tagName; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.key === ' ') { this.spaceDown = down; e.preventDefault(); return; }
     if (!down) return;
+    if (e.key === 'Tab') { e.preventDefault(); this.swapEdLayer(); return; }
+
     const m = this.model, k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); m.redo(); return; }
@@ -402,7 +461,10 @@ export class EditorUI {
     const bg = this.bgImage(f.bg);
     if (bg) c.drawImage(bg, 0, 0, MW, MH); else { c.fillStyle = '#2b2f2c'; c.fillRect(0, 0, MW, MH); }
     if (this.overlayDirty) this.buildOverlay();
-    c.imageSmoothingEnabled = false; c.globalAlpha = this.overlayAlpha; c.drawImage(this.overlay, 0, 0, MW, MH); c.globalAlpha = 1; c.imageSmoothingEnabled = true;
+    this.drawPaint(c, 0, 0, MW, MH);
+    c.imageSmoothingEnabled = false;
+    c.globalAlpha = this.layer === 'paint' ? this.overlayAlpha * 0.4 : this.overlayAlpha;
+    c.drawImage(this.overlay, 0, 0, MW, MH); c.globalAlpha = 1; c.imageSmoothingEnabled = true;
     if (this.showGrid && z * C >= 10) {
       c.strokeStyle = 'rgba(255,255,255,0.08)'; c.lineWidth = 1 / z; c.beginPath();
       for (let x = 0; x <= f.cols; x++) { c.moveTo(x * C, 0); c.lineTo(x * C, MH); }
@@ -438,7 +500,7 @@ export class EditorUI {
       label(ch, x + C / 2, y + C / 2, 16);
       if (o.t === 'gun') label(`${WEAPONS[o.weapon || '']?.name ?? '?'} $${o.cost}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'perk') label(`${PERKS[o.perk || '']?.name ?? '?'} $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
-      else if (o.t === 'bench') label(`Overclocker $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
+      else if (o.t === 'bench') label(`Pack-a-Lunch $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'power' && o.cost) label('$' + o.cost, x + C / 2, ly, 10, '#ffe9c7');
     }
     // selection
@@ -454,5 +516,155 @@ export class EditorUI {
     if (this.stroke && this.stroke.rect) { const a = this.stroke.a, b = this.stroke.b; c.strokeStyle = '#ffe27a'; c.lineWidth = 2 / z; c.strokeRect(Math.min(a.x, b.x) * C, Math.min(a.y, b.y) * C, (Math.abs(b.x - a.x) + 1) * C, (Math.abs(b.y - a.y) + 1) * C); }
     else if (this.hover && (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door')))) { const r = this.brush - 1; c.strokeStyle = '#ffffffaa'; c.lineWidth = 2 / z; c.strokeRect((this.hover.x - r) * C, (this.hover.y - r) * C, (r * 2 + 1) * C, (r * 2 + 1) * C); }
     else if (this.hover && this.tool === 'place') { c.strokeStyle = '#ffffff88'; c.lineWidth = 2 / z; c.strokeRect(this.hover.x * C, this.hover.y * C, C, C); }
+  }
+
+  drawPaint(c: CanvasRenderingContext2D, _x: number, _y: number, _MW: number, _MH: number) {
+    const m = this.model, f = m.floor(), paint = f.paintSub, texs = m.textures();
+    if (!paint || !paint.some(v => v) || !texs.length) return;
+    const byId = new Map(texs.map(t => [t.id, t]));
+    const k = C, sub = C / SUB, stride = f.cols * SUB;
+    c.imageSmoothingEnabled = false;
+    c.globalAlpha = this.layer === 'logic' ? 0.45 : 1;
+    for (let cy = 0; cy < f.rows; cy++) for (let cx = 0; cx < f.cols; cx++) {
+      for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) {
+        const id = paint[(cy * SUB + sy) * stride + cx * SUB + sx]; if (!id) continue;
+        const tex = byId.get(id); if (!tex) continue;
+        const im = this.bgImage(this.texUrl(tex.src)); if (!im) continue;
+        c.drawImage(im, tex.sx || 0, tex.sy || 0, tex.sw || im.width, tex.sh || im.height, cx * k + sx * sub, cy * k + sy * sub, sub + 0.2, sub + 0.2);
+      }
+    }
+    c.globalAlpha = 1;
+  }
+  swapEdLayer() {
+    const r = swapLayer(this.layer, this.tool, this.layerTool);
+    this.layer = r.layer; this.tool = r.tool; this.layerTool = r.mem;
+    this.refresh();
+  }
+  beginPaintStroke(world: { x: number; y: number }, _p: { x: number; y: number }) {
+    const m = this.model, kind = this.paintKind, id = kind === 'eraser' ? 0 : this.texId;
+    if (kind === 'eyedrop') {
+      const v = m.sampleTexWorld(world.x, world.y); if (v) this.texId = v; this.refresh(); return;
+    }
+    m.push();
+    if (kind === 'fill') m.fillTexWorld(world.x, world.y, id);
+    else if (kind === 'rect') { this.stroke = { subrect: true, a: world, b: world, logic: false, tex: id }; return; }
+    else { m.paintTexWorld(world.x, world.y, this.subBrush, id); this.stroke = { subpaint: true, last: world, logic: false, tex: id, changed: true }; }
+    this.paintDirty = true; this.needsDraw = true;
+  }
+  texUrl(src: string) {
+    if (!src) return src;
+    if (src.startsWith('data:') || /^https?:/i.test(src)) return src;
+    const base = (import.meta as any).env?.BASE_URL || './';
+    return base + src.replace(/^\.\//, '');
+  }
+  renderTexPanel() {
+    const m = this.model, s = this.side;
+    s.appendChild(el('p', { class: 'hint', text: 'Pick a tile and paint it on the PAINT layer. Starter Pack sheets are built in. You can also upload a PNG and crop a rectangle from it.' }));
+    if (this.layer !== 'paint') s.appendChild(el('button', { class: 'go', text: 'Switch to PAINT layer', onclick: () => { if (this.layer !== 'paint') this.swapEdLayer(); } }));
+    if (!m.textures().length) STARTER_TEXTURES.forEach(t => m.addTexture(t));
+    const list = m.textures();
+    const groups: Record<string, typeof list> = {};
+    for (const t of list) {
+      const g = (t.src.includes('walls') ? 'Walls' : t.src.includes('details') ? 'Details' : t.src.startsWith('data:') ? 'Uploaded' : 'Floors');
+      (groups[g] || (groups[g] = [])).push(t);
+    }
+    for (const [title, tiles] of Object.entries(groups)) {
+      const grid = el('div', { class: 'tex-grid' });
+      for (const t of tiles) {
+        const cv = document.createElement('canvas'); cv.width = 48; cv.height = 48;
+        const im = new Image();
+        im.onload = () => { const x = cv.getContext('2d')!; x.imageSmoothingEnabled = false; x.drawImage(im, t.sx || 0, t.sy || 0, t.sw || im.width, t.sh || im.height, 0, 0, 48, 48); };
+        im.src = this.texUrl(t.src);
+        const b = el('button', { class: this.texId === t.id ? 'on' : '', onclick: () => { this.texId = t.id; this.layer = 'paint'; this.tool = 'paint'; this.refresh(); } }, [cv, t.name]);
+        grid.appendChild(b);
+      }
+      s.appendChild(el('h4', { text: title }));
+      s.appendChild(grid);
+    }
+    s.appendChild(el('button', { text: 'Upload a texture PNG', onclick: () => this.uploadTex() }));
+    s.appendChild(el('p', { class: 'hint', text: 'Uploaded pictures are saved with the map and on this device.' }));
+  }
+  async uploadTex() {
+    const inp = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp' }) as HTMLInputElement;
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return;
+      try {
+        const d = await fileToDataURL(f);
+        this.model.push();
+        const id = this.model.nextTexId();
+        this.model.addTexture({ id, name: d.name, src: d.src, sx: 0, sy: 0, sw: d.w, sh: d.h });
+        this.texId = id;
+        await putStored({ id: 'map-' + id, name: d.name, src: d.src, added: Date.now() });
+        this.layer = 'paint'; this.tool = 'paint';
+        this.setStatus('Added "' + d.name + '". Switch to the PAINT layer and stamp it.');
+        this.model.changed(false);
+      } catch (e) { this.setStatus((e as Error).message, true); }
+    };
+    inp.click();
+  }
+  renderGunPanel() {
+    const m = this.model, s = this.side, custom = m.guns();
+    s.appendChild(el('p', { class: 'hint', text: 'Edit a built-in gun or add your own. Stats travel with the map. Wonder weapons use spoof names (Ray Gum, Thunder Gunk…).' }));
+    const ids = [...new Set([...Object.keys(PRESET_GUNS), ...Object.keys(custom)])];
+    const sel = el('select', { onchange: (e: Event) => { (this as any)._gid = (e.target as HTMLSelectElement).value; this.refresh(); } }) as HTMLSelectElement;
+    for (const id of ids) sel.appendChild(el('option', { value: id, text: (custom[id] || PRESET_GUNS[id] || { name: id }).name + ' (' + id + ')' }));
+    const gid = (this as any)._gid && ids.includes((this as any)._gid) ? (this as any)._gid : ids[0];
+    sel.value = gid; (this as any)._gid = gid;
+    s.appendChild(sel);
+    s.appendChild(el('div', {}, [
+      el('button', { text: 'New gun', onclick: () => { m.push(); const id = gunIdFromName('Custom gun', { ...PRESET_GUNS, ...custom }); m.setGun(id, blankGun('Custom gun')); (this as any)._gid = id; m.changed(false); } }),
+      el('button', { text: 'Duplicate', onclick: () => { const src = custom[gid] || PRESET_GUNS[gid]; if (!src) return; m.push(); const id = gunIdFromName(src.name + ' copy', { ...PRESET_GUNS, ...custom }); m.setGun(id, { ...JSON.parse(JSON.stringify(src)), name: src.name + ' copy' }); (this as any)._gid = id; m.changed(false); } })
+    ]));
+    const d = custom[gid] || PRESET_GUNS[gid]; if (!d) return;
+    const num = (key: string, label: string, step = 1) => {
+      const inp = el('input', { type: 'number', step, value: (d as any)[key] ?? 0, onchange: (e: Event) => { m.push(); const cur = { ...(m.guns()[gid] || PRESET_GUNS[gid]) }; (cur as any)[key] = +(e.target as HTMLInputElement).value; m.setGun(gid, cur); m.changed(false); } });
+      return el('label', {}, [label, inp]);
+    };
+    const txt = (key: string, label: string) => {
+      const inp = el('input', { type: 'text', value: String((d as any)[key] ?? ''), onchange: (e: Event) => { m.push(); const cur = { ...(m.guns()[gid] || PRESET_GUNS[gid]) }; (cur as any)[key] = (e.target as HTMLInputElement).value; m.setGun(gid, cur); m.changed(false); } });
+      return el('label', {}, [label, inp]);
+    };
+    s.appendChild(el('div', { class: 'stat-grid' }, [
+      txt('name', 'Name'), txt('up', 'Upgraded name'),
+      num('dmg', 'Damage'), num('rate', 'Fire rate'),
+      num('mag', 'Magazine'), num('reserve', 'Reserve'),
+      num('reload', 'Reload (s)', 0.1), num('spread', 'Spread', 0.01),
+      num('speed', 'Bullet speed'), num('pierce', 'Penetration'),
+      num('pellets', 'Pellets'), num('move', 'Move speed', 0.05),
+      num('weight', 'Box weight'), num('cost', 'Wall-buy price'),
+      num('head', 'Headshot ×', 0.1)
+    ]));
+    const mode = el('select', { onchange: (e: Event) => { m.push(); const cur = { ...(m.guns()[gid] || PRESET_GUNS[gid]) }; cur.mode = (e.target as HTMLSelectElement).value as any; m.setGun(gid, cur); m.changed(false); } }) as HTMLSelectElement;
+    for (const o of ['semi', 'auto', 'burst']) { const opt = el('option', { value: o, text: o }) as HTMLOptionElement; if (d.mode === o) opt.selected = true; mode.appendChild(opt); }
+    s.appendChild(el('label', {}, ['Fire mode', mode]));
+    s.appendChild(el('p', { class: 'hint', text: 'Set a wall-buy price for shop guns. Box weight 0 keeps a gun out of the Mystery Box.' }));
+  }
+  renderBoxPanel() {
+    const m = this.model, s = this.side, b = m.box();
+    m.ensureBoxWeights();
+    s.appendChild(el('p', { class: 'hint', text: 'The Mystery Box costs points, then rolls a gun by weight. After enough uses, a teddy bear can appear, refund the roll, and fly the box to another spot you placed.' }));
+    const field = (key: 'cost' | 'teddyMinUses' | 'teddyChance', label: string, step: number) => {
+      const inp = el('input', { type: 'number', step, value: key === 'teddyChance' ? Math.round(b[key] * 100) : b[key], onchange: (e: Event) => { m.push(); const v = +(e.target as HTMLInputElement).value; m.setBox({ [key]: key === 'teddyChance' ? v / 100 : v }); m.changed(false); } });
+      return el('label', {}, [label, inp]);
+    };
+    s.appendChild(field('cost', 'Cost', 50));
+    s.appendChild(field('teddyMinUses', 'Teddy after this many uses', 1));
+    s.appendChild(field('teddyChance', 'Teddy chance %', 1));
+    s.appendChild(el('div', {}, [
+      el('button', { text: 'Even weights', onclick: () => { m.push(); const w: Record<string, number> = {}; for (const id of Object.keys(b.weights)) w[id] = 8; m.setBox({ weights: w }); m.changed(false); } }),
+      el('button', { text: 'Default weights', onclick: () => { m.push(); m.setBox({ weights: defaultBox().weights }); m.changed(false); } }),
+      el('button', { text: 'No wonder weapons', onclick: () => { m.push(); const w = { ...m.box().weights }; for (const id of ['raygum', 'thundergunk', 'wunderwaffle', 'winters_growl']) w[id] = 0; m.setBox({ weights: w }); m.changed(false); } })
+    ]));
+    const box = el('div', { class: 'box-weights' });
+    const all = { ...WEAPONS, ...m.guns() };
+    for (const id of Object.keys(b.weights).sort()) {
+      const d = all[id]; if (!d) continue;
+      const lab = el('label', { text: d.name });
+      const range = el('input', { type: 'range', min: '0', max: '20', value: String(b.weights[id]) }) as HTMLInputElement;
+      const out = document.createTextNode(' ' + b.weights[id]);
+      range.oninput = () => { const v = +range.value; m.setBox({ weights: { ...m.box().weights, [id]: v } }); out.textContent = ' ' + v; };
+      lab.appendChild(range); lab.appendChild(out); box.appendChild(lab);
+    }
+    s.appendChild(box);
   }
 }

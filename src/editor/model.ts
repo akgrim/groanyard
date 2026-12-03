@@ -1,14 +1,17 @@
 /* Map editor model: every editing operation, with no DOM. The UI (ui.ts) only calls these.
    Works on the same "groanyard-map" v1 format as the PocketOS editor, so files go both ways. */
-import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, components, parseMap, serializeMap } from '../sim/map';
-import { WEAPONS, PERKS, UPGRADE_COST } from '../sim/data';
+import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, MapTexture, components, parseMap, serializeMap } from '../sim/map';
+import { WEAPONS, PERKS, UPGRADE_COST, WeaponDef, parseGun, blankGun, gunIdFromName, defaultBoxWeights } from '../sim/data';
+import { BoxSettings, defaultBox, parseBox } from '../sim/box';
+import { STARTER_TEXTURES } from '../sim/starter';
+import { SUB, subLen, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
 
 export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn';
 export const PAINT_CODES: PaintCode[] = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
 export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn'] as const;
 export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn' };
 export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn';
-export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Tonic machine'], ['power', 'Power switch'], ['crate', 'Lucky Locker spot'], ['bench', 'Overclocker'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start']];
+export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['power', 'Power switch'], ['crate', 'Mystery Box spot'], ['bench', 'Pack-a-Lunch'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start']];
 export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs'; i: number } | null;
 export interface ImageDataLike { width: number; height: number; data: ArrayLike<number> }
 export interface DoorExtra extends MapDoor { links?: string[] }
@@ -52,7 +55,7 @@ const overlap = (a: [number, number][], b: [number, number][]) => { const s = ne
 const rectsOverlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
 export function blankFloor(cols: number, rows: number, name: string): MapFloor { return { name, cols, rows, bg: null, bgStyle: null, cells: new Uint8Array(cols * rows), windows: [], doors: [], stairs: [], objects: [] }; }
-export function newMap(cols = 30, rows = 22): GMap { return { format: 'groanyard-map', version: 1, name: 'My map', cellPx: 32, legend: legendOf(null), floors: [blankFloor(cols, rows, 'Ground floor')] }; }
+export function newMap(cols = 30, rows = 22): GMap { return { format: 'groanyard-map', version: 1, name: 'My map', cellPx: 32, legend: legendOf(null), floors: [blankFloor(cols, rows, 'Ground floor')], textures: STARTER_TEXTURES.map(t => ({ ...t })), box: defaultBox() }; }
 
 export function defaults(t: ObjType): MapObject {
   if (t === 'gun') return { t, x: 0, y: 0, weapon: 'longtom', cost: WEAPONS.longtom.cost, ammo: Math.ceil((WEAPONS.longtom.cost || 1000) / 2) };
@@ -62,8 +65,8 @@ export function defaults(t: ObjType): MapObject {
   return { t, x: 0, y: 0 };
 }
 
-interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[] }
-const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)) });
+interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[]; textures?: MapTexture[]; guns?: Record<string, WeaponDef>; box?: BoxSettings }
+const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), logicSub: f.logicSub ? f.logicSub.slice() : undefined, paintSub: f.paintSub ? f.paintSub.slice() : undefined, windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)) });
 
 export class EditorModel {
   map: GMap; fi = 0; sel: Sel = null;
@@ -78,8 +81,8 @@ export class EditorModel {
   floor(): MapFloor { return this.map.floors[this.fi]; }
 
   // ---------- undo / redo ----------
-  private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor) }; }
-  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
+  private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor), textures: JSON.parse(JSON.stringify(this.map.textures || [])), guns: JSON.parse(JSON.stringify(this.map.guns || {})), box: this.map.box ? { ...this.map.box, weights: { ...this.map.box.weights } } : undefined }; }
+  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.map.textures = s.textures ? JSON.parse(JSON.stringify(s.textures)) : []; this.map.guns = s.guns ? JSON.parse(JSON.stringify(s.guns)) : {}; this.map.box = s.box ? { ...s.box, weights: { ...s.box.weights } } : defaultBox(); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
   push() { this.undoStack.push(this.snap()); if (this.undoStack.length > 80) this.undoStack.shift(); this.redoStack.length = 0; }
   undo() { const s = this.undoStack.pop(); if (!s) return false; this.redoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
   redo() { const s = this.redoStack.pop(); if (!s) return false; this.undoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
@@ -88,14 +91,19 @@ export class EditorModel {
   // ---------- painting ----------
   paint(cx: number, cy: number, code: PaintCode, brush = 1) {
     const f = this.floor(), r = brush - 1, v = CODE[code];
-    for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) f.cells[y * f.cols + x] = v;
+    this.ensureLogic();
+    for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) {
+      f.cells[y * f.cols + x] = v;
+      this.fillCellLogic(x, y, v);
+    }
   }
   paintLine(a: { x: number; y: number }, b: { x: number; y: number }, code: PaintCode, brush = 1) {
     const steps = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y), 1);
     for (let i = 0; i <= steps; i++) this.paint(Math.round(a.x + (b.x - a.x) * i / steps), Math.round(a.y + (b.y - a.y) * i / steps), code, brush);
   }
   fillRect(x0: number, y0: number, x1: number, y1: number, code: PaintCode) {
-    const f = this.floor(); for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) f.cells[y * f.cols + x] = CODE[code];
+    const f = this.floor(), v = CODE[code]; this.ensureLogic();
+    for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) if (x >= 0 && y >= 0 && x < f.cols && y < f.rows) { f.cells[y * f.cols + x] = v; this.fillCellLogic(x, y, v); }
   }
 
   // ---------- auto-grouping: coloured cells -> windows, doors, stairs (keeps settings) ----------
@@ -266,7 +274,18 @@ export class EditorModel {
     for (const f of this.map.floors) {
       const nc = new Uint8Array(cols * rows);
       for (let y = 0; y < Math.min(rows, f.rows); y++) for (let x = 0; x < Math.min(cols, f.cols); x++) nc[y * cols + x] = f.cells[y * f.cols + x];
+      const logic = f.logicSub, paint = f.paintSub, oc = f.cols, orow = f.rows;
       f.cells = nc; f.cols = cols; f.rows = rows;
+      if (logic) {
+        const n = new Uint8Array(subLen(cols, rows));
+        for (let y = 0; y < Math.min(rows, orow) * SUB; y++) for (let x = 0; x < Math.min(cols, oc) * SUB; x++) n[y * cols * SUB + x] = logic[y * oc * SUB + x];
+        f.logicSub = n;
+      }
+      if (paint) {
+        const n = new Uint16Array(subLen(cols, rows));
+        for (let y = 0; y < Math.min(rows, orow) * SUB; y++) for (let x = 0; x < Math.min(cols, oc) * SUB; x++) n[y * cols * SUB + x] = paint[y * oc * SUB + x];
+        f.paintSub = n;
+      }
       f.objects = f.objects.filter(o => o.x < cols && o.y < rows);
     }
     this.map.floors.forEach((_, i) => this.regroup(i));
@@ -278,6 +297,7 @@ export class EditorModel {
     const g = gridFromImageData(img, this.map.cellPx, legendOf(this.map), f.bg ? f.cols : undefined, f.bg ? f.rows : undefined);
     if (!f.bg && (g.cols !== f.cols || g.rows !== f.rows)) { for (const fl of this.map.floors) if (fl !== f && !fl.cells.some(v => v)) { fl.cols = g.cols; fl.rows = g.rows; fl.cells = new Uint8Array(g.cols * g.rows); } }
     f.cols = g.cols; f.rows = g.rows; f.cells = g.cells;
+    f.logicSub = expandCells(f.cells, f.cols, f.rows);
     f.objects = f.objects.filter(o => o.x < f.cols && o.y < f.rows);
     this.regroup(this.fi);
     return this.counts();
@@ -302,4 +322,72 @@ export class EditorModel {
     this.map.floors.forEach((f, i) => f.stairs.forEach(s => { if (s.to === i || s.to < 0 || s.to >= this.map.floors.length) out.push(`Stairs on "${f.name}" lead nowhere. Pick a floor in their settings.`); }));
     return out;
   }
+
+  // ---------- sub-block logic + paint ----------
+  ensureLogic(f = this.floor()) {
+    if (!f.logicSub || f.logicSub.length !== subLen(f.cols, f.rows)) f.logicSub = expandCells(f.cells, f.cols, f.rows);
+    return f.logicSub;
+  }
+  ensurePaint(f = this.floor()) {
+    if (!f.paintSub || f.paintSub.length !== subLen(f.cols, f.rows)) f.paintSub = new Uint16Array(subLen(f.cols, f.rows));
+    return f.paintSub;
+  }
+  fillCellLogic(cx: number, cy: number, v: number, f = this.floor()) {
+    const sub = this.ensureLogic(f), stride = f.cols * SUB;
+    const x0 = cx * SUB, y0 = cy * SUB;
+    for (let y = 0; y < SUB; y++) sub.fill(v, (y0 + y) * stride + x0, (y0 + y) * stride + x0 + SUB);
+  }
+  syncLogicCells(f = this.floor()) {
+    const sub = this.ensureLogic(f);
+    f.cells = collapseCells(sub, f.cols, f.rows);
+  }
+  /** Paint a block of `size` sub-cells (8=full cell, 4=half, 2=quarter, 1=eighth) in world units. */
+  paintLogicWorld(wx: number, wy: number, size: number, code: PaintCode) {
+    const f = this.floor(), sub = this.ensureLogic(f);
+    paintSub(sub, f.cols, f.rows, wx, wy, size, CODE[code]);
+    this.syncLogicCells(f);
+  }
+  fillLogicWorld(wx: number, wy: number, code: PaintCode) {
+    const f = this.floor(), sub = this.ensureLogic(f);
+    fillSub(sub, f.cols, f.rows, wx, wy, CODE[code]);
+    this.syncLogicCells(f);
+  }
+  rectLogicWorld(x0: number, y0: number, x1: number, y1: number, code: PaintCode) {
+    const f = this.floor(), sub = this.ensureLogic(f);
+    paintSubRect(sub, f.cols, f.rows, x0, y0, x1, y1, 1, CODE[code]);
+    this.syncLogicCells(f);
+  }
+  sampleLogicWorld(wx: number, wy: number) { return sampleSub(this.ensureLogic(), this.floor().cols, this.floor().rows, wx, wy); }
+  paintTexWorld(wx: number, wy: number, size: number, texId: number) {
+    const f = this.floor(), sub = this.ensurePaint(f);
+    paintSub(sub, f.cols, f.rows, wx, wy, size, texId);
+  }
+  fillTexWorld(wx: number, wy: number, texId: number) {
+    const f = this.floor(), sub = this.ensurePaint(f);
+    fillSub(sub, f.cols, f.rows, wx, wy, texId);
+  }
+  rectTexWorld(x0: number, y0: number, x1: number, y1: number, texId: number) {
+    const f = this.floor(), sub = this.ensurePaint(f);
+    paintSubRect(sub, f.cols, f.rows, x0, y0, x1, y1, 1, texId);
+  }
+  sampleTexWorld(wx: number, wy: number) { return sampleSub(this.ensurePaint(), this.floor().cols, this.floor().rows, wx, wy); }
+
+  // ---------- textures, guns, box (saved with the map) ----------
+  textures(): MapTexture[] { if (!this.map.textures) this.map.textures = []; return this.map.textures; }
+  addTexture(t: MapTexture) { const list = this.textures(); const i = list.findIndex(x => x.id === t.id); if (i >= 0) list[i] = t; else list.push(t); }
+  removeTexture(id: number) {
+    this.textures().splice(this.textures().findIndex(t => t.id === id), 1);
+    for (const f of this.map.floors) if (f.paintSub) for (let i = 0; i < f.paintSub.length; i++) if (f.paintSub[i] === id) f.paintSub[i] = 0;
+  }
+  nextTexId() { return (this.textures().reduce((m, t) => Math.max(m, t.id), 0) || 0) + 1; }
+  guns(): Record<string, WeaponDef> { if (!this.map.guns) this.map.guns = {}; return this.map.guns; }
+  setGun(id: string, def: WeaponDef) { this.guns()[id] = def; this.ensureBoxWeights(); }
+  removeGun(id: string) { delete this.guns()[id]; if (this.map.box && this.map.box.weights) delete this.map.box.weights[id]; }
+  box(): BoxSettings { if (!this.map.box) this.map.box = defaultBox({ ...WEAPONS, ...this.guns() }); return this.map.box; }
+  setBox(partial: Partial<BoxSettings>) { const b = this.box(); Object.assign(b, partial); if (partial.weights) b.weights = { ...partial.weights }; }
+  ensureBoxWeights() {
+    const b = this.box(), all = { ...WEAPONS, ...this.guns() };
+    for (const id of Object.keys(all)) if (b.weights[id] == null) b.weights[id] = all[id].weight ?? (all[id].crate ? 8 : (all[id].cost ? 6 : 0));
+  }
 }
+

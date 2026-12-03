@@ -27,21 +27,36 @@ npm run preview        # serve the built game at http://localhost:4173 (works of
 
 ## Maps
 
-The game reads the same `groanyard-map` v1 `.json` the PocketOS level editor exports. That includes background pictures, the colour collision grid, windows with directions, doors with prices, stairs to other floors, guns, tonics, power, the Overclocker, Lucky Locker spots, and player and zombie spawns. Use **Load a map file** on the title screen.
+The game reads `groanyard-map` v1 `.json` files. That includes the painted floor (textures), the logic grid (walls, windows, doors, stairs — including 1/8-cell sub-blocks), guns, perk machines, the power switch, Pack-a-Lunch, Mystery Box spots, and player and zombie spawns. Use **Load a map file** on the title screen. The default map is **Keno der Toten**, a large two-floor spoof with every machine and a training loop.
 
 ## Map editor
 
 Open it with **Map editor** on the title screen (or go to `…/?editor`). It works on phones (portrait or landscape) and computers.
 
-1. **Pictures and files → Background picture**: your drawn floor plan. An empty floor takes its size from it (tile size defaults to 32 picture pixels per cell).
-2. **Collision picture**: the same size as the background, painted in solid colours: red walls, green windows, blue buyable doors, yellow stairs, magenta zombie spawn zone, cyan player start. Anything else is walkable. Touching cells of one colour group into one window or door. **Download colour template** shows the colours, and **Colour legend** lets you change them (the picture is re-read).
-3. **Paint** walls, windows, doors, stairs and spawns, or **Walkable / erase**, with brush sizes 1/2/3/5.
-4. **Place** wall guns (weapon, price, ammo price), tonic machines (tonic, price, needs power), the power switch, Lucky Locker spots, the Overclocker, zombie spawn points, and the player start. Drag a box for **Stairs**: set which way is up and which floor they lead to. A second floor is added if needed.
-5. **Select** to tap things, drag them, nudge with the arrow buttons, rotate, or delete. A window's "Zombies come from" arrow sets where they climb in. Doors show which areas they join.
-6. Pinch or mouse wheel to zoom. Drag empty space (or use **Pan**, right-drag or Space+drag) to scroll. Undo/Redo (Ctrl+Z / Ctrl+Y) go back 80 steps.
-7. **▶ Play test** runs the map. **EDIT** (top right), or **Back to editor** in the pause or game-over menu, returns to the editor.
+The editor has two layers. The big **PAINT / LOGIC** button (or Tab on a computer) swaps between them and remembers the last tool you used on each. The other layer stays visible but dimmer.
 
-Everything autosaves on the device (IndexedDB, so big pictures fit). **Save map (.json)** downloads the same `groanyard-map` v1 file the PocketOS editor uses, so maps move both ways. **Download this floor's collision PNG** gives you the colour grid to paint over in an art app.
+**PAINT layer** is for how the floor looks.
+
+1. Open the **Textures** tab. The built-in Starter Pack is a set of floor, wall and detail tiles on texture sheets. Tap a tile to pick it (or upload your own PNG and use a piece of it).
+2. Use **Brush**, **Fill**, **Rect**, **Eraser** or **Eyedrop**. Brush size is a full cell, half, quarter or eighth of a cell. Textures tile on that grid.
+3. Uploaded pictures are stored on this device and are saved inside the map file when you export.
+
+**LOGIC layer** is for collision and items (no collision-picture is required).
+
+1. **Paint** walls, windows, doors, stairs, walkable floor, and spawn zones. The same brush sizes work here, so a wall can be only half a cell thick. Touching painted window/door cells still group into one buyable door or window.
+2. **Place** wall guns (weapon, price, ammo price), perk machines (perk, price, needs power), the power switch, Mystery Box spots, Pack-a-Lunch, zombie spawn points, and the player start. Drag a box for **Stairs**: set which way is up and which floor they lead to. A second floor is added if needed.
+3. **Select** to tap things, drag them, nudge with the arrow keys, rotate, or delete. A window's "Zombies come from" arrow sets where they climb in. Doors show which areas they join.
+4. Loading a colour **collision picture** is still available under the map / advanced settings for old maps.
+
+**Guns** tab: pick a gun, change its stats (damage, fire rate, magazine, reserve, reload, spread, bullet speed, pellets, penetration, fire mode, move-speed, wall-buy price, box weight, upgraded name), or add a new one. A custom roster is saved with the map.
+
+**Box** tab: set the Mystery Box cost, how soon a teddy bear can appear, the teddy chance, and a weight slider per gun. When the teddy bear rolls, the box refunds the points, flies to another box spot you placed, and a marker shows where it went.
+
+**TEST** (big green button) starts the current map immediately, at the player start (or the centre of the view if there isn't one). **BACK** (top right in play) or **Back to editor** in the pause / game-over menu returns to the editor with your work and camera kept.
+
+Pinch or mouse wheel to zoom. Drag empty space (or use **Pan**, right-drag or Space+drag) to scroll. Undo/Redo (Ctrl+Z / Ctrl+Y) go back 80 steps. Everything autosaves on the device. **Save map (.json)** downloads a Groanyard map file.
+
+Gameplay numbers (zombie health, round size, points, prices) live in `src/data/*.json`. Sources are listed in `src/data/SOURCES.md`. Names are spoofs (Jugger-Nog, Speedy Cola, Double Tapioca, Quick Re-Vive, Pack-a-Lunch, Ray Gum, Thunder Gunk, Wunderwaffle, Keno der Toten).
 
 ## Deploy (GitHub Pages, free)
 

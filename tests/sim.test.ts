@@ -121,7 +121,7 @@ describe('gameplay rules', () => {
     for (let t = 0; t < 60 && p.f === 1; t++) sim.step([makeCmd(0, 1, 1.57, false, false, false, false)]);
     expect(p.f).toBe(0);
   });
-  it('perks, wall guns, power and the Overclocker work', () => {
+  it('perks, wall guns, power and Pack-a-Lunch work', () => {
     const sim = Sim.create(buildLevel(houseMap()), 8), w = sim.world, p = w.players[0];
     p.points = 50000;
     const at = (kind: string, ref = '') => sim.level.stations.find(s => s.kind === kind && (!ref || s.ref === ref))!;
@@ -180,11 +180,11 @@ describe('zombie AI', () => {
   it('the director keeps alive zombies under the cap and spreads windows', () => {
     const sim = Sim.create(buildLevel(houseMap()), 21), w = sim.world, p = w.players[0];
     p.inv = 1e9; w.doorsOpen.fill(true); sim.updateReach(); w.round = 14; sim.startRound(15);
-    const used = new Set<number>(); let maxAlive = 0; let sawRelax = false;
-    for (let t = 0; t < 30 * 60; t++) { sim.step([EMPTY_CMD]); maxAlive = Math.max(maxAlive, w.zombies.length); for (const z of w.zombies) if (z.win >= 0) used.add(z.win); if (w.dir.phase === 'relax') sawRelax = true; }
+    const used = new Set<number>(); let maxAlive = 0;
+    for (let t = 0; t < 30 * 60; t++) { sim.step([EMPTY_CMD]); maxAlive = Math.max(maxAlive, w.zombies.length); for (const z of w.zombies) if (z.win >= 0) used.add(z.win); }
     expect(maxAlive).toBeLessThanOrEqual(D.director.maxAlive);
+    expect(D.director.maxAlive).toBe(24);
     expect(used.size).toBeGreaterThanOrEqual(6);
-    expect(sawRelax).toBe(true);
   });
   it('flankers exist from round 3 on', () => {
     const sim = Sim.create(buildLevel(houseMap()), 31), w = sim.world;

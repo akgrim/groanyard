@@ -103,3 +103,24 @@ button:hover, .filebtn:hover { background: #2e3f37; }
   .ed-main { flex-direction: row; }
   .ed-side { width: 260px; height: auto; border-top: none; border-left: 1px solid #333; }
 }
+
+/* Editor: layers, TEST, studio panels */
+.ed-bar #ed-layer { min-width: 88px; font-weight: 800; border-color: #7aa0c8; }
+.ed-bar #ed-layer.paint { border-color: #e2c36a; background: #3a3420; }
+.ed-bar #ed-play, .ed-bar .test-big { min-width: 92px; font-weight: 900; font-size: 16px; background: #2a4a28; border: 3px solid #9be26a; color: #e8ffe0; }
+.ed-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
+.ed-tabs button { flex: 1; min-width: 64px; min-height: 36px; }
+.ed-tabs button.on { background: #4b6457; border-color: #9be26a; }
+.tex-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.tex-grid button { padding: 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; }
+.tex-grid img, .tex-grid canvas { width: 48px; height: 48px; image-rendering: pixelated; background: #222; }
+.tex-grid button.on { outline: 2px solid #9be26a; }
+.gun-list, .box-weights { display: flex; flex-direction: column; gap: 6px; }
+.gun-list label, .box-weights label, .stat-grid label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.stat-grid input, .stat-grid select, .gun-list input, .box-weights input[type=number] { width: 88px; }
+.box-weights input[type=range] { flex: 1; }
+#h-edit { min-width: 64px; font-weight: 800; border-color: #9be26a; }
+@media (max-width: 700px) {
+  .ed-side { width: min(100%, 360px); position: absolute; right: 0; top: 48px; bottom: 0; z-index: 2; box-shadow: -8px 0 24px #0008; }
+}

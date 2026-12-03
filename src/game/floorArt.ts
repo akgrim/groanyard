@@ -1,7 +1,7 @@
 /* Floor pictures. If a map floor has its own background picture (from the editor, or from the art
    manifest) it is used, scaled to the map. Otherwise a plain placeholder is drawn from the grid:
    grass outside, checker floor inside, dark walls, window frames, door sills, stair stripes with an arrow. */
-import { CELL as C, CODE, Level } from '../sim';
+import { CELL as C, CODE, Level, SUB } from '../sim';
 
 export const MAX_FLOOR_PX = 4096;
 
@@ -19,6 +19,7 @@ export async function makeFloorCanvases(lv: Level, extra: (string | null)[] = []
     const img = src ? await loadImg(src) : null;
     if (img) { x.imageSmoothingEnabled = true; x.drawImage(img, 0, 0, c.width, c.height); }
     else drawPlaceholder(x, lv, F.idx, s);
+    await stampPaint(x, lv, F.idx, s);
     out.push(c);
   }
   return out;
@@ -53,5 +54,45 @@ function drawPlaceholder(x: CanvasRenderingContext2D, lv: Level, fi: number, s: 
     x.stroke(); x.lineWidth = 1;
     x.fillStyle = '#ffe27a'; x.font = `${Math.round(12 * s)}px sans-serif`; x.textAlign = 'center';
     x.fillText(sd.f === fi ? 'UP' : 'DOWN', cx, cy + (sd.dir === 'n' ? k * 1.2 : -k * 1.0));
+  }
+}
+
+
+function texUrl(src: string) {
+  if (!src) return src;
+  if (src.startsWith('data:') || /^https?:/i.test(src)) return src;
+  const base = (import.meta as any).env?.BASE_URL || './';
+  return base + src.replace(/^\.\//, '');
+}
+
+async function stampPaint(x: CanvasRenderingContext2D, lv: Level, fi: number, s: number) {
+  const F = lv.floors[fi], paint = F.paint, texs = lv.textures || [];
+  if (!paint || !texs.length || !paint.some(v => v)) return;
+  const bySrc = new Map<string, HTMLImageElement | null>();
+  for (const t of texs) if (t.src && !bySrc.has(t.src)) bySrc.set(t.src, await loadImg(texUrl(t.src)));
+  const byId = new Map<number, typeof texs[0]>();
+  for (const t of texs) byId.set(t.id, t);
+  const k = C * s, sub = k / SUB, stride = F.cols * SUB;
+  x.imageSmoothingEnabled = false;
+  for (let cy = 0; cy < F.rows; cy++) for (let cx = 0; cx < F.cols; cx++) {
+    // draw per sub-cell, skipping empties; collapse a full cell of the same id
+    const i0 = (cy * SUB) * stride + cx * SUB;
+    let same = paint[i0], uniform = same !== 0;
+    if (uniform) {
+      for (let sy = 0; sy < SUB && uniform; sy++) for (let sx = 0; sx < SUB; sx++) if (paint[(cy * SUB + sy) * stride + cx * SUB + sx] !== same) { uniform = false; break; }
+    }
+    const blit = (id: number, X: number, Y: number, W: number, H: number) => {
+      const t = byId.get(id), im = t && bySrc.get(t.src);
+      if (!t || !im) return;
+      const sx = t.sx || 0, sy = t.sy || 0, sw = t.sw || im.width, sh = t.sh || im.height;
+      x.drawImage(im, sx, sy, sw, sh, X, Y, W, H);
+    };
+    if (uniform) blit(same, cx * k, cy * k, k + 0.5, k + 0.5);
+    else {
+      for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) {
+        const id = paint[(cy * SUB + sy) * stride + cx * SUB + sx];
+        if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub + 0.4, sub + 0.4);
+      }
+    }
   }
 }

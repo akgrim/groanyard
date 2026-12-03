@@ -9,7 +9,7 @@ export class Hud {
   hide() { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('h-banner').classList.add('hidden'); }
   set(id: string, v: string, html = false) { if (this.cache[id] === v) return; this.cache[id] = v; if (html) $(id).innerHTML = v; else $(id).textContent = v; }
   update(sim: Sim, pr: Prompt | null, input: Input) {
-    const w = sim.world, p = w.players[0], ws = p.weapons[p.cur], d = ws.up ? upgradedDef(ws.id) : WEAPONS[ws.id];
+    const w = sim.world, p = w.players[0], ws = p.weapons[p.cur], base = (sim.level.guns[ws.id] || WEAPONS[ws.id]), d = ws.up ? upgradedDef(base) : base;
     this.set('h-round', 'Round ' + Math.max(1, w.round));
     this.set('h-points', p.points.toLocaleString() + ' pts');
     const hpPct = Math.max(0, Math.min(100, p.hp / p.maxhp * 100)).toFixed(0);

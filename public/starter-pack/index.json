@@ -1,0 +1,757 @@
+{
+  "pack": "Starter Pack",
+  "readme": "Procedurally generated placeholder art. Consistent, simple, readable. No logos or copied assets.",
+  "tileSize": 64,
+  "sheets": {
+    "floors": "starter-pack/floors.png",
+    "walls": "starter-pack/walls.png",
+    "details": "starter-pack/details.png"
+  },
+  "tiles": [
+    {
+      "key": "oak",
+      "name": "Oak boards",
+      "sheet": "floors",
+      "sx": 0,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "pine",
+      "name": "Pine boards",
+      "sheet": "floors",
+      "sx": 64,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "walnut",
+      "name": "Walnut boards",
+      "sheet": "floors",
+      "sx": 128,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "plank_vert",
+      "name": "Vertical planks",
+      "sheet": "floors",
+      "sx": 192,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "dirty_wood",
+      "name": "Dirty wood",
+      "sheet": "floors",
+      "sx": 256,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "parquet",
+      "name": "Parquet",
+      "sheet": "floors",
+      "sx": 320,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "tile_white",
+      "name": "White tile",
+      "sheet": "floors",
+      "sx": 384,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "tile_check",
+      "name": "Checker tile",
+      "sheet": "floors",
+      "sx": 448,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "tile_blue",
+      "name": "Blue tile",
+      "sheet": "floors",
+      "sx": 0,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "tile_green",
+      "name": "Green tile",
+      "sheet": "floors",
+      "sx": 64,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "concrete",
+      "name": "Concrete",
+      "sheet": "floors",
+      "sx": 128,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "concrete_crack",
+      "name": "Cracked concrete",
+      "sheet": "floors",
+      "sx": 192,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "stone",
+      "name": "Stone slab",
+      "sheet": "floors",
+      "sx": 256,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "dirt",
+      "name": "Dirt",
+      "sheet": "floors",
+      "sx": 320,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "dirt_dark",
+      "name": "Dark dirt",
+      "sheet": "floors",
+      "sx": 384,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "grass",
+      "name": "Grass",
+      "sheet": "floors",
+      "sx": 448,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "grass_worn",
+      "name": "Worn grass",
+      "sheet": "floors",
+      "sx": 0,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "moss",
+      "name": "Moss",
+      "sheet": "floors",
+      "sx": 64,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "carpet_red",
+      "name": "Red carpet",
+      "sheet": "floors",
+      "sx": 128,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "carpet_blue",
+      "name": "Blue carpet",
+      "sheet": "floors",
+      "sx": 192,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "carpet_gold",
+      "name": "Gold carpet",
+      "sheet": "floors",
+      "sx": 256,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "carpet_worn",
+      "name": "Worn carpet",
+      "sheet": "floors",
+      "sx": 320,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "metal",
+      "name": "Metal plate",
+      "sheet": "floors",
+      "sx": 384,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "metal_rust",
+      "name": "Rusty metal",
+      "sheet": "floors",
+      "sx": 448,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "grate",
+      "name": "Floor grate",
+      "sheet": "floors",
+      "sx": 0,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "linoleum",
+      "name": "Linoleum",
+      "sheet": "floors",
+      "sx": 64,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "blood_floor",
+      "name": "Bloody floor",
+      "sheet": "floors",
+      "sx": 128,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "stage",
+      "name": "Stage boards",
+      "sheet": "floors",
+      "sx": 192,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "asphalt",
+      "name": "Asphalt",
+      "sheet": "floors",
+      "sx": 256,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "sand",
+      "name": "Sand",
+      "sheet": "floors",
+      "sx": 320,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "marble",
+      "name": "Marble",
+      "sheet": "floors",
+      "sx": 384,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "hex_tile",
+      "name": "Hex tile",
+      "sheet": "floors",
+      "sx": 448,
+      "sy": 192,
+      "sw": 64,
+      "sh": 64,
+      "group": "floors"
+    },
+    {
+      "key": "brick_red",
+      "name": "Red brick",
+      "sheet": "walls",
+      "sx": 0,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "brick_brown",
+      "name": "Brown brick",
+      "sheet": "walls",
+      "sx": 64,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "brick_dark",
+      "name": "Dark brick",
+      "sheet": "walls",
+      "sx": 128,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "plaster",
+      "name": "Plaster",
+      "sheet": "walls",
+      "sx": 192,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "plaster_peel",
+      "name": "Peeling plaster",
+      "sheet": "walls",
+      "sx": 256,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "wallpaper_red",
+      "name": "Red wallpaper",
+      "sheet": "walls",
+      "sx": 320,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "wallpaper_green",
+      "name": "Green wallpaper",
+      "sheet": "walls",
+      "sx": 384,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "wallpaper_gold",
+      "name": "Gold wallpaper",
+      "sheet": "walls",
+      "sx": 448,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "concrete_wall",
+      "name": "Concrete wall",
+      "sheet": "walls",
+      "sx": 0,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "metal_wall",
+      "name": "Metal wall",
+      "sheet": "walls",
+      "sx": 64,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "wood_panel",
+      "name": "Wood panel",
+      "sheet": "walls",
+      "sx": 128,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "bath_tile",
+      "name": "Bathroom tile",
+      "sheet": "walls",
+      "sx": 192,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "theater_gold",
+      "name": "Theater gold",
+      "sheet": "walls",
+      "sx": 256,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "painted_blue",
+      "name": "Blue paint",
+      "sheet": "walls",
+      "sx": 320,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "painted_grey",
+      "name": "Grey paint",
+      "sheet": "walls",
+      "sx": 384,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "prison",
+      "name": "Cinder block",
+      "sheet": "walls",
+      "sx": 448,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "ivy",
+      "name": "Ivy wall",
+      "sheet": "walls",
+      "sx": 0,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "blood_wall",
+      "name": "Bloody wall",
+      "sheet": "walls",
+      "sx": 64,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "stripe_warn",
+      "name": "Warning stripe",
+      "sheet": "walls",
+      "sx": 128,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "crate_wood",
+      "name": "Crate wood",
+      "sheet": "walls",
+      "sx": 192,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "stage_curtain",
+      "name": "Curtain",
+      "sheet": "walls",
+      "sx": 256,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "trim_gold",
+      "name": "Gold trim",
+      "sheet": "walls",
+      "sx": 320,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "vent",
+      "name": "Vent plate",
+      "sheet": "walls",
+      "sx": 384,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "window_frame",
+      "name": "Window frame",
+      "sheet": "walls",
+      "sx": 448,
+      "sy": 128,
+      "sw": 64,
+      "sh": 64,
+      "group": "walls"
+    },
+    {
+      "key": "blood_splatter",
+      "name": "Blood splatter",
+      "sheet": "details",
+      "sx": 0,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "blood_hand",
+      "name": "Blood smear",
+      "sheet": "details",
+      "sx": 64,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "cracks",
+      "name": "Cracks",
+      "sheet": "details",
+      "sx": 128,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "scuff",
+      "name": "Scuff marks",
+      "sheet": "details",
+      "sx": 192,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "mold",
+      "name": "Mold",
+      "sheet": "details",
+      "sx": 256,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "bullet_holes",
+      "name": "Bullet holes",
+      "sheet": "details",
+      "sx": 320,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "poster_blank",
+      "name": "Torn poster",
+      "sheet": "details",
+      "sx": 384,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "warning",
+      "name": "Warning sign",
+      "sheet": "details",
+      "sx": 448,
+      "sy": 0,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "graffiti_x",
+      "name": "X mark",
+      "sheet": "details",
+      "sx": 0,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "vent_cover",
+      "name": "Vent cover",
+      "sheet": "details",
+      "sx": 64,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "pipe",
+      "name": "Pipe",
+      "sheet": "details",
+      "sx": 128,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "stain",
+      "name": "Stain",
+      "sheet": "details",
+      "sx": 192,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "rubble",
+      "name": "Rubble",
+      "sheet": "details",
+      "sx": 256,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "chalk_arrow",
+      "name": "Chalk arrow",
+      "sheet": "details",
+      "sx": 320,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "footprints",
+      "name": "Footprints",
+      "sheet": "details",
+      "sx": 384,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    },
+    {
+      "key": "oil",
+      "name": "Oil stain",
+      "sheet": "details",
+      "sx": 448,
+      "sy": 64,
+      "sw": 64,
+      "sh": 64,
+      "group": "details"
+    }
+  ],
+  "sprites": {
+    "station_gun": "starter-pack/station_gun.png",
+    "perk_jugg": "starter-pack/perk_jugg.png",
+    "perk_speedy": "starter-pack/perk_speedy.png",
+    "perk_tapioca": "starter-pack/perk_tapioca.png",
+    "perk_revive": "starter-pack/perk_revive.png",
+    "station_perk": "starter-pack/station_perk.png",
+    "station_power": "starter-pack/station_power.png",
+    "station_bench": "starter-pack/station_bench.png",
+    "station_crate": "starter-pack/station_crate.png",
+    "teddy": "starter-pack/teddy.png",
+    "door_closed": "starter-pack/door_closed.png",
+    "door_open": "starter-pack/door_open.png",
+    "debris": "starter-pack/debris.png",
+    "window_empty": "starter-pack/window_empty.png",
+    "window_board": "starter-pack/window_board.png",
+    "drop_fullclip": "starter-pack/drop_fullclip.png",
+    "drop_twicenice": "starter-pack/drop_twicenice.png",
+    "drop_bigboom": "starter-pack/drop_bigboom.png",
+    "drop_onetap": "starter-pack/drop_onetap.png",
+    "drop_boardblitz": "starter-pack/drop_boardblitz.png",
+    "fx_muzzle": "starter-pack/fx_muzzle.png",
+    "fx_spark": "starter-pack/fx_spark.png",
+    "fx_goo": "starter-pack/fx_goo.png"
+  }
+}

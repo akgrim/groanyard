@@ -18,7 +18,7 @@ export interface Player {
   id: number; name: string; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; lastHurt: number; inv: number;
   downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
-  weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; perks: Record<string, number>;
+  weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; prevFire: number; burstLeft: number; perks: Record<string, number>;
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
 }
 export type ZType = 'walker' | 'brute' | 'skitter';
@@ -36,11 +36,11 @@ export interface SimEvent { type: string; x?: number; y?: number; f?: number; a?
 export interface World {
   version: 1; seed: number; rng: number; tick: number; time: number; mode: 'play' | 'over';
   round: number; roundState: 'break' | 'active'; breakT: number; special: boolean;
-  toSpawn: number; spawned: number; brutesLeft: number; dropsRound: number;
+  toSpawn: number; spawned: number; brutesLeft: number; dropsRound: number; dropCredit: number; dropThresh: number; nextDogRound: number; dogRounds: number;
   dir: { phase: 'build' | 'peak' | 'relax'; phaseT: number; spawnCd: number; pressure: number; budget: number };
   players: Player[]; zombies: Zombie[]; bullets: Bullet[]; drops: Drop[];
   doorsOpen: boolean[]; boards: number[]; winActive: boolean[]; power: boolean;
-  crate: { station: number; state: 'idle' | 'spin' | 'ready'; t: number; weapon: string; icon: string; tick: number; owner: number };
+  crate: { station: number; state: 'idle' | 'spin' | 'ready' | 'flee'; t: number; weapon: string; icon: string; tick: number; owner: number; uses: number; hintF: number; hintX: number; hintY: number };
   fx: { twice: number; onetap: number };
   nextId: number; navDirty: boolean; navT: number; navKey: string;
   events: SimEvent[];

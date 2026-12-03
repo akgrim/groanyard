@@ -10,4 +10,8 @@ export * from './cmd';
 export * from './fov';
 export * from './aim';
 export * from './collide';
+export * from './subgrid';
+export * from './box';
 export * from './rng';
+export * from './starter';
+export * from './keno';

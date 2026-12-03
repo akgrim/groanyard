@@ -1,34 +1,166 @@
 {
-  "_readme": "Every balance number for rounds, zombie strength and horde pacing. Change numbers here; no code changes needed.",
+  "_readme": "Balance numbers for rounds, zombie strength and horde pacing. Formulas match community-documented BO1 Zombies math. See SOURCES.md.",
   "breakSeconds": 8,
   "firstBreakSeconds": 2.5,
-  "roundCount": { "first": 6, "base": 6, "linear": 2.6, "quad": 0.12, "max": 200 },
-  "health": { "base": 100, "perRound": 80, "expFromRound": 10, "expStart": 740, "expGrowth": 1.1 },
+  "health": {
+    "base": 150,
+    "perRound": 100,
+    "flatUntil": 9,
+    "expFromRound": 10,
+    "expStart": 950,
+    "expGrowth": 1.1,
+    "expOffset": 9
+  },
+  "roundCount": {
+    "base": 24,
+    "lateQuad": 0.15,
+    "max": 2000,
+    "earlyMult": [
+      0,
+      0.25,
+      0.3,
+      0.5,
+      0.7,
+      0.9
+    ]
+  },
+  "spawn": {
+    "delayStart": 2,
+    "delayMult": 0.95,
+    "delayMin": 0.08
+  },
   "speed": {
-    "walk": [40, 50], "jog": [70, 82], "run": [108, 122],
-    "jogChance": { "fromRound": 2, "perRound": 0.15, "max": 0.95 },
-    "runChance": { "fromRound": 5, "perRound": 0.07, "max": 0.7 }
+    "walk": [
+      40,
+      52
+    ],
+    "jog": [
+      70,
+      86
+    ],
+    "run": [
+      115,
+      140
+    ],
+    "jogChance": {
+      "fromRound": 2,
+      "perRound": 0.12,
+      "max": 0.9
+    },
+    "runChance": {
+      "fromRound": 5,
+      "perRound": 0.08,
+      "max": 0.75
+    }
   },
   "types": {
-    "walker":  { "radius": 13, "damage": 40, "points": 60,  "pressure": 1.0, "tearSeconds": 1.1 },
-    "brute":   { "radius": 21, "damage": 60, "points": 130, "pressure": 4.0, "tearSeconds": 0.6, "hpMult": 5, "speed": 58 },
-    "skitter": { "radius": 9,  "damage": 22, "points": 50,  "pressure": 0.6, "tearSeconds": 0.0, "hpBase": 60, "hpPerRound": 18, "speed": [150, 170] }
+    "walker": {
+      "radius": 13,
+      "damage": 50,
+      "points": 60,
+      "pressure": 1.0,
+      "tearSeconds": 1.1
+    },
+    "brute": {
+      "radius": 21,
+      "damage": 60,
+      "points": 130,
+      "pressure": 4.0,
+      "tearSeconds": 0.6,
+      "hpMult": 5,
+      "speed": 58
+    },
+    "skitter": {
+      "radius": 10,
+      "damage": 50,
+      "points": 60,
+      "pressure": 0.6,
+      "tearSeconds": 0.0,
+      "hpMult": 0.35,
+      "speed": [
+        150,
+        175
+      ]
+    }
   },
   "specials": {
-    "swarmEvery": 5, "swarmFrom": 5, "swarmCountBase": 8, "swarmCountPerRound": 1.6,
-    "bruteEvery": 3, "bruteFrom": 6, "bruteExtraEvery": 6, "lateBruteFrom": 15, "lateBruteChance": 0.05
+    "dogFirstMin": 5,
+    "dogFirstMax": 8,
+    "dogEveryMin": 4,
+    "dogEveryMax": 6,
+    "dogCountEarly": 6,
+    "dogCountLate": 8,
+    "dogEarlyRounds": 2,
+    "bruteEvery": 0,
+    "bruteFrom": 99,
+    "bruteExtraEvery": 99,
+    "lateBruteFrom": 99,
+    "lateBruteChance": 0
   },
   "director": {
-    "_readme": "The horde director spends a pressure budget. It builds up, holds a peak, then gives a short breather.",
-    "maxAlive": 32,
-    "budgetBase": 4, "budgetPerRound": 1.4, "budgetMax": 44,
-    "buildSeconds": 14, "peakSeconds": 9, "relaxSeconds": 6, "relaxFactor": 0.35,
-    "spawnGapBase": 1.6, "spawnGapPerRound": 0.08, "spawnGapMin": 0.25, "swarmGap": [0.3, 0.7],
-    "burstChance": 0.35, "burstSize": [2, 4],
-    "mercyHealth": 0.35, "mercyFactor": 0.6,
-    "windowSpreadPenalty": 0.55, "flankChance": 0.3, "flankFromRound": 3
+    "_readme": "BO1-style: at most 24 alive, spawn delay from spawn.delay*. Budget stays high so delay is the only gate.",
+    "maxAlive": 24,
+    "budgetBase": 99,
+    "budgetPerRound": 0,
+    "budgetMax": 99,
+    "buildSeconds": 999,
+    "peakSeconds": 999,
+    "relaxSeconds": 0,
+    "relaxFactor": 1,
+    "spawnGapBase": 2,
+    "spawnGapPerRound": 0,
+    "spawnGapMin": 0.08,
+    "swarmGap": [
+      0.25,
+      0.45
+    ],
+    "burstChance": 0,
+    "burstSize": [
+      1,
+      1
+    ],
+    "mercyHealth": 0,
+    "mercyFactor": 1,
+    "windowSpreadPenalty": 0.55,
+    "flankChance": 0.3,
+    "flankFromRound": 3
   },
-  "drops": { "chance": 0.035, "maxPerRound": 4 },
-  "player": { "startPoints": 500, "hp": 100, "ironHideHp": 220, "regenDelay": 2.5, "regenPerSecond": 70, "reviveSeconds": 3, "reviveInvuln": 2.5 },
-  "windows": { "boards": 6, "repairSeconds": 0.5, "repairPoints": 10, "repairPointsCapPerRound": 300 }
+  "drops": {
+    "chance": 0.02,
+    "maxPerRound": 4,
+    "pointsBase": 2000,
+    "pointsGrowth": 1.14,
+    "carpenterMinBroken": 5,
+    "duration": 30
+  },
+  "player": {
+    "startPoints": 500,
+    "hp": 100,
+    "ironHideHp": 250,
+    "regenDelay": 2.5,
+    "regenPerSecond": 70,
+    "reviveSeconds": 3,
+    "reviveInvuln": 2.5,
+    "knifeRange": 34,
+    "knifeDmg": 150,
+    "knifeCooldown": 0.55
+  },
+  "points": {
+    "hit": 10,
+    "limb": 50,
+    "torso": 60,
+    "neck": 70,
+    "head": 100,
+    "knife": 130,
+    "nuke": 400,
+    "carpenter": 200
+  },
+  "windows": {
+    "boards": 6,
+    "repairSeconds": 0.5,
+    "repairPoints": 10,
+    "repairCapBase": 40,
+    "repairCapPerRound": 50,
+    "repairCapMax": 490
+  }
 }

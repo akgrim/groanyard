@@ -27,7 +27,7 @@ async function run() {
     await page.goto(URL0, { waitUntil: 'load' });
     await page.waitForFunction('window.__gyReady === true', { timeout: 20000 });
     await page.screenshot({ path: 'qa/desktop-title.png' });
-    await page.evaluate(() => window.__gyStart('farm', 12345));
+    await page.evaluate(() => window.__gyStart('keno', 12345));
     await page.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
     await page.mouse.move(900, 300);
     await page.keyboard.down('d'); await sleep(600); await page.keyboard.up('d');
@@ -43,7 +43,7 @@ async function run() {
     await page.evaluate(() => { const s = window.__gy.sim(); s.world.players[0].inv = 999; s.world.doorsOpen.fill(true); s.updateReach(); });
     await sleep(9000);
     await page.mouse.move(700, 250); await page.mouse.down(); await sleep(700);
-    await page.screenshot({ path: 'qa/desktop-play.png' });
+    await page.screenshot({ path: 'qa/keno-gameplay.png' });
     await page.mouse.up();
     // stairs: put the player at the bottom of the kitchen stairs and walk up
     await page.evaluate(() => { const s = window.__gy.sim(), st = s.level.stairs[0], p = s.world.players[0]; p.x = (st.x + st.w / 2) * 40; p.y = (st.y + st.h) * 40 + 16; });

@@ -1,11 +1,12 @@
 /* Groanyard web edition: boot, title menu, map loading, saves, and the offline service worker. */
 import Phaser from 'phaser';
-import { BUILTIN_MAPS, GMap, buildLevel, parseMap } from '../sim';
+import { BUILTIN_MAPS, GMap, buildLevel, parseMap, serializeMap } from '../sim';
 import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
 import * as AU from './audio';
 import { EditorUI } from '../editor/ui';
+import { EditorModel } from '../editor/model';
 
 const $ = (id: string) => document.getElementById(id)!;
 interface Save { bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean }
@@ -128,6 +129,15 @@ function openEditor() { if (game.scene.isActive('game')) game.scene.stop('game')
 $('t-editor').onclick = openEditor;
 for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).onclick = openEditor;
 (window as any).__gyEditor = openEditor;
+(window as any).__gyEditMap = (id: string) => {
+  const found = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0];
+  show(null);
+  const ed = getEditor();
+  ed.attach(EditorModel.fromJSON(serializeMap(found.make())));
+  ed.open();
+  return ed;
+};
+
 
 // ---------- offline (installable web app) ----------
 if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* offline mode is optional */ }));

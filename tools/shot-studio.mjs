@@ -1,0 +1,44 @@
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+
+const PORT = 4182, URL0 = `http://127.0.0.1:${PORT}/`;
+const CHROME = process.env.CHROME || '/usr/bin/google-chrome';
+mkdirSync('qa', { recursive: true });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
+const stop = () => { try { process.kill(-server.pid); } catch {} };
+process.on('exit', stop);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitServer() { for (let i = 0; i < 60; i++) { try { const r = await fetch(URL0); if (r.ok) return; } catch {} await sleep(250); } throw new Error('preview server did not start'); }
+
+await waitServer();
+const browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage();
+page.on('pageerror', e => console.log('PAGEERROR', e.message));
+await page.setViewport({ width: 1400, height: 900 });
+await page.goto(URL0, { waitUntil: 'load' });
+await page.waitForFunction('window.__gyReady === true', { timeout: 20000 });
+await page.evaluate(() => window.__gyEditMap('keno'));
+await sleep(800);
+await page.evaluate(() => { const ed = window.__ed; ed.cam.z = 0.18; ed.cam.x = 40*40; ed.cam.y = 29*40; ed.layer = 'logic'; ed.tool = 'paint'; ed.refresh(); ed.needsDraw = true; });
+await sleep(400);
+await page.screenshot({ path: 'qa/editor-logic.png' });
+await page.evaluate(() => { const ed = window.__ed; ed.layer = 'paint'; ed.tool = 'paint'; ed.sideTab = 'map'; ed.refresh(); ed.needsDraw = true; });
+await sleep(400);
+await page.screenshot({ path: 'qa/editor-paint.png' });
+await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'tex'; ed.refresh(); });
+await sleep(500);
+await page.screenshot({ path: 'qa/editor-textures.png' });
+await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'guns'; ed.refresh(); });
+await sleep(300);
+await page.screenshot({ path: 'qa/editor-guns.png' });
+await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'box'; ed.refresh(); });
+await sleep(300);
+await page.screenshot({ path: 'qa/editor-box.png' });
+await page.evaluate(() => { const ed = window.__ed; ed.sideTab = 'map'; ed.layer = 'logic'; ed.cam.z = 0.14; ed.refresh(); ed.needsDraw = true; });
+await sleep(400);
+await page.screenshot({ path: 'qa/keno-overview.png' });
+console.log('studio shots written');
+await browser.close();
+stop();
+process.exit(0);

@@ -1,0 +1,13 @@
+{
+  "_readme": "Point awards. See SOURCES.md.",
+  "hit": 10,
+  "limb": 50,
+  "torso": 60,
+  "neck": 70,
+  "head": 100,
+  "knife": 130,
+  "board": 10,
+  "nuke": 400,
+  "carpenter": 200,
+  "start": 500
+}

@@ -1,0 +1,29 @@
+{
+  "_readme": "Machine and service prices. Parody names; classic BO1 amounts. See SOURCES.md.",
+  "box": 950,
+  "packALunch": 5000,
+  "perks": {
+    "ironhide": {
+      "name": "Jugger-Nog",
+      "cost": 2500,
+      "desc": "more health (250 instead of 100)"
+    },
+    "quickhands": {
+      "name": "Speedy Cola",
+      "cost": 3000,
+      "desc": "reload twice as fast"
+    },
+    "rapidpulse": {
+      "name": "Double Tapioca",
+      "cost": 2000,
+      "desc": "shoot 30% faster"
+    },
+    "secondwind": {
+      "name": "Quick Re-Vive",
+      "costSolo": 500,
+      "costCoop": 1500,
+      "cost": 500,
+      "desc": "get back up once when you go down (500 solo, 1500 in co-op)"
+    }
+  }
+}
