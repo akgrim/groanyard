@@ -11,13 +11,20 @@ export interface PropDef {
   w: number; h: number; cover: PropCover;
   color: number; // placeholder tint
   tile?: number; // index on starter-pack/props.png (64px)
+  /** has a front (seats, shelves, screens): drawn in 4 facings, N/E/S/W, chosen from placement */
+  faced?: boolean;
+  /** how tall it stands, 0 = flat .. 1 = above head height (shadow length, "standing up" look) */
+  ht?: number;
 }
+export type Face = 'n' | 'e' | 's' | 'w';
 
 export interface MapProp {
   kind: string; x: number; y: number; // world units, centre
   rot?: number; scale?: number;
   cover?: PropCover;
   block?: boolean; // false = force no collision
+  /** which way the front points; when missing it is worked out from the walls (backs against the nearest wall) or from rot */
+  face?: Face;
 }
 
 export const PROP_TILE = 64;
@@ -81,6 +88,19 @@ add(D('palm', 'Potted palm', 'furniture', 18, 18, 'low', 0x3a6a30, next()));
 add(D('easel', 'Poster easel', 'furniture', 16, 14, 'low', 0x6a4a2a, next()));
 add(D('side_table', 'Side table', 'furniture', 14, 14, 'low', 0x4a3020, next()));
 add(D('strap_chair', 'Strap chair', 'furniture', 22, 24, 'none', 0x4a3020, next()));
+// title room
+add(D('locker', 'Locker', 'furniture', 30, 26, 'solid', 0x4a5a50, next()));
+add(D('computer', 'Computer terminal', 'appliance', 54, 34, 'solid', 0xb8b098, next()));
+
+/** Furniture with a front, and how tall things stand. */
+const FACED = ['table', 'chair', 'couch', 'bed', 'desk', 'shelf', 'bookcase', 'cabinet', 'counter', 'piano', 'seats', 'ticket_booth', 'vanity',
+  'costume_rack', 'projector', 'dining_table', 'easel', 'strap_chair', 'locker', 'computer', 'fridge', 'car', 'wreck', 'sandbag', 'fence', 'stanchion'];
+const HEIGHT: Record<string, number> = { bookcase: 1, shelf: 0.9, locker: 1, cabinet: 0.8, fridge: 0.9, costume_rack: 0.8, vanity: 0.7, ticket_booth: 1, mannequin: 0.9,
+  piano: 0.55, counter: 0.5, computer: 0.55, projector: 0.5, couch: 0.4, chair: 0.45, strap_chair: 0.45, seats: 0.45, table: 0.35, dining_table: 0.35, desk: 0.35,
+  bed: 0.3, side_table: 0.3, crate_wood: 0.45, barrel: 0.5, sandbag: 0.3, car: 0.6, wreck: 0.5, fence: 0.6, lamp: 0.9, tree: 1, bush: 0.4, rock: 0.3, palm: 0.8,
+  easel: 0.8, stanchion: 0.5, reel_cans: 0.25, coffee_table: 0.25, armchair: 0.4, bar_stool: 0.35 };
+export function finishDefs() { for (const id of Object.keys(PROP_DEFS)) { const d = PROP_DEFS[id]; if (FACED.includes(id)) d.faced = true; d.ht = HEIGHT[id] ?? (d.group === 'decor' || d.group === 'overlay' ? 0 : 0.3); } }
+finishDefs();
 
 export const PROP_IDS = Object.keys(PROP_DEFS);
 export const PROP_GROUPS: { title: string; group: PropGroup }[] = [
@@ -106,6 +126,7 @@ export function parseProps(raw: any): MapProp[] {
     if (p.scale && Number(p.scale) > 0) o.scale = Math.max(0.3, Math.min(3, Number(p.scale)));
     if (p.cover === 'none' || p.cover === 'low' || p.cover === 'solid') o.cover = p.cover;
     if (p.block === false) o.block = false;
+    if (p.face === 'n' || p.face === 'e' || p.face === 's' || p.face === 'w') o.face = p.face;
     out.push(o);
   }
   return out;
@@ -117,10 +138,32 @@ export function propCoverOf(p: MapProp): PropCover {
   return PROP_DEFS[p.kind]?.cover || 'none';
 }
 
+/** Front direction from a rotation: rot 0 = front facing south (down the screen). */
+export function faceFromRot(rot = 0): Face {
+  const fx = -Math.sin(rot), fy = Math.cos(rot);
+  return Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 'e' : 'w') : (fy > 0 ? 's' : 'n');
+}
+export function faceOf(p: MapProp): Face { return p.face || faceFromRot(p.rot || 0); }
+/** Footprint on the map. Faced props are axis-aligned: w runs along the front, h is the depth; east/west swap them. */
 export function propSize(p: MapProp): { w: number; h: number; rot: number } {
   const d = PROP_DEFS[p.kind];
-  const s = p.scale || 1;
-  return { w: (d?.w || C) * s, h: (d?.h || C) * s, rot: p.rot || 0 };
+  const s = p.scale || 1, w = (d?.w || C) * s, h = (d?.h || C) * s;
+  if (d?.faced) { const f = faceOf(p); return f === 'e' || f === 'w' ? { w: h, h: w, rot: 0 } : { w, h, rot: 0 }; }
+  return { w, h, rot: p.rot || 0 };
+}
+/** Back a faced prop onto the nearest wall (front into the room) when the map didn't say which way it faces. */
+export function autoFace(props: MapProp[], solidAt: (x: number, y: number) => boolean) {
+  for (const p of props) {
+    const d = PROP_DEFS[p.kind]; if (!d?.faced || p.face) continue;
+    const base = faceFromRot(p.rot || 0);
+    const depth = Math.max(d.w, d.h) * (p.scale || 1) / 2 + C * 0.9;
+    let best: Face | null = null, bd = Infinity;
+    const probe: [Face, number, number][] = [['s', 0, -1], ['n', 0, 1], ['e', -1, 0], ['w', 1, 0]]; // wall to the north -> face south, ...
+    for (const [face, dx, dy] of probe) {
+      for (let k = 4; k <= depth; k += 4) { if (solidAt(p.x + dx * k, p.y + dy * k)) { if (k < bd) { bd = k; best = face; } break; } }
+    }
+    p.face = best || base;
+  }
 }
 
 export function propPolys(props: MapProp[] | undefined, kind: 'body' | 'bullet'): Poly[] {

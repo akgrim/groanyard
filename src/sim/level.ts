@@ -7,7 +7,7 @@ import { CollisionSet, buildCollision } from './collide';
 import { expandCells, fineLogic, SUB } from './subgrid';
 import { mergeGuns } from './weapons';
 import { BoxSettings, parseBox } from './box';
-import { MapProp, propPolys, stampPropsOnNav } from './props';
+import { MapProp, propPolys, stampPropsOnNav, autoFace } from './props';
 import { EggSettings, parseEgg } from './egg';
 import { FeelSettings, parseFeel } from './feels';
 import { PowerSettings, parsePower } from './power';
@@ -24,7 +24,7 @@ export interface Win { id: number; f: number; cells: [number, number][]; cx: num
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'sticky' | 'howie';
-export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean }
+export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; wall?: 'n' | 'e' | 's' | 'w' }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
@@ -111,6 +111,7 @@ export function buildLevel(map: GMap): Level {
       if (o.t === 'bench' && !lv.papSpot) lv.papSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y };
     }
   });
+  mountWallBuys(lv);
   // magenta spawn-zone cells: one spawn point every few cells
   lv.floors.forEach((F, fi) => {
     for (const comp of components(F.grid, F.cols, F.rows, CODE.zspawn)) comp.forEach((c, i) => { if (i % 3 === 0) lv.zspawns.push({ f: fi, x: (c[0] + 0.5) * C, y: (c[1] + 0.5) * C }); });
@@ -151,6 +152,7 @@ export function buildLevel(map: GMap): Level {
     }
     const col = buildCollision([fine], C / SUB)[0];
     const props = map.floors[F.idx]?.props || [];
+    autoFace(props, (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); if (cx < 0 || cy < 0 || cx >= F.cols || cy >= F.rows) return true; const k = F.grid[cy * F.cols + cx]; return k === CODE.wall || k === CODE.window || k === CODE.door; });
     col.body = col.body.concat(propPolys(props, 'body'));
     col.bullet = col.bullet.concat(propPolys(props, 'bullet'));
     const stairsOn = (wx: number, wy: number) => {
@@ -170,4 +172,34 @@ export function navAt(F: Floor, wx: number, wy: number): number {
   const cs = F.navCell || C, cols = F.navCols || F.cols, rows = F.navRows || F.rows;
   const x = Math.floor(wx / cs), y = Math.floor(wy / cs);
   return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x;
+}
+
+/** Wall buys only ever hang on a wall: each gun station is moved to the nearest floor cell that has a solid wall
+ *  beside it (searching outward through walkable cells), and is pinned to that wall's face, facing into the room. */
+export function mountWallBuys(lv: Level) {
+  const DIRS: ['n' | 'e' | 's' | 'w', number, number][] = [['n', 0, -1], ['s', 0, 1], ['w', -1, 0], ['e', 1, 0]];
+  const taken = new Set<string>();
+  for (const st of lv.stations) if (st.kind !== 'gun') taken.add(st.f + ':' + st.cx + ',' + st.cy);
+  for (const st of lv.stations) {
+    if (st.kind !== 'gun') continue;
+    const F = lv.floors[st.f]; if (!F) continue;
+    const g = (x: number, y: number) => x < 0 || y < 0 || x >= F.cols || y >= F.rows ? CODE.wall : F.grid[y * F.cols + x];
+    const floorOk = (k: number) => k === CODE.walk || k === CODE.pspawn;
+    const wallSide = (x: number, y: number) => { for (const [d, dx, dy] of DIRS) if (g(x + dx, y + dy) === CODE.wall) return d; return null; };
+    const seen = new Set<number>([st.cy * F.cols + st.cx]); let q: [number, number][] = [[st.cx, st.cy]]; let hit: [number, number, 'n' | 'e' | 's' | 'w'] | null = null;
+    for (let ring = 0; ring < 14 && q.length && !hit; ring++) {
+      // pick the closest (euclidean) candidate in this BFS ring for a stable choice
+      let best = 1e9;
+      for (const [x, y] of q) { const d = wallSide(x, y); if (d && floorOk(g(x, y)) && !taken.has(st.f + ':' + x + ',' + y)) { const e = Math.hypot(x - st.cx, y - st.cy) + (d === 'n' ? 0 : 0.01); if (e < best) { best = e; hit = [x, y, d]; } } }
+      if (hit) break;
+      const nq: [number, number][] = [];
+      for (const [x, y] of q) for (const [, dx, dy] of DIRS) { const nx = x + dx, ny = y + dy, k = g(nx, ny), i = ny * F.cols + nx; if (nx < 0 || ny < 0 || nx >= F.cols || ny >= F.rows || seen.has(i) || !(floorOk(k) || k === CODE.zspawn)) continue; seen.add(i); nq.push([nx, ny]); }
+      q = nq;
+    }
+    if (!hit) continue;
+    const [x, y, d] = hit, [, dx, dy] = DIRS.find(e => e[0] === d)!;
+    taken.add(st.f + ':' + x + ',' + y);
+    st.cx = x; st.cy = y; st.wall = d;
+    st.x = (x + 0.5 + dx * 0.36) * C; st.y = (y + 0.5 + dy * 0.36) * C;
+  }
 }

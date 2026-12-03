@@ -8,7 +8,7 @@
 import { CODE, DEFAULT_LEGEND, Dir, GMap, MapFloor, MapObject, MapStairs } from './map';
 import { SUB, subLen } from './subgrid';
 import { STARTER_TEXTURES, TEX } from './starter';
-import { defaultBox } from './box';
+import { defaultBox, KINO_BOX_POOL } from './box';
 import { MapProp, cellProp } from './props';
 import { defaultEgg } from './egg';
 import { defaultFeel } from './feels';
@@ -229,7 +229,7 @@ export function kenoMap(): GMap {
     stairs: [upStairs, upFoyerStairs],
     objects: [
       { t: 'crate', x: 40, y: 16 },
-      gun(24, 12, 'commando'),
+      gun(24, 12, 'pm63'),
       { t: 'trap', x: 38, y: 32, dir: 'e', span: 4, cost: 1000 }
     ],
     paint: [
@@ -282,7 +282,7 @@ export function kenoMap(): GMap {
     format: 'groanyard-map', version: 1, name: 'Keno der Toten', cellPx: 40, legend: { ...DEFAULT_LEGEND },
     floors: [ground, upper, projector], builtin: true,
     textures: STARTER_TEXTURES,
-    box: { ...defaultBox(), cost: CRATE_COST },
+    box: { ...defaultBox(), cost: CRATE_COST, pool: KINO_BOX_POOL },
     egg: { ...defaultEgg(), need: 3 },
     feel: { ...defaultFeel(), need: 3 },
     power: { consequence: 'gremlin' }

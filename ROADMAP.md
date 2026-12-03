@@ -120,6 +120,15 @@ $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer 
 
 ---
 
+## Batch F — Kino pass (3 Dec 2026, afternoon, America/New_York)
+- [x] F-A: title room computer (reel gone), lockers unlock the Wunderwaffle for the next game (box only), USE hidden unless something is usable, stronger strain shake, no wiggle hint text; menu room hugs the TV on phones.
+- [x] F-A: Kino der Toten box pool + BO1 weights (wonder share 15% r5-9 / 20% r10+), teddy rules (never before pull 4, guaranteed on the first move by pull 8, 30%/50% after), excludes start/wall guns, held guns and the locked Waffe (tests/box-kino.test.ts).
+- [x] F-A: zombies never path through locked doors, never stay in locked rooms; stranded or long-stuck zombies respawn at a valid window (tests/zombie-reach.test.ts).
+- [x] F-A: windows keep a sill/frame at zero boards; zoom in 7 cells / normal 11 / out 15; brighter rooms + lamp lights; new marble (no more "missing texture" checker).
+- [x] F-A: wall buys snap to the nearest wall and hang on it as a plaque facing into the room (tests/wallbuy-wall.test.ts).
+- [ ] F-B: top HUD bar (health, round, points, weapon image swap, character portrait, ammo, perks).
+- [ ] F-C: true-scale 4-facing furniture, presets, denser rooms, interior walls + train loop, traps/turrets.
+
 ## Loop / credit guards
 
 - Max 3 attempts per failing item, then **BLOCKED** with reason, then move on.

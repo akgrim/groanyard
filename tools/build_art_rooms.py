@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from build_art import key, split_sheet, fit, OUT, SRC, ROOT
 
-TEX = ['wall_brick', 'lobby_carpet', 'aisle_carpet', 'stage_boards', 'herringbone', 'cobble', 'deco_marble', 'interro_concrete', 'diamond_plate']
+TEX = ['wall_brick', 'lobby_carpet', 'aisle_carpet', 'stage_boards', 'herringbone', 'cobble', 'interro_concrete', 'diamond_plate']
 
 def tileable(c, n=256):
     c = c.resize((n, n), Image.LANCZOS)

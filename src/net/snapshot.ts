@@ -27,7 +27,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
   f.boards = w.boards.join('');
   f.win = w.winActive.map(b => (b ? 1 : 0)).join('');
   f.pt = [q1(w.papThreatT), q1(w.tele.hold)];
-  const c = w.crate; f.crate = [c.station, c.state, q1(c.t), c.weapon, c.icon, c.owner, c.uses, c.hintF, q1(c.hintX), q1(c.hintY), c.tick];
+  const c = w.crate; f.crate = [c.station, c.state, q1(c.t), c.weapon, c.icon, c.owner, c.uses, c.hintF, q1(c.hintX), q1(c.hintY), c.tick, c.moves || 0];
   f.traps = w.traps.map(t => [t.on ? 1 : 0, q1(t.t), q1(t.cd)]);
   f.tele = [w.tele.phase, q1(w.tele.t), w.tele.owner];
   f.feels = w.feels.map(e => (e.on ? 1 : 0)).join('');
@@ -98,7 +98,7 @@ export function writeWorld(w: World, f: Flat) {
   [w.fx.twice, w.fx.onetap, w.fx.firesale] = f.fx;
   for (let i = 0; i < w.doorsOpen.length; i++) w.doorsOpen[i] = f.doors[i] === '1';
   for (let i = 0; i < w.boards.length; i++) w.boards[i] = +f.boards[i] || 0;
-  const c = f.crate, cr = w.crate; [cr.station, cr.state, cr.t, cr.weapon, cr.icon, cr.owner, cr.uses, cr.hintF, cr.hintX, cr.hintY, cr.tick] = c;
+  const c = f.crate, cr = w.crate; [cr.station, cr.state, cr.t, cr.weapon, cr.icon, cr.owner, cr.uses, cr.hintF, cr.hintX, cr.hintY, cr.tick, cr.moves] = c;
   if (f.win) for (let i = 0; i < w.winActive.length; i++) w.winActive[i] = f.win[i] === '1';
   if (f.pt) { w.papThreatT = f.pt[0]; w.tele.hold = f.pt[1]; }
   f.traps.forEach((t: number[], i: number) => { if (w.traps[i]) { w.traps[i].on = !!t[0]; w.traps[i].t = t[1]; w.traps[i].cd = t[2]; } });

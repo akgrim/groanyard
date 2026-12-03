@@ -19,7 +19,7 @@ tiles.forEach((t, i) => { TEX[t.key] = i + 1; });
 export const HD_TEXTURES: [string, string, number][] = [
   ['wall_brick', 'Theater brick wall', 2], ['lobby_carpet', 'Lobby carpet (deco)', 3], ['aisle_carpet', 'Aisle carpet', 2],
   ['stage_boards', 'Stage boards', 3], ['herringbone', 'Herringbone parquet', 2], ['cobble', 'Cobblestones', 2],
-  ['deco_marble', 'Deco marble', 2], ['interro_concrete', 'Interrogation concrete', 3], ['diamond_plate', 'Diamond plate', 2]
+  ['deco_marble', 'Deco marble', 4], ['interro_concrete', 'Interrogation concrete', 3], ['diamond_plate', 'Diamond plate', 2]
 ];
 for (const [key, name, rep] of HD_TEXTURES) {
   const id = STARTER_TEXTURES.length + 1;

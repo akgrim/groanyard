@@ -38,7 +38,7 @@ export interface Zombie {
   id: number; type: ZType; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; speed: number; dmg: number; pts: number; pressure: number;
   state: ZState; win: number; tear: number; tearT: number; attackT: number; swipe: number; hitT: number;
-  flank: boolean; stuckT: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
+  flank: boolean; stuckT: number; stuckN?: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
   tier: SpeedTier; hasLegs: boolean; crawling: boolean; dieT: number; variant: number; spedUp: boolean;
 }
 export interface Nade {
@@ -60,7 +60,7 @@ export interface World {
   dir: { phase: 'build' | 'peak' | 'relax'; phaseT: number; spawnCd: number; pressure: number; budget: number };
   players: Player[]; zombies: Zombie[]; bullets: Bullet[]; nades: Nade[]; mines: Mine[]; drops: Drop[];
   doorsOpen: boolean[]; boards: number[]; winActive: boolean[]; power: boolean;
-  crate: { station: number; state: 'idle' | 'spin' | 'ready' | 'flee'; t: number; weapon: string; icon: string; tick: number; owner: number; uses: number; hintF: number; hintX: number; hintY: number };
+  crate: { station: number; state: 'idle' | 'spin' | 'ready' | 'flee'; t: number; weapon: string; icon: string; tick: number; owner: number; uses: number; moves?: number; hintF: number; hintX: number; hintY: number };
   fx: { twice: number; onetap: number; firesale: number };
   nextId: number; navDirty: boolean; navT: number; navKey: string;
   events: SimEvent[];
@@ -75,5 +75,7 @@ export interface World {
   boxMoved: boolean;
   tele: { phase: 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown'; t: number; hold: number; owner: number };
   inPap: boolean;
+  /** Wonder Waffe spoof unlocked for this game (title-room lockers). Host only; the box is rolled on the host. */
+  waffe?: boolean;
 }
 

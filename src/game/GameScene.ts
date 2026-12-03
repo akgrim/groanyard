@@ -7,16 +7,20 @@ import { Input } from './input';
 import { Lighting, Light } from './lighting';
 import * as AU from './audio';
 import { Hud } from './hud';
+import { PROP_ART_KINDS, propArtKey, renderPropArt } from './propArt';
+/** chunk switch: true = every furniture kind uses the drawn-in-code art */
+const PROC_PROPS = false;
+const PROP_ART_META = new Map<string, { ox: number; oy: number; fw: number; fh: number }>();
 import { isTalking } from './voiceUI';
 import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass } from './gunArt';
 import { bloodPlan, decalCap } from './blood';
-import { PROP_DEFS, MapProp, propSize, propCoverOf } from '../sim/props';
+import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf } from '../sim/props';
 import * as Egg from '../sim/egg';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
 import { writeWorld } from '../net/snapshot';
 import { EMPTY_CMD } from '../sim/types';
-import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, nearChair } from '../sim/menuRoom';
+import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number; shape?: 'puff' | 'star' | 'chip'; grow?: number; rise?: number }
 interface Ring { x: number; y: number; f: number; r0: number; r1: number; life: number; max: number; color: number; w: number }
@@ -30,6 +34,7 @@ export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
   acc = 0; alpha = 0; prev = new Map<number, { x: number; y: number }>();
   floorImgs: Phaser.GameObjects.Image[] = [];
+  wallPlaques: { g: Phaser.GameObjects.Graphics; f: number }[] = [];
   stationObjs: { obj: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; f: number; id: number; kind: string }[] = [];
   doorObjs: { imgs: Phaser.GameObjects.Image[]; f: number; id: number }[] = [];
   zSprites = new Map<number, Phaser.GameObjects.Sprite>();
@@ -52,7 +57,7 @@ export class GameScene extends Phaser.Scene {
   /** Off-screen zombie arrows drawn last frame (for tests). */
   arrows: { x: number; y: number; a: number; alpha: number }[] = [];
   me = 0; net: NetInit | null = null; nameTags: Phaser.GameObjects.Text[] = [];
-  menu = false; menuS: MenuState = newMenuState(); menuTxt: Phaser.GameObjects.Text | null = null;
+  menu = false; menuS: MenuState = newMenuState(); menuTxt: Phaser.GameObjects.Text | null = null; menuNote = ''; menuNoteT = 0; strainT = 0;
   /** The player the camera follows: you, or a teammate while you are out. */
   get viewP(): Player { const w = this.sim.world, p = w.players[this.me]; if (!p.out) return p; return w.players.find(o => !o.out) || p; }
 
@@ -63,10 +68,14 @@ export class GameScene extends Phaser.Scene {
     const d = this.init0;
     // Phaser reuses this scene object between games: forget every game object from the last run
     // (they were destroyed at shutdown; touching one throws and leaves a half-built, HUD-less scene).
-    (this as any).lightImg = undefined; this.stationObjs = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = [];
+    (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = [];
     this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
     this.menu = !!d.menu; this.menuS = newMenuState(); this.menuTxt = null;
     this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
+    // title-room lockers: the Wunderwaffle joins the box for this one game (the host rolls the box online)
+    if (!d.menu && (!this.net || this.net.role === 'host')) {
+      try { if (localStorage.getItem('gy_waffe') === '1') { this.sim.world.waffe = true; localStorage.removeItem('gy_waffe'); } } catch { /* private mode */ }
+    }
     if (this.net) this.net.names.forEach((nm, i) => { const pl = this.sim.world.players[i]; if (pl) pl.name = nm; });
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
@@ -87,7 +96,21 @@ export class GameScene extends Phaser.Scene {
       const perkTex: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
       const tex = s.kind === 'perk' && perkTex[s.ref] && this.textures.exists(perkTex[s.ref]) ? perkTex[s.ref] : 'station_' + s.kind;
       const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : sz, s.kind === 'bench' ? 52 : sz);
+      if (s.kind === 'gun' && s.wall) {
+        // mounted on the wall face: a chalk-outlined plaque along the wall, gun lying flat along it
+        const along = s.wall === 'e' || s.wall === 'w';
+        obj.setRotation(along ? Math.PI / 2 : 0);
+        const pw = along ? 16 : 46, ph = along ? 46 : 16;
+        const ox = s.wall === 'w' ? -4 : s.wall === 'e' ? 4 : 0, oy = s.wall === 'n' ? -4 : s.wall === 's' ? 4 : 0;
+        const plq = this.add.graphics().setDepth(1.9);
+        plq.fillStyle(0x2a2622, 0.95).fillRoundedRect(s.x + ox - pw / 2, s.y + oy - ph / 2, pw, ph, 3);
+        plq.lineStyle(1.5, 0xe8e2cc, 0.8).strokeRoundedRect(s.x + ox - pw / 2 + 2, s.y + oy - ph / 2 + 2, pw - 4, ph - 4, 2);
+        plq.fillStyle(0x8a7a5a, 1);
+        for (const k of [-1, 1]) plq.fillCircle(s.x + ox + (along ? 0 : k * (pw / 2 - 4)), s.y + oy + (along ? k * (ph / 2 - 4) : 0), 1.6);
+        this.wallPlaques.push({ g: plq, f: s.f });
+      }
       const label = this.add.text(s.x, s.y - 22 - (s.cx % 2) * 12, this.stationLabel(s.id), { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#f4f0e0', backgroundColor: 'rgba(0,0,0,0.45)', padding: { x: 3, y: 1 } }).setOrigin(0.5, 1).setDepth(6).setResolution(2);
+      if (s.kind === 'gun' && s.wall) { const dx = s.wall === 'w' ? 1 : s.wall === 'e' ? -1 : 0, dy = s.wall === 'n' ? 1 : s.wall === 's' ? -1 : 0; label.setPosition(s.x + dx * 30, s.y + dy * 30 + (dy ? 0 : -14)).setOrigin(0.5, dy > 0 ? 0 : 1); }
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });
     this.ensurePropTex(); ensureHoldTextures(this, this.sim.level.guns).then(() => this.applyGunArt());
@@ -121,7 +144,7 @@ export class GameScene extends Phaser.Scene {
     document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
     const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
-    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); document.getElementById('touch')!.classList.remove('menu-mode'); });
+    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); document.getElementById('touch')!.classList.remove('menu-mode'); document.getElementById('t-use')?.classList.remove('menu-off'); });
     (window as any).__gy = { scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }
 
@@ -140,23 +163,28 @@ export class GameScene extends Phaser.Scene {
     this.lightImg.setPosition(w / 2 - w / (2 * z), h / 2 - h / (2 * z)).setDisplaySize(w / z, h / z);
   }
   viewCells() {
-    return this.zoomMode === 'in' ? 11 : this.zoomMode === 'out' ? 20 : 15;
+    // in: close-up (7 tiles on the short side); normal: the old close-up; out: the old normal view
+    return this.zoomMode === 'in' ? 7 : this.zoomMode === 'out' ? 15 : 11;
   }
   /** Menu room: fit the whole room (walls included) into the screen area under the TV. */
   menuView() {
     const w = this.scale.width, h = this.scale.height, tv = document.getElementById('tv-wrap');
-    const top = tv && !document.getElementById('scr-title')!.classList.contains('hidden') ? Math.min(h * 0.7, tv.getBoundingClientRect().bottom + 4) : 0;
-    const r = MENU_ROOM, rw = (r.x1 - r.x0 + 3) * C, rh = (r.y1 - r.y0 + 3) * C;
-    const zoom = Math.max(0.3, Math.min(2.4, Math.min(w / rw, (h - top) / rh) * 0.96));
+    const top = tv && !document.getElementById('scr-title')!.classList.contains('hidden') ? Math.min(h * 0.7, tv.getBoundingClientRect().bottom + 2) : 0;
+    // fit the floor plus a sliver of wall, right under the TV (no dead band between the TV and the room on phones)
+    const r = MENU_ROOM, rw = (r.x1 - r.x0 + 1.6) * C, rh = (r.y1 - r.y0 + 1.6) * C;
+    const zoom = Math.max(0.3, Math.min(2.6, Math.min(w / rw, (h - top) / rh)));
     const cx = (r.x0 + r.x1 + 1) / 2 * C, cy = (r.y0 + r.y1 + 1) / 2 * C;
-    return { zoom, x: cx, y: cy - top / 2 / zoom };
+    const roomTop = (r.y0 - 0.8) * C, spare = (h - top) - rh * zoom;
+    // portrait phones: hug the TV and leave the spare space at the bottom for the thumbs; otherwise centre it
+    const anchorY = spare > 40 && h > w ? roomTop - (top - h / 2) / zoom : cy - top / 2 / zoom;
+    return { zoom, x: cx, y: anchorY };
   }
   applyZoom(mode?: ZoomMode) {
     if (mode) this.zoomMode = mode;
     const w = this.scale.width, h = this.scale.height;
     if (this.menu) { this.cameras.main.setZoom(this.menuView().zoom); this.makeLightTexture(); this.fitLight(); return; }
     // short side shows viewCells of 40px tiles; default is zoomed in so wall-buys and zombies read on a phone
-    this.cameras.main.setZoom(Math.max(0.55, Math.min(2.8, Math.min(w, h) / (this.viewCells() * 40))));
+    this.cameras.main.setZoom(Math.max(0.55, Math.min(4.2, Math.min(w, h) / (this.viewCells() * 40))));
     this.makeLightTexture(); this.fitLight();
   }
   onResize() { this.applyZoom(); }
@@ -165,7 +193,7 @@ export class GameScene extends Phaser.Scene {
     for (const s of this.stationObjs) {
       const st = this.level.stations[s.id];
       if (!st || st.kind !== 'gun' || !hasGunTex(this, st.ref)) continue;
-      s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(40, 40);
+      s.obj.setTexture(gunTexKey(st.ref)).setDisplaySize(st.wall ? 42 : 40, st.wall ? 42 : 40);
     }
   }
 
@@ -264,10 +292,26 @@ export class GameScene extends Phaser.Scene {
     const held = S.mode !== 'free';
     this.sim.step([held ? { ...EMPTY_CMD, aim: -1571 } : { ...EMPTY_CMD, mx: cmd.mx, my: cmd.my, aim: cmd.aim, sprint: cmd.sprint, use: cmd.use }]);
     w.events.length = 0;
-    if (held) { p.x = MENU_CHAIR.x; p.y = MENU_CHAIR.y; p.ang = -Math.PI / 2; p.moving = false as any; }
-    if (ev === 'strain') { this.shake = Math.max(this.shake, 2.5); this.burst(p.x + (left ? -12 : 12), p.y, 0, 2, 0x6a4a2a, 60, 2); }
-    if (ev === 'snap' || ev === 'free') { this.shake = 6; this.burst(p.x, p.y, 0, 14, 0x8a5a30, 160, 3); AU.play('tear'); }
+    if (ev === 'strain') { this.strainT = 0.22; this.shake = Math.max(this.shake, 6); this.burst(MENU_CHAIR.x + (left ? -14 : 14), MENU_CHAIR.y, 0, 4, 0x6a4a2a, 90, 2.5); }
+    if (this.strainT > 0) this.strainT -= 1 / 30;
+    if (held) {
+      // thrash in the straps: the whole body jerks around the chair while straining
+      const j = S.mode === 'strapped' && this.strainT > 0 ? 7 * (this.strainT / 0.22) : 0;
+      p.x = MENU_CHAIR.x + (Math.random() - 0.5) * j; p.y = MENU_CHAIR.y + (Math.random() - 0.5) * j * 0.6;
+      p.ang = -Math.PI / 2 + (Math.random() - 0.5) * j * 0.06; p.moving = false as any;
+    }
+    if (ev === 'snap' || ev === 'free') { this.shake = 12; this.cameras.main.flash(90, 255, 230, 200); this.burst(p.x, p.y, 0, 22, 0x8a5a30, 190, 3.5); AU.play('tear'); }
     if (ev === 'sit') AU.play('board');
+    if (ev === 'lockers') {
+      const had = (() => { try { return localStorage.getItem('gy_waffe') === '1'; } catch { return false; } })();
+      try { localStorage.setItem('gy_waffe', '1'); } catch { /* private mode */ }
+      this.menuNote = had ? 'The locker is empty. The Wunderwaffle is already waiting in the box.' : 'Something heavy hums inside the locker...\nWunderwaffle unlocked: it can come out of the box next game.';
+      this.menuNoteT = 5; AU.play(had ? 'deny' : 'upgraded'); this.sparks(p.x + 24, p.y, 0, 18, 0x9fe8ff, 90);
+    }
+    if (ev === 'computer') { this.menuNote = 'C:\\> DIR /W\nGROANYARD.EXE   WAFFLE.DAT   NOVA6.LOG\nACCESS DENIED. Try the lockers.'; this.menuNoteT = 5; AU.play('buy'); }
+    if (this.menuNoteT > 0) this.menuNoteT -= 1 / 30;
+    const usable = menuUsable(S, p.x, p.y);
+    const ub = document.getElementById('t-use'); if (ub) ub.classList.toggle('menu-off', !usable);
   }
   setPaused(v: boolean) { this.paused = v; this.input2.reset(); if (v) this.onPause(); }
 
@@ -465,6 +509,21 @@ export class GameScene extends Phaser.Scene {
         const d = PROP_DEFS[p.kind]; if (!d) continue;
         const { w, h, rot } = propSize(p);
         const depth = (d.group === 'decor' || d.group === 'overlay') ? 0.6 : 2.2;
+        if (PROP_ART_KINDS.has(p.kind) && (PROC_PROPS || !art.real.has('prop:' + p.kind))) {
+          // drawn-in-code furniture: true scale, the right facing, shadow by height
+          const face = faceOf(p), s0 = p.scale || 1, uw = d.w * s0, uh = d.h * s0, key = propArtKey(p.kind, face, uw, uh);
+          let meta = PROP_ART_META.get(key);
+          if (!meta) {
+            const r = renderPropArt(p.kind, face, uw, uh, (p.x * 7 + p.y * 13) | 0, 2);
+            if (r) { if (!this.textures.exists(key)) this.textures.addCanvas(key, r.canvas); meta = { ox: r.ox, oy: r.oy, fw: r.fw, fh: r.fh }; PROP_ART_META.set(key, meta); }
+          }
+          if (meta) {
+            const tex = this.textures.get(key).getSourceImage() as HTMLCanvasElement;
+            const im = this.add.image(p.x - meta.fw / 2 - meta.ox, p.y - meta.fh / 2 - meta.oy, key).setOrigin(0, 0).setDepth(d.ht && d.ht >= 0.75 ? 2.25 : depth).setDisplaySize(tex.width / 2, tex.height / 2);
+            this.propImgs.push({ im, f: fi });
+            continue;
+          }
+        }
         const im = this.add.image(p.x, p.y, 'prop:' + p.kind).setDepth(depth).setRotation(rot);
         // painted sprites keep their own proportions: same area as the footprint
         const fr = im.frame, real = art.real.has('prop:' + p.kind);
@@ -521,6 +580,7 @@ export class GameScene extends Phaser.Scene {
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
     const pr0 = me && !me.out && this.sim.prompt(me);
     const nearId = pr0 && /^(gun|howie|perk|bench|crate|power|nade|clay|sticky)$/.test(pr0.kind) ? pr0.ref : -1;
+    for (const q of this.wallPlaques) q.g.setVisible(q.f === pf);
     for (const s of this.stationObjs) {
       let vis = s.f === pf;
       if (s.kind === 'crate' && s.id !== w.crate.station) { s.obj.setVisible(vis).setAlpha(0.25); s.label.setVisible(false); continue; }
@@ -539,7 +599,8 @@ export class GameScene extends Phaser.Scene {
       if (s.kind !== 'gun' && s.kind !== 'howie' && s.kind !== 'perk' && s.kind !== 'bench' && s.kind !== 'crate') continue;
       const pulse = 0.45 + 0.25 * Math.sin(w.time * 3 + s.id);
       g.lineStyle(2, s.kind === 'howie' ? 0xc9a44a : 0xd8c48a, pulse);
-      const hw = 22, hh = 22;
+      const wl = s.kind === 'gun' ? lv.stations[s.id]?.wall : undefined, along = wl === 'e' || wl === 'w';
+      const hw = wl ? (along ? 10 : 25) : 22, hh = wl ? (along ? 25 : 10) : 22;
       g.strokeRoundedRect(s.obj.x - hw, s.obj.y - hh, hw * 2, hh * 2, 4);
     }
     const c = w.crate;
@@ -552,6 +613,28 @@ export class GameScene extends Phaser.Scene {
     for (const win of lv.windows) {
       if (win.f !== pf) continue;
       const b = w.boards[win.id], horiz = win.dir[1] !== 0;
+      // permanent frame: a waist-high sill with jambs, so a window with no boards still reads as "zombies climb in here, you can't walk out"
+      for (const [cx, cy] of win.cells) {
+        const x0 = cx * C, y0 = cy * C;
+        if (horiz) {
+          g.fillStyle(0x2a2118, 1).fillRect(x0, y0 + C / 2 - 7, C, 14);
+          g.fillStyle(0x6b5640, 1).fillRect(x0, y0 + C / 2 - 6, C, 4); g.fillStyle(0x3d3024, 1).fillRect(x0, y0 + C / 2 - 2, C, 7);
+          g.fillStyle(0x8a7458, 1).fillRect(x0, y0 + C / 2 - 7, C, 1.5);
+          g.fillStyle(0x1b1510, 1).fillRect(x0, y0 + C / 2 - 10, 5, 20).fillRect(x0 + C - 5, y0 + C / 2 - 10, 5, 20);
+        } else {
+          g.fillStyle(0x2a2118, 1).fillRect(x0 + C / 2 - 7, y0, 14, C);
+          g.fillStyle(0x6b5640, 1).fillRect(x0 + C / 2 - 6, y0, 4, C); g.fillStyle(0x3d3024, 1).fillRect(x0 + C / 2 - 2, y0, 7, C);
+          g.fillStyle(0x8a7458, 1).fillRect(x0 + C / 2 - 7, y0, 1.5, C);
+          g.fillStyle(0x1b1510, 1).fillRect(x0 + C / 2 - 10, y0, 20, 5).fillRect(x0 + C / 2 - 10, y0 + C - 5, 20, 5);
+        }
+        if (b <= 0) {
+          // broken: jagged glass teeth on the sill and splintered board stubs at the jambs
+          g.fillStyle(0xbfe3ee, 0.55);
+          for (let k = 0; k < 4; k++) { const t = 6 + k * 8; if (horiz) g.fillTriangle(x0 + t, y0 + C / 2 - 6, x0 + t + 5, y0 + C / 2 - 6, x0 + t + 2, y0 + C / 2 - 12 - (k % 2) * 3); else g.fillTriangle(x0 + C / 2 - 6, y0 + t, x0 + C / 2 - 6, y0 + t + 5, x0 + C / 2 - 12 - (k % 2) * 3, y0 + t + 2); }
+          g.fillStyle(0x9a7044, 1);
+          if (horiz) { g.fillRect(x0 + 2, y0 + C / 2 - 14, 4, 6); g.fillRect(x0 + C - 6, y0 + C / 2 + 8, 4, 6); } else { g.fillRect(x0 + C / 2 - 14, y0 + 2, 6, 4); g.fillRect(x0 + C / 2 + 8, y0 + C - 6, 6, 4); }
+        }
+      }
       for (const [cx, cy] of win.cells) for (let i = 0; i < b; i++) {
         const o = (i - 2.5) * 6;
         g.fillStyle(0x9a7044, 1).lineStyle(1, 0x3a2a18, 1);
@@ -733,9 +816,15 @@ export class GameScene extends Phaser.Scene {
     const S = this.menuS, z = this.cameras.main.zoom, touch = this.input2.usingTouch;
     const bar = (n: number, free: boolean) => free ? '[ FREE ]' : '[' + '#'.repeat(n) + '-'.repeat(Math.max(0, ARM_NEED - n)) + ']';
     let msg = '';
-    if (S.mode === 'strapped') msg = (touch ? 'Wiggle BOTH sticks side to side to break free' : 'Wiggle A/D and \u2190/\u2192 to break free') + `\nL ${bar(S.arms[0], S.free[0])}   R ${bar(S.arms[1], S.free[1])}`;
+    if (S.mode === 'strapped') msg = `L ${bar(S.arms[0], S.free[0])}   R ${bar(S.arms[1], S.free[1])}`;
+    else if (this.menuNoteT > 0) msg = this.menuNote;
     else if (S.mode === 'seated') msg = touch ? 'Push the left stick to stand up' : 'Move to stand up';
-    else if (nearChair(pp.x, pp.y)) msg = touch ? 'Press USE to sit down' : 'Press E to sit down';
+    else {
+      const u = menuUsable(S, pp.x, pp.y), key = touch ? 'USE' : 'E';
+      if (u === 'sit') msg = `Press ${key} to sit down`;
+      else if (u === 'lockers') msg = `Press ${key} to search the lockers`;
+      else if (u === 'computer') msg = `Press ${key} to use the computer`;
+    }
     t.setText(msg).setVisible(!!msg).setPosition(pp.x, pp.y - 26).setScale(1 / Math.max(0.6, z));
   }
 
@@ -824,7 +913,7 @@ export class GameScene extends Phaser.Scene {
     const blocks = (cx: number, cy: number) => this.sim.lightBlock(pf, cx, cy);
     const pp = this.lerpPos(-1 - p.id, p.x, p.y);
     const lights: Light[] = [
-      { x: pp.x, y: pp.y, r: w.power ? 330 : 230, power: 0.95, rays: this.lighting.scale >= 0.5 ? 180 : 100 },
+      { x: pp.x, y: pp.y, r: w.power ? 440 : 340, power: 0.95, rays: this.lighting.scale >= 0.5 ? 180 : 100 },
       { x: pp.x, y: pp.y, r: 640, a0: p.ang - 0.46, a1: p.ang + 0.46, power: p.downed ? 0.3 : 1, rays: 70 }
     ];
     for (let i = this.flashes.length - 1; i >= 0; i--) {
@@ -832,7 +921,12 @@ export class GameScene extends Phaser.Scene {
       if (fl.f === pf && lights.length < 10) lights.push({ x: fl.x, y: fl.y, r: fl.r, power: fl.power * (fl.life / fl.max), rays: 48 });
     }
     if (this.menu) lights.push({ x: MENU_LAMP.x, y: MENU_LAMP.y, r: 520, power: 1, rays: 120 });
-    const darkness = this.menu ? 0.62 : w.special ? 0.9 : w.power ? 0.8 : 0.9, tint = w.special ? '30,8,40' : '4,7,12';
+    // room lamps: the nearest floor lamps on this floor light their corner of the room (brighter once the power is on)
+    if (!this.menu) {
+      const lamps = (this.level.props[pf] || []).filter(q => q.kind === 'lamp' || q.kind === 'chandelier').map(q => ({ q, d: Math.hypot(q.x - pp.x, q.y - pp.y) })).filter(o => o.d < 900).sort((a, b) => a.d - b.d).slice(0, 3);
+      for (const { q } of lamps) if (lights.length < 10) lights.push({ x: q.x, y: q.y, r: w.power ? 300 : 200, power: w.power ? 0.75 : 0.45, rays: 64 });
+    }
+    const darkness = this.menu ? 0.5 : w.special ? 0.82 : w.power ? 0.55 : 0.7, tint = w.special ? '30,8,40' : '4,7,12';
     this.lighting.draw({ x: cam.worldView.x, y: cam.worldView.y, zoom: cam.zoom, w: this.scale.width, h: this.scale.height }, darkness, tint, lights, blocks, C);
     (this.textures.get(this.lightKey) as Phaser.Textures.CanvasTexture).refresh();
   }

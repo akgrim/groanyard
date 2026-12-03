@@ -167,6 +167,7 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 /* the room under the TV is the game canvas (a real level): only the TV takes clicks */
 #tv-wrap { position: relative; z-index: 2; margin-top: max(6px, env(safe-area-inset-top)); width: min(98vw, 760px, calc(52vh * 1.412)); aspect-ratio: 1000 / 708; flex: none; pointer-events: auto; }
 #touch.menu-mode #touch-actions .tbtn:not(#t-use) { display: none; }
+#touch.menu-mode #t-use.menu-off { display: none; }
 #touch.menu-mode .stick-base { display: none; }
 #tv-frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; filter: drop-shadow(0 10px 24px #000); }
 #tv-screen { position: absolute; left: 9.7%; top: 12.9%; width: 65%; height: 71.3%; z-index: 2; overflow: hidden; border-radius: 6% / 8%;

@@ -5,7 +5,7 @@
 import { CELL as C, D, DT, PERKS, POWERS, POWER_IDS, START_WEAPON, UPGRADED_AMMO_COST, CRATE_SPIN, CRATE_WAIT, UPGRADE_SECONDS, upgradedDef, WeaponDef, perkCost, BOX_NAME, PAP_NAME } from './data';
 import { CODE } from './map';
 import { Floor, Level, Station, cellAt, cellOf, navAt, navGrid } from './level';
-import { rollBox, pickOtherBox, TEDDY_NAME } from './box';
+import { rollBox, pickOtherBox, TEDDY_NAME, boxEntries, pickEntry, teddyChance, WAFFE_ID } from './box';
 import { INF, NavFloor, NavSource, bestStep, computeNearWall, dijkstra, frontPenalty, makeNav } from './nav';
 import { rand, randRange, randInt, pick } from './rng';
 import { Cmd, Player, World, Zombie, ZType, WeaponSlot, Bullet, Nade, Mine, SimEvent, SpeedTier } from './types';
@@ -45,7 +45,7 @@ export class Sim {
       players: [], zombies: [], bullets: [], nades: [], mines: [], drops: [],
       doorsOpen: level.doors.map(() => false), boards: level.windows.map(() => BOARDS), winActive: level.windows.map(() => false),
       power: !level.hasPower,
-      crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1, uses: 0, hintF: 0, hintX: 0, hintY: 0 },
+      crate: { station: -1, state: 'idle', t: 0, weapon: '', icon: START_WEAPON, tick: 0, owner: -1, uses: 0, moves: 0, hintF: 0, hintX: 0, hintY: 0 },
       fx: { twice: 0, onetap: 0, firesale: 0 }, nextId: 1, navDirty: true, navT: 0, navKey: '', events: [],
       eggs: level.eggs.map(e => ({ ...e, on: false, hold: 0 })), eggDone: false,
       feels: level.feels.map(e => ({ ...e, on: false, hold: 0 })), feelDone: false, papThreatT: 0,
@@ -99,7 +99,9 @@ export class Sim {
     const lv = this.level, w = this.world;
     const reach = lv.floors.map(F => new Uint8Array(F.cols * F.rows));
     const st: [number, number][] = [];
-    for (const p of w.players) { const F = lv.floors[p.f], i = cellOf(F, p.x, p.y); if (i >= 0 && !reach[p.f][i]) { reach[p.f][i] = 1; st.push([p.f, i]); } }
+    // seeds: every player, plus the start spot (so a teleport into a side room does not strand the main map)
+    const seeds = [...w.players.map(p => ({ f: p.f, x: p.x, y: p.y })), lv.pspawn];
+    for (const p of seeds) { const F = lv.floors[p.f]; if (!F) continue; const i = cellOf(F, p.x, p.y); if (i >= 0 && !reach[p.f][i]) { reach[p.f][i] = 1; st.push([p.f, i]); } }
     while (st.length) {
       const [f, c] = st.pop()!, F = lv.floors[f], cx = c % F.cols, cy = (c - cx) / F.cols;
       if (F.stairOf[c] >= 0) { const s = lv.stairs[F.stairOf[c]], o = s.f === f ? s.to : s.f, FO = lv.floors[o], oi = cellAt(FO, cx, cy); if (oi >= 0 && !reach[o][oi]) { reach[o][oi] = 1; st.push([o, oi]); } }
@@ -160,6 +162,7 @@ export class Sim {
     this.refreshNav();
     this.updateRound();
     this.updateZombies();
+    this.rescueStranded();
     this.updateBullets();
     this.updateNades();
     this.updateMines();
@@ -661,6 +664,7 @@ export class Sim {
       const dr = lv.doors[pr.ref]; this.ev({ type: 'door', x: dr.cx, y: dr.cy, f: dr.f, a: dr.id });
     } else if (pr.kind === 'gun') {
       const s = lv.stations[pr.ref], have = p.weapons.find(x => x.id === s.ref);
+      if (s.ref === WAFFE_ID) { this.ev({ type: 'deny', p: p.id }); return; } // box-only, never a wall buy
       if (!this.pay(p, pr.cost)) return;
       if (have) { const d = this.wdef(have); have.mag = d.mag; have.res = d.reserve; } else this.giveWeapon(p, s.ref);
       this.ev({ type: 'wallbuy', s: s.ref, x: s.x, y: s.y, f: s.f, p: p.id });
@@ -767,10 +771,10 @@ export class Sim {
       if (c.t <= 0) {
         const owner = w.players.find(p => p.id === c.owner);
         const boxes = this.level.stations.filter(s => s.kind === 'crate');
-        const ids = Object.keys(this.guns()).filter(id => (cfg.weights[id] ?? this.guns()[id].weight ?? 0) > 0 || this.guns()[id].crate);
-        const have = new Set(owner ? owner.weapons.map(x => x.id) : []);
-        const prefer = ids.filter(id => !have.has(id));
-        const roll = rollBox(w, cfg, c.uses, prefer.length ? prefer : (ids.length ? ids : Object.keys(this.guns())), boxes.length >= 2);
+        const canMove = boxes.length >= 2 && !(w.fx.firesale > 0);
+        const teddy = canMove && rand(w) < teddyChance(c.uses, c.moves || 0);
+        const pickId = teddy ? null : pickEntry(w, this.boxEntriesFor(owner));
+        const roll = teddy ? { type: 'teddy' as const } : { type: 'gun' as const, id: pickId || START_WEAPON };
         if (roll.type === 'teddy') {
           if (owner) { owner.points += cfg.cost; owner.score += cfg.cost; }
           const next = pickOtherBox(w, boxes, c.station);
@@ -794,15 +798,24 @@ export class Sim {
         if (this.level.stations[c.hintF !== undefined ? -1 : -1]) { /* noop */ }
         const dest = this.level.stations.find(s => s.kind === 'crate' && Math.hypot(s.x - c.hintX, s.y - c.hintY) < 4 && s.f === c.hintF) || this.level.stations[next];
         if (dest) c.station = dest.id;
-        c.state = 'idle'; c.weapon = ''; c.icon = START_WEAPON;
+        c.state = 'idle'; c.weapon = ''; c.icon = START_WEAPON; c.uses = 0; c.moves = (c.moves || 0) + 1;
         w.boxMoved = true; this.ev({ type: 'crate', s: 'moved', a: c.station, x: dest?.x, y: dest?.y, f: dest?.f });
       }
     }
   }
+  /** What the box can hand this player now (Kino rules, see box.ts). Wall-buy guns on this map are never in it. */
+  boxEntriesFor(owner: Player | undefined | null) {
+    const lv = this.level, cfg = lv.box, guns = this.guns();
+    const walls = new Set(lv.stations.filter(s => s.kind === 'gun').map(s => s.ref));
+    const pool = (cfg.pool && cfg.pool.length ? cfg.pool : Object.keys(guns).filter(id => guns[id].crate && (cfg.weights[id] ?? 1) > 0))
+      .filter(id => guns[id] && !walls.has(id) && id !== START_WEAPON && id !== WAFFE_ID);
+    const held = new Set(owner ? owner.weapons.map(x => x.id) : []);
+    const any = new Set<string>(); for (const p of this.world.players) for (const ws of p.weapons) any.add(ws.id);
+    return boxEntries({ round: this.world.round, held, heldByAnyone: any, waffe: !!this.world.waffe && !!guns[WAFFE_ID], pool });
+  }
   crateRoll(): string {
-    const ids = Object.keys(this.guns()).filter(id => (this.level.box.weights[id] ?? this.guns()[id].weight ?? 0) > 0);
-    const r = rollBox(this.world, { ...this.level.box, teddyChance: 0, teddyMinUses: 99 }, 0, ids.length ? ids : Object.keys(this.guns()), false);
-    return r.type === 'gun' ? r.id : START_WEAPON;
+    const e = this.boxEntriesFor(null);
+    return pickEntry(this.world, e.map(x => ({ id: x.id, w: 1 }))) || START_WEAPON;
   }
 
   // ---------- zombies ----------
@@ -814,6 +827,35 @@ export class Sim {
       if (d < bd) { bd = d; best = p; }
     }
     return best;
+  }
+  /** True when a zombie stands somewhere the players can reach (or right next to it: window sills, door edges). */
+  zombieReachable(z: Zombie): boolean {
+    const F = this.level.floors[z.f], R = this.reach[z.f]; if (!F || !R) return true;
+    const cx = Math.floor(z.x / C), cy = Math.floor(z.y / C);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const i = cellAt(F, cx + dx, cy + dy); if (i >= 0 && R[i]) return true; }
+    return false;
+  }
+  /** Zombies must never live in rooms behind locked doors: any that end up there (or wait at a window that only
+   *  opens into locked space) are removed at once and sent in again from a valid window / spawn, same health. */
+  rescueStranded() {
+    const w = this.world, lv = this.level;
+    if (!w.zombies.length) return;
+    // a teleport or a floor change can leave the reach map stale: refresh when a player stands outside it
+    for (const p of w.players) { const F = lv.floors[p.f], i = cellOf(F, p.x, p.y); if (i >= 0 && !this.reach[p.f]?.[i]) { this.updateReach(); break; } }
+    for (const z of w.zombies) {
+      if (z.dieT > 0 || z.hp <= 0) continue;
+      const bad = z.state === 'in' ? (!this.zombieReachable(z) || (z.stuckN || 0) >= 10) : (z.win >= 0 && !w.winActive[z.win]);
+      if (!bad) continue;
+      const wi = this.pickWindow(false);
+      if (wi >= 0) { const win = lv.windows[wi]; z.x = win.spX; z.y = win.spY; z.f = win.f; z.state = 'out'; z.win = wi; z.tearT = 0; }
+      else {
+        const ok = lv.zspawns.filter(s => { const F = lv.floors[s.f], i = cellOf(F, s.x, s.y); return i >= 0 && !!this.reach[s.f]?.[i]; });
+        if (!ok.length) continue;
+        const sp = pick(w, ok); z.x = sp.x; z.y = sp.y; z.f = sp.f; z.state = 'in'; z.win = -1;
+      }
+      z.lastX = z.x; z.lastY = z.y; z.vx = 0; z.vy = 0; z.stuckT = 0; z.stuckN = 0;
+      this.ev({ type: 'zrespawn', a: z.id });
+    }
   }
   updateZombies() {
     const w = this.world, lv = this.level;
@@ -866,8 +908,8 @@ export class Sim {
       // stuck check: barely moved for a second while trying to move -> wiggle
       if (w.tick % 15 === 0) {
         const moved = Math.hypot(z.x - z.lastX, z.y - z.lastY);
-        if (speed > 0 && moved < z.speed * 0.5 * 0.15) { z.stuckT += 0.5; if (z.stuckT >= 1) { const a = rand(w) * Math.PI * 2; z.jx = Math.cos(a) * 0.9; z.jy = Math.sin(a) * 0.9; z.jitterT = 0.6; z.stuckT = 0; } }
-        else z.stuckT = 0;
+        if (speed > 0 && moved < z.speed * 0.5 * 0.15) { z.stuckT += 0.5; if (z.stuckT >= 1) { const a = rand(w) * Math.PI * 2; z.jx = Math.cos(a) * 0.9; z.jy = Math.sin(a) * 0.9; z.jitterT = 0.6; z.stuckT = 0; z.stuckN = (z.stuckN || 0) + 1; } }
+        else if (moved > C * 0.5) { z.stuckT = 0; z.stuckN = 0; } else z.stuckT = 0;
         z.lastX = z.x; z.lastY = z.y;
       }
       if (p && sameFloor) this.attack(z, p, pd < z.r + p.r + 7);
