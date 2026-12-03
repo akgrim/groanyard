@@ -21,7 +21,7 @@ export interface MapWindow { cells: [number, number][]; dir: Dir }
 export interface MapDoor { cells: [number, number][]; cost: number; name: string; power?: boolean }
 export interface MapStairs { x: number; y: number; w: number; h: number; dir: Dir; to: number; manual?: boolean }
 export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number }
-export interface MapTexture { id: number; name: string; src: string; sx?: number; sy?: number; sw?: number; sh?: number }
+export interface MapTexture { id: number; name: string; src: string; sx?: number; sy?: number; sw?: number; sh?: number; /** the picture spans this many cells before repeating */ rep?: number }
 export interface MapFloor {
   name: string; cols: number; rows: number; bg: string | null; bgStyle?: string | null;
   cells: Uint8Array; windows: MapWindow[]; doors: MapDoor[]; stairs: MapStairs[]; objects: MapObject[];
@@ -106,6 +106,7 @@ export function parseMap(text: string | object): GMap {
         const o: any = { id: Math.max(1, t.id | 0) || i + 1, name: String(t.name || 'Texture').slice(0, 40), src: String(t.src) };
         if (t.sx != null) o.sx = t.sx | 0; if (t.sy != null) o.sy = t.sy | 0;
         if (t.sw != null) o.sw = t.sw | 0; if (t.sh != null) o.sh = t.sh | 0;
+        if (t.rep != null && Number(t.rep) >= 1) o.rep = Math.min(16, Number(t.rep) | 0);
         return o;
       });
   }

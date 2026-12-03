@@ -9,10 +9,10 @@ function loadImg(src: string): Promise<HTMLImageElement | null> {
   return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
 }
 
-const TEX_NAMES = ['concrete', 'wood', 'carpet', 'checker'] as const;
+const TEX_NAMES = ['concrete', 'wood', 'carpet', 'checker', 'wall'] as const;
 const texCache: Record<string, HTMLImageElement | null> = {};
 async function loadTextures() {
-  for (const n of TEX_NAMES) if (!(n in texCache)) texCache[n] = typeof Image !== 'undefined' ? await loadImg(texUrl('assets/hd/floor_' + n + '.jpg')) : null;
+  for (const n of TEX_NAMES) if (!(n in texCache)) texCache[n] = typeof Image !== 'undefined' ? await loadImg(texUrl(n === 'wall' ? 'assets/hd/tex_wall_brick.jpg' : 'assets/hd/floor_' + n + '.jpg')) : null;
 }
 function pat(x: CanvasRenderingContext2D, n: string, s: number): CanvasPattern | null {
   const im = texCache[n]; if (!im) return null;
@@ -33,6 +33,7 @@ export async function makeFloorCanvases(lv: Level, extra: (string | null)[] = []
     if (img) { x.imageSmoothingEnabled = true; x.drawImage(img, 0, 0, c.width, c.height); }
     else drawPlaceholder(x, lv, F.idx, s);
     await stampPaint(x, lv, F.idx, s);
+    if (!img) drawWalls(x, lv, F.idx, s);
     out.push(c);
   }
   return out;
@@ -110,13 +111,17 @@ async function stampPaint(x: CanvasRenderingContext2D, lv: Level, fi: number, s:
       const t = byId.get(id), im = t && bySrc.get(t.src);
       if (!t || !im) return;
       const sx = t.sx || 0, sy = t.sy || 0, sw = t.sw || im.width, sh = t.sh || im.height;
-      x.drawImage(im, sx, sy, sw, sh, X, Y, W, H);
+      if (t.rep && t.rep > 1) {
+        // big painted textures span `rep` cells: take this cell's slice so the pattern continues
+        const r = t.rep, cw = sw / r, ch = sh / r, u = ((X / k) % r + r) % r, v = ((Y / k) % r + r) % r;
+        x.drawImage(im, sx + u * cw, sy + v * ch, cw * (W / k), ch * (H / k), X, Y, W, H);
+      } else x.drawImage(im, sx, sy, sw, sh, X, Y, W, H);
     };
-    if (uniform) blit(same, cx * k, cy * k, k + 0.5, k + 0.5);
+    if (uniform) blit(same, cx * k, cy * k, k, k);
     else {
       for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) {
         const id = paint[(cy * SUB + sy) * stride + cx * SUB + sx];
-        if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub + 0.4, sub + 0.4);
+        if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub, sub);
       }
     }
     // light, seeded overlays so repeated tiles don't look stamped
@@ -131,5 +136,83 @@ async function stampPaint(x: CanvasRenderingContext2D, lv: Level, fi: number, s:
       x.fill();
       x.restore();
     }
+  }
+}
+
+const BLOCKING = (v: number) => v === CODE.wall;
+/** Which cells are "inside" the playable building: reachable from a spawn, stairs or door through
+ *  walkable cells, never crossing a window. Upper-floor zombie ledges outside windows stay outside. */
+export function insideMask(lv: Level, fi: number): Uint8Array {
+  const F = lv.floors[fi], n = F.cols * F.rows, m = new Uint8Array(n), st: number[] = [];
+  const pass = (v: number) => v === CODE.walk || v === CODE.door || v === CODE.stairs || v === CODE.zspawn;
+  const seed = (cx: number, cy: number) => { const i = cy * F.cols + cx; if (cx >= 0 && cy >= 0 && cx < F.cols && cy < F.rows && !m[i] && pass(F.grid[i])) { m[i] = 1; st.push(i); } };
+  for (const sd of lv.stairs) if (sd.f === fi || sd.to === fi) for (let y = sd.y; y < sd.y + sd.h; y++) for (let x = sd.x; x < sd.x + sd.w; x++) seed(x, y);
+  for (const o of lv.map.floors[fi]?.objects || []) if (o.t === 'pspawn' || o.t === 'bench' || o.t === 'side' || o.t === 'pit') seed(o.x, o.y);
+  if (lv.pspawn.f === fi) seed(Math.floor(lv.pspawn.x / C), Math.floor(lv.pspawn.y / C));
+  while (st.length) {
+    const i = st.pop()!, cx = i % F.cols, cy = (i - cx) / F.cols;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) seed(cx + dx, cy + dy);
+  }
+  return m;
+}
+
+/** Walls are one cell thick: textured brick cap, a lit top/left edge, a dark lower/right edge,
+ *  and a soft shadow on the floor beside them. Wall cells that touch nothing open are the void. */
+function drawWalls(x: CanvasRenderingContext2D, lv: Level, fi: number, s: number) {
+  const F = lv.floors[fi], k = C * s, W = F.cols, H = F.rows;
+  const at = (cx: number, cy: number) => (cx < 0 || cy < 0 || cx >= W || cy >= H) ? CODE.wall : F.grid[cy * W + cx];
+  const open = (cx: number, cy: number) => !BLOCKING(at(cx, cy));
+  const inside = fi > 0 ? insideMask(lv, fi) : null;
+  // upper-floor ledges outside windows: dark roof gravel, not floor
+  if (inside) for (let cy = 0; cy < H; cy++) for (let cx = 0; cx < W; cx++) {
+    const v = at(cx, cy);
+    if ((v === CODE.walk || v === CODE.zspawn) && !inside[cy * W + cx]) { x.fillStyle = '#15181b'; x.fillRect(cx * k, cy * k, k, k); x.fillStyle = 'rgba(255,255,255,0.04)'; x.fillRect(cx * k + 3 * s, cy * k + 3 * s, k - 6 * s, k - 6 * s); }
+  }
+  // door sills: the paint under a door belongs to neither room, so lay a worn wooden threshold
+  for (let cy = 0; cy < H; cy++) for (let cx = 0; cx < W; cx++) {
+    if (at(cx, cy) !== CODE.door) continue;
+    const X = cx * k, Y = cy * k, vert = BLOCKING(at(cx, cy - 1)) || at(cx, cy - 1) === CODE.door ? false : true;
+    x.fillStyle = '#4a3624'; x.fillRect(X, Y, k, k);
+    x.fillStyle = 'rgba(255,220,170,0.10)';
+    for (let j = 0; j < 4; j++) vert ? x.fillRect(X, Y + j * k / 4 + s, k, k / 4 - 2 * s) : x.fillRect(X + j * k / 4 + s, Y, k / 4 - 2 * s, k);
+    x.strokeStyle = 'rgba(0,0,0,0.6)'; x.lineWidth = Math.max(1, s); x.strokeRect(X + 0.5, Y + 0.5, k - 1, k - 1); x.lineWidth = 1;
+  }
+  // 1) shadows on the floor south/east of walls (light from the top-left)
+  const sh = 0.32 * k;
+  for (let cy = 0; cy < H; cy++) for (let cx = 0; cx < W; cx++) {
+    if (!BLOCKING(at(cx, cy))) continue;
+    if (open(cx, cy + 1)) { const g = x.createLinearGradient(0, (cy + 1) * k, 0, (cy + 1) * k + sh); g.addColorStop(0, 'rgba(0,0,0,0.5)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(cx * k, (cy + 1) * k, k, sh); }
+    if (open(cx + 1, cy)) { const g = x.createLinearGradient((cx + 1) * k, 0, (cx + 1) * k + sh, 0); g.addColorStop(0, 'rgba(0,0,0,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect((cx + 1) * k, cy * k, sh, k); }
+  }
+  // 2) wall caps
+  const pw = (() => { const im = texCache.wall; if (!im) return null; const p = x.createPattern(im, 'repeat'); try { p?.setTransform(new DOMMatrix().scale((2 * k) / im.width)); } catch { /* unscaled */ } return p; })();
+  const e = Math.max(2, 3 * s), hl = Math.max(1, 2 * s);
+  for (let cy = 0; cy < H; cy++) for (let cx = 0; cx < W; cx++) {
+    if (!BLOCKING(at(cx, cy))) continue;
+    let touches = false;
+    for (let dy = -1; dy <= 1 && !touches; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && open(cx + dx, cy + dy)) { touches = true; break; }
+    const X = cx * k, Y = cy * k;
+    if (!touches) { x.fillStyle = fi === 0 ? '#0c100d' : '#07090b'; x.fillRect(X, Y, k, k); continue; }
+    x.fillStyle = pw || '#5a3a2e'; x.fillRect(X, Y, k, k);
+    x.fillStyle = 'rgba(20,12,10,0.12)'; x.fillRect(X, Y, k, k);
+    // bevel: the open sides get a lit rim (top/left) or a dark lip (bottom/right)
+    const n = open(cx, cy - 1), so = open(cx, cy + 1), w = open(cx - 1, cy), ea = open(cx + 1, cy);
+    x.fillStyle = 'rgba(255,236,200,0.7)';
+    if (n) x.fillRect(X, Y, k, hl);
+    if (w) x.fillRect(X, Y, hl, k);
+    x.fillStyle = 'rgba(255,236,200,0.22)';
+    if (n) x.fillRect(X, Y + hl, k, e - hl);
+    if (w) x.fillRect(X + hl, Y, e - hl, k);
+    x.fillStyle = 'rgba(0,0,0,0.6)';
+    if (so) x.fillRect(X, Y + k - e, k, e);
+    if (ea) x.fillRect(X + k - e, Y, e, k);
+    // a thin dark line where the wall meets the floor
+    x.strokeStyle = 'rgba(0,0,0,0.85)'; x.lineWidth = Math.max(1, s);
+    x.beginPath();
+    if (n) { x.moveTo(X, Y + 0.5); x.lineTo(X + k, Y + 0.5); }
+    if (so) { x.moveTo(X, Y + k - 0.5); x.lineTo(X + k, Y + k - 0.5); }
+    if (w) { x.moveTo(X + 0.5, Y); x.lineTo(X + 0.5, Y + k); }
+    if (ea) { x.moveTo(X + k - 0.5, Y); x.lineTo(X + k - 0.5, Y + k); }
+    x.stroke(); x.lineWidth = 1;
   }
 }

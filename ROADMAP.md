@@ -100,6 +100,17 @@ $0 hosting now; any paid cost must be approved first ($10/mo cap later). Prefer 
 - Final pass: floor-change banners are now per player in co-op; README phone-controls text updated to the triangle layout. Phone perf (390×844 @2x, CPU 4× slower, software GPU, round 8): about 47 fps (lighting high) / 51 fps (low).
 - Tests: tests/account.test.ts (11), tests/worker.test.ts (1); browser check tools/account-smoke.mjs (11 checks) all pass.
 
+## Fix pass E — Artur's phone play (3 Dec 2026, morning, America/New_York)
+
+- [x] Touch sticks rewritten on Pointer Events (`src/game/touch.ts`, `src/game/input.ts`): per-pointer tracking, pointer capture, `touch-action:none`, resets on cancel / lost capture / blur / hidden / pagehide; any spot on each half that isn't a button spawns that side's stick; a new finger takes over a stuck stick; buttons capture their own pointers. Root causes fixed: the button cluster's bounding box (+12 px) was a dead zone across most of the bottom; tap-then-hold never became an aim stick; a missed "up" left a stick stuck forever; every game leaked a new set of listeners.
+- [x] Death screen: "Play again" crashed in `create` (stale lighting image from the last run) and left a HUD-less grey floor. Scene refs reset on create. New BO1-style GAME OVER (red/black fade, rounds survived, stats, save line, Retry / Main Menu; no taps until it has faded in).
+- [x] Title room is a real level (`src/sim/menuRoom.ts`): interrogation room, strapped in the chair, wiggle both controls to break free, walk with normal collision, USE at the chair to sit. TV across the top is the menu. Painted Mason / room pictures removed.
+- [x] Keno restyled after Kino der Toten: Lobby (spawn, deco carpet, ticket booth, link pad), Grand foyer, Theater (stage + seat rows), Dressing room (MP5K), Alley (cobbles, fire-trap passage), Bar & lounge (Speedy), Backstage (power switch by the M16, teleporter core), Upper hall, Projection room (Pack-a-Lunch). Film Feel moved out of the lobby. New painted textures + 24 prop sprites (`tools/build_art_rooms.py`).
+- [x] Walls exactly one cell thick everywhere (fixed the double walls between the theater and the rooms below, the 3-thick projector wall, two upper windows buried in solid wall), drawn with a brick cap, lit top/left rim, dark lip and floor shadow; door sills. `tests/walls.test.ts` checks it.
+- [x] Off-screen zombie arrows (max 4, nearest, fade/shrink with distance); reload ring with seconds countdown (local player only).
+- [x] Error net (`src/game/errors.ts`): frame errors logged (localStorage `gy_errors`), a burst shows "Something broke" with Back to menu / Reload.
+- [x] Tests: `tests/touch.test.ts`, `tests/walls.test.ts`, `tests/bot.test.ts` (input bot buys every door, power, perks, box, then plays rounds 1–5; and rounds 1–4 with doors shut), `tools/touch-e2e.mjs` (CDP multi-touch, 60 cycles), `tools/qa-shots.mjs` (menu room, rooms, arrows + reload ring, game over).
+
 ---
 
 ## Loop / credit guards

@@ -1,6 +1,7 @@
 /* Groanyard web edition: boot, title menu, map loading, saves, and the offline service worker. */
 import Phaser from 'phaser';
-import { BUILTIN_MAPS, GMap, buildLevel, parseMap, serializeMap } from '../sim';
+import { BUILTIN_MAPS, GMap, buildLevel, parseMap, serializeMap, menuRoomMap } from '../sim';
+import { installErrorNet } from './errors';
 import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
@@ -33,7 +34,22 @@ class BootScene extends Phaser.Scene {
 
 function show(id: string | null, panel: Parameters<typeof showPanel>[0] = 'main') {
   for (const s of ['scr-title', 'scr-how', 'scr-pause', 'scr-over']) $(s).classList.toggle('hidden', s !== id);
-  if (id === 'scr-title') showPanel(panel);
+  if (id === 'scr-title') { showPanel(panel); startMenuRoom(); }
+}
+/** The title screen's room is a real level (sim/menuRoom.ts) running in the game scene. */
+let menuToken = 0;
+function menuRunning() { const sc = game.scene.getScene('game') as GameScene | null; return !!(sc && sc.menu && game.scene.isActive('game')); }
+async function startMenuRoom() {
+  if (!(window as any).__gyReady || menuRunning()) return;
+  const tok = ++menuToken;
+  try {
+    const level = buildLevel(menuRoomMap());
+    const floors = await makeFloorCanvases(level);
+    if (tok !== menuToken || $('scr-title').classList.contains('hidden')) return;
+    if (game.scene.isActive('game')) game.scene.stop('game');
+    const init: GameInit = { menu: true, level, floors, seed: 1, mapId: 'menu', settings: { quality: save.quality, assist: false, autoShoot: false, gore: true, zoom: save.zoom } };
+    game.scene.start('game', init);
+  } catch (e) { (window as any).__gyReportError?.(e, 'frame'); }
 }
 function updateTitle() {
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
@@ -101,13 +117,14 @@ function ready() {
     b.onclick = () => start(m.make(), m.id);
     list.appendChild(b);
   }
-  updateTitle(); show('scr-title');
   (window as any).__gyReady = true;
+  updateTitle(); show('scr-title');
   if (/[?&]editor/.test(location.search)) openEditor();
   (window as any).__gyStart = (id: string, seed?: number) => { const m = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0]; return start(m.make(), m.id, seed); };
 }
 
 async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit) {
+  menuToken++; // a pending title room must not replace this game
   AU.initAudio(); AU.setMuted(save.muted);
   $('t-err').classList.add('hidden');
   let level;
@@ -128,14 +145,18 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   sc.onGameOver = r => {
     if (onlineGame) { onlineOver(); setTimeout(() => leaveOnline(), 4000); }
     save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();
-    $('o-round').textContent = String(r.round); $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
+    $('o-round').textContent = String(r.round); $('o-rword').textContent = r.round === 1 ? 'round' : 'rounds';
+    $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
+    const secs = Math.round((Date.now() - gameStartAt) / 1000); $('o-time').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    $('o-map').textContent = lastStart?.map.name || '—'; $('o-save').textContent = '';
     $('o-best').textContent = best ? 'New best round!' : 'Best round: ' + save.bestRound;
     const mapId = lastStart?.mapId || 'custom';
     if (BUILTIN_MAPS.some(m => m.id === mapId) && !lastStart?.fromEditor) {
       submitScore({ map: mapId, round: r.round, kills: r.kills, points: r.score, players: gamePlayers, secs: Math.round((Date.now() - gameStartAt) / 1000) })
-        .then(s => { if (s) $('o-best').textContent += ' · ' + s; });
+        .then(s => { $('o-save').textContent = s || 'Score not saved (this run looked off to the anti-cheat check).'; });
     }
-    show('scr-over');
+    $('scr-over').classList.remove('ready'); show('scr-over');
+    setTimeout(() => $('scr-over').classList.add('ready'), 1700); // no accidental taps while it fades in
   };
   sc.onPause = () => show('scr-pause');
 }
@@ -166,7 +187,15 @@ $('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameSc
 $('p-quit').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
 $('o-title').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
-document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.over && !sc.paused) sc.setPaused(true); });
+document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.menu && !sc.over && !sc.paused) sc.setPaused(true); });
+
+// ---------- error net: log everything, and if the game is wrecked, get back to a working menu ----------
+installErrorNet(() => {
+  try { if (onlineGame) { leaveOnline(); onlineGame = false; } } catch { /* already gone */ }
+  try { AU.stopEggSong(); } catch { /* audio is optional */ }
+  try { if (game.scene.isActive('game')) game.scene.stop('game'); } catch { /* half-built scene */ }
+  updateTitle(); show('scr-title');
+});
 
 // ---------- online co-op ----------
 initAccountUI();

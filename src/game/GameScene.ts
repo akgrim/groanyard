@@ -15,13 +15,14 @@ import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
 import { writeWorld } from '../net/snapshot';
 import { EMPTY_CMD } from '../sim/types';
+import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, nearChair } from '../sim/menuRoom';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number }
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
 export type ZoomMode = 'in' | 'normal' | 'out';
 /** Online play: the host runs the real sim; clients mirror it (see src/net). */
 export interface NetInit { role: 'host' | 'client'; host?: NetHost; client?: NetClient; n: number; me: number; names: string[]; code: string }
-export interface GameInit { net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
+export interface GameInit { /** the title-screen interrogation room: no zombies, no HUD */ menu?: boolean; net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -45,7 +46,11 @@ export class GameScene extends Phaser.Scene {
   debug = /[?&]debug/.test(location.search); lastHash = ''; fps = 0;
   onGameOver: (w: { round: number; score: number; kills: number }) => void = () => {};
   onPause: () => void = () => {};
+  uig!: Phaser.GameObjects.Graphics; reloadTxt!: Phaser.GameObjects.Text; reloadMax = 0; lastReloadT = 0;
+  /** Off-screen zombie arrows drawn last frame (for tests). */
+  arrows: { x: number; y: number; a: number; alpha: number }[] = [];
   me = 0; net: NetInit | null = null; nameTags: Phaser.GameObjects.Text[] = [];
+  menu = false; menuS: MenuState = newMenuState(); menuTxt: Phaser.GameObjects.Text | null = null;
   /** The player the camera follows: you, or a teammate while you are out. */
   get viewP(): Player { const w = this.sim.world, p = w.players[this.me]; if (!p.out) return p; return w.players.find(o => !o.out) || p; }
 
@@ -54,7 +59,11 @@ export class GameScene extends Phaser.Scene {
 
   create() {
     const d = this.init0;
+    // Phaser reuses this scene object between games: forget every game object from the last run
+    // (they were destroyed at shutdown; touching one throws and leaves a half-built, HUD-less scene).
+    (this as any).lightImg = undefined; this.stationObjs = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = [];
     this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
+    this.menu = !!d.menu; this.menuS = newMenuState(); this.menuTxt = null;
     this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
     if (this.net) this.net.names.forEach((nm, i) => { const pl = this.sim.world.players[i]; if (pl) pl.name = nm; });
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
@@ -86,6 +95,9 @@ export class GameScene extends Phaser.Scene {
     this.spawnLogicFX();
     this.dyn = this.add.graphics().setDepth(3);
     this.fxg = this.add.graphics().setDepth(5);
+    this.uig = this.add.graphics().setDepth(9);
+    this.reloadTxt = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '12px', color: '#ffe9a8', stroke: '#000', strokeThickness: 3 }).setOrigin(0, 0.5).setDepth(9).setVisible(false);
+    this.reloadMax = 0; this.lastReloadT = 0;
     this.pSprites = this.sim.world.players.map(() => this.add.sprite(0, 0, 'player').setDepth(4.5));
     this.heldGuns = this.sim.world.players.map(() => this.add.image(0, 0, 'station_gun').setDepth(4.6).setVisible(false).setDisplaySize(20, 20));
     this.nameTags = this.net ? this.sim.world.players.map(pl => this.add.text(0, 0, pl.name || '', { fontFamily: 'monospace', fontSize: '11px', color: '#bff5c8', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(7).setVisible(false)) : [];
@@ -96,11 +108,17 @@ export class GameScene extends Phaser.Scene {
     this.hud = new Hud();
     this.input2.autoShoot = d.settings.autoShoot;
     this.hud.show(this.input2.usingTouch);
+    document.getElementById('touch')!.classList.toggle('menu-mode', this.menu);
+    if (this.menu) {
+      this.hud.hide(); document.getElementById('touch')!.classList.toggle('hidden', !this.input2.usingTouch);
+      this.menuTxt = this.add.text(0, 0, '', { fontFamily: 'system-ui, sans-serif', fontSize: '13px', color: '#f4ecd0', stroke: '#000', strokeThickness: 4, align: 'center' }).setOrigin(0.5, 1).setDepth(9).setResolution(2);
+      const p0 = this.sim.world.players[0]; p0.x = MENU_CHAIR.x; p0.y = MENU_CHAIR.y; p0.ang = -Math.PI / 2;
+    }
     document.getElementById('h-autoshoot')!.classList.toggle('hidden', !this.input2.usingTouch);
     document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
     const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
-    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.hud.hide(); });
+    this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); document.getElementById('touch')!.classList.remove('menu-mode'); });
     (window as any).__gy = { scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }
 
@@ -121,9 +139,19 @@ export class GameScene extends Phaser.Scene {
   viewCells() {
     return this.zoomMode === 'in' ? 11 : this.zoomMode === 'out' ? 20 : 15;
   }
+  /** Menu room: fit the whole room (walls included) into the screen area under the TV. */
+  menuView() {
+    const w = this.scale.width, h = this.scale.height, tv = document.getElementById('tv-wrap');
+    const top = tv && !document.getElementById('scr-title')!.classList.contains('hidden') ? Math.min(h * 0.7, tv.getBoundingClientRect().bottom + 4) : 0;
+    const r = MENU_ROOM, rw = (r.x1 - r.x0 + 3) * C, rh = (r.y1 - r.y0 + 3) * C;
+    const zoom = Math.max(0.3, Math.min(2.4, Math.min(w / rw, (h - top) / rh) * 0.96));
+    const cx = (r.x0 + r.x1 + 1) / 2 * C, cy = (r.y0 + r.y1 + 1) / 2 * C;
+    return { zoom, x: cx, y: cy - top / 2 / zoom };
+  }
   applyZoom(mode?: ZoomMode) {
     if (mode) this.zoomMode = mode;
     const w = this.scale.width, h = this.scale.height;
+    if (this.menu) { this.cameras.main.setZoom(this.menuView().zoom); this.makeLightTexture(); this.fitLight(); return; }
     // short side shows viewCells of 40px tiles; default is zoomed in so wall-buys and zombies read on a phone
     this.cameras.main.setZoom(Math.max(0.55, Math.min(2.8, Math.min(w, h) / (this.viewCells() * 40))));
     this.makeLightTexture(); this.fitLight();
@@ -152,9 +180,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ---------- loop ----------
-  update(_t: number, deltaMs: number) {
+  /** One bad frame must not kill the loop: log it, keep going, and only give up if it keeps happening. */
+  frameErrors: number[] = [];
+  update(t: number, deltaMs: number) {
+    try { this.update0(t, deltaMs); }
+    catch (err) {
+      const now = performance.now(); this.frameErrors = this.frameErrors.filter(x => now - x < 3000); this.frameErrors.push(now);
+      (window as any).__gyReportError?.(err, this.frameErrors.length >= 8 ? 'fatal' : 'frame');
+    }
+  }
+  update0(_t: number, deltaMs: number) {
     this.fps = this.fps * 0.95 + (1000 / Math.max(1, deltaMs)) * 0.05;
-    if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over) this.setPaused(!this.paused); }
+    if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over && !this.menu) this.setPaused(!this.paused); }
     // online games never pause the world: the pause menu just covers your screen
     if ((!this.paused || this.net) && !this.over) {
       this.acc += Math.min(deltaMs, 250) / 1000;
@@ -164,7 +201,8 @@ export class GameScene extends Phaser.Scene {
         const me = this.me, p0 = this.sim.world.players[me]; this.input2.tickAutoR(!!p0.moving, DT);
         const los = losFromPolys(this.sim.level.collision[p0.f]?.bullet || [], this.sim.world.doorsOpen);
         const cmd = this.paused ? { ...EMPTY_CMD, aim: Math.round(p0.ang * 1000) } : this.input2.sample(this.playerScreen(), this.init0.settings.assist ? (a: number) => aimAssist(this.sim.world, me, a) : undefined, this.sim.world, me, los);
-        if (this.net?.role === 'client') {
+        if (this.menu) this.menuStep(cmd);
+        else if (this.net?.role === 'client') {
           const c = this.net.client!;
           c.sendInput(cmd); this.sim.predictMove(p0, cmd);
         } else if (this.net?.role === 'host') {
@@ -210,6 +248,23 @@ export class GameScene extends Phaser.Scene {
       if (A && B) { pl.x = L(A[0], B[0]); pl.y = L(A[1], B[1]); }
       this.prev.delete(-1 - pl.id);
     }
+  }
+  /** Title-screen room: strapped → wiggle both controls → free to walk → USE at the chair to sit. */
+  menuStep(cmd: ReturnType<Input['sample']>) {
+    const w = this.sim.world, p = w.players[0], S = this.menuS, k = this.input2.keys;
+    w.roundState = 'break'; w.breakT = 99; // no rounds, no zombies, ever
+    const mv = this.input2.touch.vec('move'), av = this.input2.touch.vec('aim');
+    const kl = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), kr = (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0);
+    const left = kl || (Math.abs(mv.x) > 0.35 ? Math.sign(mv.x) : 0) || (Math.abs(cmd.mx) > 35 ? Math.sign(cmd.mx) : 0);
+    const right = kr || (Math.abs(av.x) > 0.35 ? Math.sign(av.x) : 0);
+    const ev = menuTick(S, { left, right, mx: cmd.mx / 100, my: cmd.my / 100, use: !!cmd.use, x: p.x, y: p.y });
+    const held = S.mode !== 'free';
+    this.sim.step([held ? { ...EMPTY_CMD, aim: -1571 } : { ...EMPTY_CMD, mx: cmd.mx, my: cmd.my, aim: cmd.aim, sprint: cmd.sprint, use: cmd.use }]);
+    w.events.length = 0;
+    if (held) { p.x = MENU_CHAIR.x; p.y = MENU_CHAIR.y; p.ang = -Math.PI / 2; p.moving = false as any; }
+    if (ev === 'strain') { this.shake = Math.max(this.shake, 2.5); this.burst(p.x + (left ? -12 : 12), p.y, 0, 2, 0x6a4a2a, 60, 2); }
+    if (ev === 'snap' || ev === 'free') { this.shake = 6; this.burst(p.x, p.y, 0, 14, 0x8a5a30, 160, 3); AU.play('tear'); }
+    if (ev === 'sit') AU.play('board');
   }
   setPaused(v: boolean) { this.paused = v; this.input2.reset(); if (v) this.onPause(); }
 
@@ -280,7 +335,7 @@ export class GameScene extends Phaser.Scene {
         case 'feel': AU.play('feel', e.s); break;
         case 'crawler': this.burst(e.x || 0, e.y || 0, f, 8, 0x7a2020, 90, 3); break;
         case 'gas': AU.play('gas'); break;
-        case 'gameover': AU.play('gameover'); this.over = true; { const p = this.sim.world.players[this.me]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
+        case 'gameover': AU.play('gameover'); this.over = true; this.input2.reset(); this.input2.enabled = false; { const p = this.sim.world.players[this.me]; this.time.delayedCall(600, () => this.onGameOver({ round: this.sim.world.round, score: p.score, kills: p.kills })); } break;
       }
     }
   }
@@ -336,7 +391,11 @@ export class GameScene extends Phaser.Scene {
         const d = PROP_DEFS[p.kind]; if (!d) continue;
         const { w, h, rot } = propSize(p);
         const depth = (d.group === 'decor' || d.group === 'overlay') ? 0.6 : 2.2;
-        const im = this.add.image(p.x, p.y, 'prop:' + p.kind).setDepth(depth).setDisplaySize(w, h).setRotation(rot);
+        const im = this.add.image(p.x, p.y, 'prop:' + p.kind).setDepth(depth).setRotation(rot);
+        // painted sprites keep their own proportions: same area as the footprint
+        const fr = im.frame, real = art.real.has('prop:' + p.kind);
+        if (real && fr.width > 0 && fr.height > 0) { const boost = p.kind === 'seats' ? 1.15 : d.group === 'decor' || d.group === 'overlay' ? 1.1 : 1.6; im.setScale(Math.sqrt((w * h) / (fr.width * fr.height)) * boost); }
+        else im.setDisplaySize(w, h);
         if (d.group === 'overlay') im.setAlpha(0.55);
         else if (d.group === 'decor') im.setAlpha(0.9);
         this.propImgs.push({ im, f: fi });
@@ -382,7 +441,8 @@ export class GameScene extends Phaser.Scene {
     this.camX += (tx - this.camX) * Math.min(1, dt * 8); this.camY += (ty - this.camY) * Math.min(1, dt * 8);
     let sx = 0, sy = 0; if (this.shake > 0) { sx = (Math.random() - 0.5) * this.shake; sy = (Math.random() - 0.5) * this.shake; this.shake = Math.max(0, this.shake - dt * 30); }
     const lift = 72 / cam.zoom;
-    cam.centerOn(this.camX + sx, this.camY + sy + lift);
+    if (this.menu) { const mv = this.menuView(); if (Math.abs(cam.zoom - mv.zoom) > 0.01) this.applyZoom(); cam.centerOn(mv.x + sx, mv.y + sy); }
+    else cam.centerOn(this.camX + sx, this.camY + sy + lift);
     // doors, stations
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
     const pr0 = me && !me.out && this.sim.prompt(me);
@@ -488,7 +548,7 @@ export class GameScene extends Phaser.Scene {
       const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
       const show = !!(id && pl.f === pf && !pl.out && !pl.downed);
       if (held) {
-        held.setVisible(show);
+        held.setVisible(show && !this.menu);
         if (show && id) {
           const def = this.sim.level.guns[id] || WEAPONS[id];
           const key = holdKeyFor(this, id, def);
@@ -500,7 +560,7 @@ export class GameScene extends Phaser.Scene {
     });
     // readable silhouettes on dark floors: player blue, enemies red
     for (const pl of w.players) {
-      if (pl.f !== pf || pl.out) continue;
+      if (pl.f !== pf || pl.out || this.menu) continue;
       g.lineStyle(2, pl.id === this.me ? 0x4aa8ff : 0x5ee07a, 0.95);
       const q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
       g.strokeCircle(q.x, q.y, (pl.r || 10) + 3);
@@ -569,16 +629,29 @@ export class GameScene extends Phaser.Scene {
     this.drawTrapsGasTele(fx, w, pf);
     // aim line for touch players (helps without a cursor)
     if (this.input2.usingTouch && this.input2.sticks.aim) { fx.lineStyle(1, 0xffffff, 0.25); fx.lineBetween(pp.x, pp.y, pp.x + Math.cos(p.ang) * 160, pp.y + Math.sin(p.ang) * 160); }
-    if (this.input2.autoShoot && p === me && !me.out) {
+    if (this.input2.autoShoot && p === me && !me.out && !this.menu) {
       fx.lineStyle(2, 0x9fd0e8, 0.32); fx.strokeCircle(pp.x, pp.y, this.input2.autoR);
       fx.lineStyle(1, 0x9fd0e8, 0.12); fx.strokeCircle(pp.x, pp.y, this.input2.autoR - 4);
     }
     this.drawLights(dt);
+    if (this.menu) { this.drawMenuText(pp); this.updateTouchSticks(); return; }
+    this.drawOverlayUI(me, pp, pf);
     this.hud.update(this.sim, me.out ? null : this.sim.prompt(me), this.input2, this.me, this.net ? this.net.code : '');
     this.updateTouchSticks();
     if (this.debug) this.drawDebug();
   }
 
+
+  drawMenuText(pp: { x: number; y: number }) {
+    const t = this.menuTxt; if (!t) return;
+    const S = this.menuS, z = this.cameras.main.zoom, touch = this.input2.usingTouch;
+    const bar = (n: number, free: boolean) => free ? '[ FREE ]' : '[' + '#'.repeat(n) + '-'.repeat(Math.max(0, ARM_NEED - n)) + ']';
+    let msg = '';
+    if (S.mode === 'strapped') msg = (touch ? 'Wiggle BOTH sticks side to side to break free' : 'Wiggle A/D and \u2190/\u2192 to break free') + `\nL ${bar(S.arms[0], S.free[0])}   R ${bar(S.arms[1], S.free[1])}`;
+    else if (S.mode === 'seated') msg = touch ? 'Push the left stick to stand up' : 'Move to stand up';
+    else if (nearChair(pp.x, pp.y)) msg = touch ? 'Press USE to sit down' : 'Press E to sit down';
+    t.setText(msg).setVisible(!!msg).setPosition(pp.x, pp.y - 26).setScale(1 / Math.max(0.6, z));
+  }
 
   spawnLogicFX() {
     const lv = this.level;
@@ -672,11 +745,43 @@ export class GameScene extends Phaser.Scene {
       const fl = this.flashes[i]; fl.life -= dt; if (fl.life <= 0) { this.flashes.splice(i, 1); continue; }
       if (fl.f === pf && lights.length < 10) lights.push({ x: fl.x, y: fl.y, r: fl.r, power: fl.power * (fl.life / fl.max), rays: 48 });
     }
-    const darkness = w.special ? 0.9 : w.power ? 0.8 : 0.9, tint = w.special ? '30,8,40' : '4,7,12';
+    if (this.menu) lights.push({ x: MENU_LAMP.x, y: MENU_LAMP.y, r: 520, power: 1, rays: 120 });
+    const darkness = this.menu ? 0.62 : w.special ? 0.9 : w.power ? 0.8 : 0.9, tint = w.special ? '30,8,40' : '4,7,12';
     this.lighting.draw({ x: cam.worldView.x, y: cam.worldView.y, zoom: cam.zoom, w: this.scale.width, h: this.scale.height }, darkness, tint, lights, blocks, C);
     (this.textures.get(this.lightKey) as Phaser.Textures.CanvasTexture).refresh();
   }
 
+  /** Above the lighting: the reload ring (local player only) and arrows to the nearest off-screen zombies. */
+  drawOverlayUI(me: Player, pp: { x: number; y: number }, pf: number) {
+    const g = this.uig, cam = this.cameras.main, z = cam.zoom; g.clear();
+    // reload ring: fills clockwise over the whole reload (Speedy Cola and per-shell reloads included)
+    const rt = me.out || me.downed ? 0 : me.reloadT;
+    if (rt > this.lastReloadT + 0.02 || (rt > 0 && this.reloadMax <= 0)) this.reloadMax = rt;
+    this.lastReloadT = rt;
+    if (rt > 0 && this.reloadMax > 0) {
+      const frac = Math.max(0, Math.min(1, 1 - rt / this.reloadMax)), r = 22, a0 = -Math.PI / 2;
+      g.lineStyle(4 / Math.max(1, z * 0.6), 0x000000, 0.45); g.strokeCircle(pp.x, pp.y, r);
+      g.lineStyle(3 / Math.max(1, z * 0.6), 0xffe27a, 0.95); g.beginPath(); g.arc(pp.x, pp.y, r, a0, a0 + frac * Math.PI * 2, false); g.strokePath();
+      this.reloadTxt.setVisible(true).setText(rt.toFixed(1)).setPosition(pp.x + r + 4, pp.y - r + 2).setScale(1 / z);
+    } else { this.reloadTxt.setVisible(false); if (rt <= 0) this.reloadMax = 0; }
+    // off-screen arrows: up to 4, nearest first, fading and shrinking with distance
+    this.arrows = [];
+    const v = cam.worldView, w = this.sim.world;
+    const off = w.zombies.filter(q => q.hp > 0 && q.dieT <= 0 && q.f === pf && (q.x < v.x || q.x > v.right || q.y < v.y || q.y > v.bottom))
+      .map(q => ({ q, d: Math.hypot(q.x - pp.x, q.y - pp.y) })).sort((a, b) => a.d - b.d).slice(0, 4);
+    const cx = v.centerX, cy = v.centerY, m = 22 / z, hw = v.width / 2 - m, hh = v.height / 2 - m;
+    for (const { q, d } of off) {
+      const ang = Math.atan2(q.y - cy, q.x - cx), c = Math.cos(ang), s = Math.sin(ang);
+      const k = Math.min(Math.abs(c) > 1e-6 ? hw / Math.abs(c) : 1e9, Math.abs(s) > 1e-6 ? hh / Math.abs(s) : 1e9);
+      const ax = cx + c * k, ay = cy + s * k;
+      const near = Math.max(0, Math.min(1, 1 - (d - Math.max(hw, hh)) / 900));
+      const alpha = 0.35 + 0.6 * near, size = (9 + 7 * near) / z;
+      g.fillStyle(0xff2a2a, alpha); g.lineStyle(1.5 / z, 0x000000, alpha);
+      const p1 = { x: ax + c * size, y: ay + s * size }, p2 = { x: ax - c * size * 0.7 - s * size * 0.8, y: ay - s * size * 0.7 + c * size * 0.8 }, p3 = { x: ax - c * size * 0.7 + s * size * 0.8, y: ay - s * size * 0.7 - c * size * 0.8 };
+      g.fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); g.strokeTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+      this.arrows.push({ x: ax, y: ay, a: ang, alpha });
+    }
+  }
   updateTouchSticks() {
     const show = this.input2.usingTouch && !this.paused && !this.over;
     document.getElementById('touch')!.classList.toggle('hidden', !show);

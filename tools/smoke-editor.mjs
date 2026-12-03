@@ -159,6 +159,7 @@ async function run() {
     const sliced = await page.evaluate(() => window.__ed.model.textures().filter(t => /^Smoke sheet /.test(t.name)).length);
     check('textures: grid slice adds tiles from the sheet', sliced === 2, String(sliced));
     // exports
+    await page.evaluate(() => [...document.querySelectorAll('.ed-tabs button')].find(b => b.textContent === 'Map')?.click()); await sleep(150); // export lives on the Map tab
     await page.click('#ed-export'); await clickText(page, 'Download colour template'); await clickText(page, "Download this floor's collision PNG");
     for (let i = 0; i < 40 && readdirSync(DL).filter(f => !f.endsWith('.crdownload')).length < 3; i++) await sleep(150);
     const files = readdirSync(DL); const jf = files.find(f => f.endsWith('.json'));
@@ -229,24 +230,19 @@ async function run() {
     await gp.screenshot({ path: 'qa/phone-portrait-title.png' });
     await gp.evaluate(() => window.__gyStart('farm', 31)); await gp.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
     await sleep(3000);
-    const overlap = await gp.evaluate(() => {
-      const r = id => document.getElementById(id).getBoundingClientRect();
-      const btns = ['t-swap', 't-use', 't-reload'].map(r);
+    // current layout (Phase B): a USE/R/NADE triangle over an arc of small buttons; sticks float wherever a thumb lands
+    const btnCheck = () => {
+      const all = [...document.querySelectorAll('#touch-actions .tbtn')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect());
       let bad = 0;
-      for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) {
-        const a = btns[i], b = btns[j];
-        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) bad++;
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const a = all[i], b = all[j], d = Math.hypot((a.left + a.right) / 2 - (b.left + b.right) / 2, (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2);
+        if (d < Math.min(a.width + b.width, a.height + b.height) / 2 * 0.9) bad++; // round buttons: compare centres, not boxes
       }
-      const sticks = ['stick-move-base', 'stick-aim-base'].map(r).filter(a => a.width);
-      let stickHit = 0;
-      for (const a of btns) for (const b of sticks) {
-        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) stickHit++;
-      }
-      const vertical = btns[0].top < btns[1].top && btns[1].top < btns[2].top;
-      const inView = btns.every(a => !a.width || (a.right <= innerWidth && a.bottom <= innerHeight && a.left >= 0));
-      return { bad, stickHit, vertical, inView, bases: sticks.length };
-    });
-    check('phone portrait game: SWAP/USE/R are a vertical stack, do not overlap the sticks, and stay on screen', overlap.bad === 0 && overlap.stickHit === 0 && overlap.vertical && overlap.inView, JSON.stringify(overlap));
+      const inView = all.every(a => a.right <= innerWidth + 1 && a.bottom <= innerHeight + 1 && a.left >= -1 && a.top >= -1);
+      return { n: all.length, bad, inView };
+    };
+    const overlap = await gp.evaluate(btnCheck);
+    check('phone portrait game: the action buttons do not overlap each other and stay on screen', overlap.n >= 8 && overlap.bad === 0 && overlap.inView, JSON.stringify(overlap));
     await gp.screenshot({ path: 'qa/phone-portrait-play.png' });
     await gp.screenshot({ path: 'qa/phone-portrait-controls.png' });
     await gp.close();
@@ -255,18 +251,8 @@ async function run() {
     await gl.goto(URL0, { waitUntil: 'load' }); await gl.waitForFunction('window.__gyReady === true', { timeout: 20000 });
     await gl.evaluate(() => window.__gyStart('farm', 31)); await gl.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
     await sleep(1500);
-    const lo = await gl.evaluate(() => {
-      const r = id => document.getElementById(id).getBoundingClientRect();
-      const btns = ['t-swap', 't-use', 't-reload'].map(r);
-      const sticks = ['stick-move-base', 'stick-aim-base'].map(r).filter(a => a.width);
-      let stickHit = 0;
-      for (const a of btns) for (const b of sticks) {
-        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) stickHit++;
-      }
-      const vertical = btns[0].top < btns[1].top && btns[1].top < btns[2].top;
-      return { stickHit, vertical, bases: sticks.length };
-    });
-    check('phone landscape game: SWAP/USE/R stay in a vertical line and miss the sticks', lo.stickHit === 0 && lo.vertical && lo.bases === 2, JSON.stringify(lo));
+    const lo = await gl.evaluate(btnCheck);
+    check('phone landscape game: the action buttons do not overlap each other and stay on screen', lo.n >= 8 && lo.bad === 0 && lo.inView, JSON.stringify(lo));
     await gl.screenshot({ path: 'qa/phone-landscape-controls.png' });
     await gl.close();
   } finally { await browser.close(); stopServer(); }

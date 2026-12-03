@@ -29,7 +29,7 @@ npm run preview        # serve the built game at http://localhost:4173 (works of
 
 ## Maps
 
-The game reads `groanyard-map` v1 `.json` files. That includes the painted floor (textures), the logic grid (walls, windows, doors, stairs — including 1/8-cell sub-blocks), guns, perk machines, the power switch, Pack-a-Lunch, Mystery Box spots, and player and zombie spawns. Use **Load a map file** on the title screen. The default map is **Keno der Toten**, a large two-floor spoof of Kino der Toten: side-halls to the stage power switch, a theater curtain that opens with power, a Pack-a-Lunch teleporter (30s visit), electric doorway traps, Gas Gremlins after power, and a training loop.
+The game reads `groanyard-map` v1 `.json` files. That includes the painted floor (textures), the logic grid (walls, windows, doors, stairs — including 1/8-cell sub-blocks), guns, perk machines, the power switch, Pack-a-Lunch, Mystery Box spots, and player and zombie spawns. Use **Load a map file** on the title screen. The default map is **Keno der Toten**, a large spoof of Kino der Toten with rooms styled after the real ones: you spawn in the ornate Lobby, then buy through the Alley or the Bar & lounge to the Dressing room and Backstage (power switch beside the M16). Power opens the theater doors into the Grand foyer and the Theater (stage and rows of seats). There is also an Upper hall and a Projection room, a Pack-a-Lunch teleporter (30s visit), electric doorway traps, Gas Gremlins after power, and a training loop.
 
 ## Map editor
 
@@ -69,7 +69,7 @@ Gameplay numbers (zombie health, round size, points, prices) live in `src/data/*
 
 ## Menu, accounts and high scores
 
-The title is an interrogation room: the menu runs on the big TV. (Wiggle both hidden sticks, A/D and ←/→ or both screen halves, to break Mace-on free; walk him around the bottom half and sit back down to return.)
+The title is a playable level: a small interrogation room in the game's own engine and art, with no zombies; the menu runs on the big TV across the top. Mace-on starts strapped in the chair. Wiggle both sticks side to side (or A/D and ←/→) to break free, walk around with the normal controls, and walk back to the chair and press USE (E) to sit down.
 
 - **Online co-op**: Quick match, Host a room (5-character code), or Join by code. 2–4 players, free, peer-to-peer. Details and limits: `NETCODE.md`.
 - **Sign in**: a name plus a 4–6 digit PIN, or *Random name*, or play as a guest. The PIN is only stored as a salted PBKDF2-SHA-256 hash.

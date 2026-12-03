@@ -67,6 +67,21 @@ add(D('crack', 'Crack', 'overlay', 28, 10, 'none', 0x2a2a28, next()));
 add(D('grime', 'Grime', 'overlay', 32, 24, 'none', 0x3a3828, next()));
 add(D('dirt_patch', 'Dirt patch', 'overlay', 26, 20, 'none', 0x4a3a28, next()));
 
+// theater / room-restyle set (HD sprites in assets/hd/prop_*.png)
+add(D('seats', 'Theater seats', 'furniture', 64, 30, 'low', 0x7a1820, next()));
+add(D('ticket_booth', 'Ticket booth', 'furniture', 40, 40, 'solid', 0x6a5030, next()));
+add(D('stanchion', 'Rope stanchions', 'furniture', 44, 10, 'low', 0xb08a30, next()));
+add(D('vanity', 'Vanity mirror', 'furniture', 44, 22, 'solid', 0x5a3a24, next()));
+add(D('costume_rack', 'Costume rack', 'furniture', 42, 16, 'solid', 0x5a2a5a, next()));
+add(D('mannequin', 'Mannequin', 'furniture', 12, 14, 'low', 0xd8c8a8, next()));
+add(D('projector', 'Film projector', 'appliance', 34, 28, 'solid', 0x4a4030, next()));
+add(D('reel_cans', 'Film cans', 'cover', 18, 18, 'low', 0x80807a, next()));
+add(D('dining_table', 'Dining table', 'furniture', 34, 34, 'solid', 0xe0dccc, next()));
+add(D('palm', 'Potted palm', 'furniture', 18, 18, 'low', 0x3a6a30, next()));
+add(D('easel', 'Poster easel', 'furniture', 16, 14, 'low', 0x6a4a2a, next()));
+add(D('side_table', 'Side table', 'furniture', 14, 14, 'low', 0x4a3020, next()));
+add(D('strap_chair', 'Strap chair', 'furniture', 22, 24, 'none', 0x4a3020, next()));
+
 export const PROP_IDS = Object.keys(PROP_DEFS);
 export const PROP_GROUPS: { title: string; group: PropGroup }[] = [
   { title: 'Furniture', group: 'furniture' },

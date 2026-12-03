@@ -4,17 +4,14 @@
    right half = aim). Knife on the right half is TAP, then TAP-SWIPE (see below). */
 import { Cmd, World, makeCmd, autoShoot as pickAuto, autoRadius, AUTO_R_STILL, LosFn } from '../sim';
 
-const QUICK_TAP_MS = 180;
-const QUICK_TAP_PX = 16;
-const SWIPE_WINDOW_MS = 300;
-const SWIPE_PX = 26;
-const SWIPE_FAST_MS = 160;
+import { TouchSticks, STICK_R } from './touch';
 
 export class Input {
   layoutBases() { /* floating sticks spawn under the finger; no fixed rings */ }
   keys = new Set<string>();
   mouse = { x: 0, y: 0, down: false, active: false };
-  sticks: Record<'move' | 'aim', null | { id: number; ox: number; oy: number; x: number; y: number }> = { move: null, aim: null };
+  touch = new TouchSticks();
+  get sticks() { return { move: this.touch.move, aim: this.touch.aim }; }
   latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false, knife: false };
   knifeAim: number | null = null;
   useHeld = false; touchUse = false;
@@ -24,14 +21,22 @@ export class Input {
   autoR = AUTO_R_STILL;
   pauseRequested = false;
   sprintOn = false;
+  /** When false (menu sitting, pause...), touches are ignored and sticks stay empty. */
+  enabled = true;
   private padPrev: boolean[] = [];
-  private quickTapAt = 0;
-  private swipeWatch: null | { id: number; ox: number; oy: number; t: number } = null;
-  private downAt: Record<number, { t: number; x: number; y: number; slot: 'move' | 'aim' }> = {};
+  private ac = new AbortController();
+  private btnPointers = new Map<number, () => void>();
+  /** Counters for tests and the debug overlay. */
+  stats = { downs: 0, ups: 0, cancels: 0, lost: 0, resets: 0, knives: 0 };
 
   constructor(private canvasHost: HTMLElement, private touchLayer: HTMLElement) {
+    const sig = { signal: this.ac.signal };
+    const opt = { signal: this.ac.signal, passive: false } as AddEventListenerOptions;
     this.usingTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.touch.canKnife = () => !this.nadeIsArmed();
     addEventListener('keydown', e => {
+      const t = e.target as HTMLElement | null;
+      if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return; // typing a name or room code is not playing
       const k = e.key.toLowerCase();
       if (k === 'escape' || k === 'p') { this.pauseRequested = true; return; }
       if (!this.keys.has(k)) {
@@ -45,91 +50,51 @@ export class Input {
       }
       this.keys.add(k); this.usingPad = false;
       if (k === ' ' || k === 'tab' || k.startsWith('arrow')) e.preventDefault();
-    });
-    addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
-    addEventListener('blur', () => { this.keys.clear(); this.mouse.down = false; });
-    canvasHost.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') { this.mouse.down = e.button === 0; this.mouse.active = true; this.usingTouch = false; this.usingPad = false; this.mouse.x = e.clientX; this.mouse.y = e.clientY; } });
-    addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.active = true; } });
-    addEventListener('pointerup', e => { if (e.pointerType === 'mouse') this.mouse.down = false; });
-    canvasHost.addEventListener('contextmenu', e => e.preventDefault());
+    }, sig);
+    addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()), sig);
+    // anything that can swallow a finger's "up": drop every stick and button
+    addEventListener('blur', () => this.reset(), sig);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.reset(); }, sig);
+    addEventListener('pagehide', () => this.reset(), sig);
+    canvasHost.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse') { this.mouse.down = e.button === 0; this.mouse.active = true; this.usingTouch = false; this.usingPad = false; this.mouse.x = e.clientX; this.mouse.y = e.clientY; }
+      else { this.usingTouch = true; this.stickDown(e); } // touch layer hidden for a frame: still start the stick
+    }, opt);
+    addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.active = true; } }, sig);
+    addEventListener('pointerup', e => { if (e.pointerType === 'mouse') this.mouse.down = false; }, sig);
+    canvasHost.addEventListener('contextmenu', e => e.preventDefault(), sig);
+    touchLayer.addEventListener('contextmenu', e => e.preventDefault(), sig);
+    // belt and braces with touch-action:none: no scrolling, pinch zoom, double-tap zoom or long-press menus
+    for (const el of [touchLayer, canvasHost]) {
+      el.addEventListener('touchstart', e => { if (!(e.target as HTMLElement).closest('.tbtn, .hbtn')) e.preventDefault(); }, opt);
+      el.addEventListener('touchmove', e => e.preventDefault(), opt);
+    }
 
-    touchLayer.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('.tbtn, #touch-actions')) return;
-      const cluster = document.getElementById('touch-actions');
-      if (cluster) { const b = cluster.getBoundingClientRect(), pad = 12; if (e.clientX >= b.left - pad && e.clientX <= b.right + pad && e.clientY >= b.top - pad && e.clientY <= b.bottom + pad) return; }
-      e.preventDefault(); this.usingTouch = true;
-      const slot: 'move' | 'aim' = e.clientX < innerWidth / 2 ? 'move' : 'aim';
-      const now = performance.now();
-
-      // TAP then TAP-SWIPE on the right half: a second touch within 300ms of a quick tap
-      // starts swipe-watch. A fast short swipe (~26px in ≤160ms) is a knife. A slower hold
-      // becomes a normal aim stick, so a tap followed by real aiming still works.
-      if (slot === 'aim' && this.quickTapAt && now - this.quickTapAt < SWIPE_WINDOW_MS && !this.nadeIsArmed()) {
-        this.swipeWatch = { id: e.pointerId, ox: e.clientX, oy: e.clientY, t: now };
-        this.downAt[e.pointerId] = { t: now, x: e.clientX, y: e.clientY, slot };
-        try { touchLayer.setPointerCapture(e.pointerId); } catch { /* fine */ }
-        return;
-      }
-
-      if (this.sticks[slot]) return;
-      // Floating stick: origin is exactly where the finger landed. No fixed-ring snap.
-      this.sticks[slot] = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
-      this.downAt[e.pointerId] = { t: now, x: e.clientX, y: e.clientY, slot };
-      try { touchLayer.setPointerCapture(e.pointerId); } catch { /* fine */ }
-    }, { passive: false });
-
-    touchLayer.addEventListener('pointermove', e => {
-      if (this.swipeWatch && this.swipeWatch.id === e.pointerId) {
-        const dx = e.clientX - this.swipeWatch.ox, dy = e.clientY - this.swipeWatch.oy;
-        const dist = Math.hypot(dx, dy);
-        const dt = performance.now() - this.swipeWatch.t;
-        if (dist >= SWIPE_PX && dt <= SWIPE_FAST_MS && !this.nadeIsArmed()) {
-          this.latch.knife = true;
-          this.knifeAim = Math.atan2(dy, dx);
-          this.swipeWatch = null;
-          this.quickTapAt = 0;
-          return;
-        }
-        if (dt > SWIPE_FAST_MS) {
-          // Convert the second touch into a normal floating aim stick.
-          const w = this.swipeWatch;
-          this.swipeWatch = null;
-          if (!this.sticks.aim) this.sticks.aim = { id: w.id, ox: w.ox, oy: w.oy, x: e.clientX, y: e.clientY };
-        }
-        return;
-      }
-      for (const s of ['move', 'aim'] as const) {
-        const st = this.sticks[s];
-        if (st && st.id === e.pointerId) { st.x = e.clientX; st.y = e.clientY; }
-      }
-    });
-
-    const end = (e: PointerEvent) => {
-      if (this.swipeWatch && this.swipeWatch.id === e.pointerId) {
-        // Second touch ended without a fast swipe: treat it as a new quick tap (window resets).
-        const dt = performance.now() - this.swipeWatch.t;
-        const dist = Math.hypot(e.clientX - this.swipeWatch.ox, e.clientY - this.swipeWatch.oy);
-        if (dt <= QUICK_TAP_MS && dist < QUICK_TAP_PX) this.quickTapAt = performance.now();
-        this.swipeWatch = null;
-        delete this.downAt[e.pointerId];
-        return;
-      }
-      for (const s of ['move', 'aim'] as const) {
-        const st = this.sticks[s];
-        if (st && st.id === e.pointerId) {
-          const meta = this.downAt[e.pointerId];
-          if (s === 'aim' && meta) {
-            const dt = performance.now() - meta.t;
-            const dist = Math.hypot(st.x - st.ox, st.y - st.oy);
-            if (dt <= QUICK_TAP_MS && dist < QUICK_TAP_PX) this.quickTapAt = performance.now();
-          }
-          this.sticks[s] = null;
-        }
-      }
-      delete this.downAt[e.pointerId];
+    touchLayer.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') this.stickDown(e); }, opt);
+    // moves/ups are watched on window too, so nothing is missed if capture fails
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' || !this.touch.slotOf(e.pointerId)) return;
+      const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      const last = evs.length ? evs[evs.length - 1] : e;
+      this.touch.moveTo(e.pointerId, last.clientX, last.clientY, e.timeStamp || performance.now());
     };
-    touchLayer.addEventListener('pointerup', end);
-    touchLayer.addEventListener('pointercancel', end);
+    const up = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return;
+      this.endButton(e.pointerId);
+      if (!this.touch.slotOf(e.pointerId)) return;
+      this.stats.ups++;
+      this.touch.up(e.pointerId, e.clientX, e.clientY, e.timeStamp || performance.now());
+    };
+    const cancel = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return;
+      this.endButton(e.pointerId);
+      if (!this.touch.slotOf(e.pointerId)) return;
+      this.stats.cancels++; this.touch.cancel(e.pointerId);
+    };
+    addEventListener('pointermove', move, { signal: this.ac.signal, capture: true });
+    addEventListener('pointerup', up, { signal: this.ac.signal, capture: true });
+    addEventListener('pointercancel', cancel, { signal: this.ac.signal, capture: true });
+    touchLayer.addEventListener('lostpointercapture', e => { if (this.touch.slotOf(e.pointerId)) { this.stats.lost++; this.touch.cancel(e.pointerId); } }, sig);
 
     this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; }, () => { this.touchUse = false; });
     this.hold('t-reload', () => { this.latch.reload = true; });
@@ -140,6 +105,21 @@ export class Input {
     this.hold('t-sprint', () => { this.sprintOn = !this.sprintOn; this.syncSprintBtn(); });
     this.hold('t-auto', () => { /* wired in main / GameScene via click too */ });
   }
+
+  private stickDown(e: PointerEvent) {
+    if ((e.target as HTMLElement).closest('.tbtn, .hbtn, button, select, input')) return;
+    e.preventDefault();
+    this.usingTouch = true;
+    if (!this.enabled) return;
+    this.stats.downs++;
+    this.touch.width = innerWidth;
+    this.touch.down(e.pointerId, e.clientX, e.clientY, e.timeStamp || performance.now());
+    try { this.touchLayer.setPointerCapture(e.pointerId); } catch { /* window listeners still see it */ }
+  }
+  private endButton(id: number) { const f = this.btnPointers.get(id); if (f) { this.btnPointers.delete(id); f(); } }
+
+  /** Remove every listener (called when the game scene shuts down). */
+  destroy() { this.reset(); this.ac.abort(); }
 
   private nadeIsArmed(): boolean {
     const gy = (window as any).__gy;
@@ -154,15 +134,24 @@ export class Input {
   private hold(id: string, down: () => void, up?: () => void) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('down'); down(); });
-    const u = () => { el.classList.remove('down'); up && up(); };
-    el.addEventListener('pointerup', u); el.addEventListener('pointercancel', u); el.addEventListener('pointerleave', u);
+    const sig = { signal: this.ac.signal };
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!this.enabled) return;
+      this.endButton(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch { /* fine */ }
+      el.classList.add('down'); down();
+      this.btnPointers.set(e.pointerId, () => { el.classList.remove('down'); up && up(); });
+    }, { signal: this.ac.signal, passive: false });
+    el.addEventListener('lostpointercapture', e => this.endButton(e.pointerId), sig);
   }
 
   reset() {
-    this.keys.clear(); this.mouse.down = false; this.sticks.move = this.sticks.aim = null;
+    this.stats.resets++;
+    this.keys.clear(); this.mouse.down = false; this.touch.reset();
+    for (const id of [...this.btnPointers.keys()]) this.endButton(id);
     this.latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false, knife: false };
-    this.touchUse = false; this.autoR = AUTO_R_STILL; this.swipeWatch = null; this.quickTapAt = 0; this.knifeAim = null;
+    this.touchUse = false; this.autoR = AUTO_R_STILL; this.knifeAim = null;
   }
   tickAutoR(moving: boolean, dt: number) { this.autoR = autoRadius(this.autoR, moving, dt); }
 
@@ -204,15 +193,14 @@ export class Input {
     if (this.mouse.active && !this.usingTouch && !this.usingPad) { aim = Math.atan2(this.mouse.y - playerScreen.y, this.mouse.x - playerScreen.x); aimed = true; fire = this.mouse.down; }
     if (k.has(' ')) fire = true;
     let use = k.has('e') || k.has('f') || this.touchUse;
-    const R = 56;
-    const m = this.sticks.move;
-    if (m) { const dx = m.x - m.ox, dy = m.y - m.oy, l = Math.hypot(dx, dy); if (l > 6) { const s = Math.min(1, l / R); mx = dx / l * s; my = dy / l * s; } }
-    const a = this.sticks.aim;
+    const R = STICK_R;
+    const mv = this.touch.vec('move');
+    if (mv.x || mv.y) { mx = mv.x; my = mv.y; }
+    const a = this.touch.aim, av = this.touch.vec('aim');
     let stickAiming = false;
-    if (a) {
-      const dx = a.x - a.ox, dy = a.y - a.oy, l = Math.hypot(dx, dy);
-      if (l > 10) { aim = Math.atan2(dy, dx); aimed = true; assisted = true; stickAiming = true; if (!this.autoShoot) fire = l > R * 0.45; }
-    }
+    if (av.x || av.y) { aim = Math.atan2(av.y, av.x); aimed = true; assisted = true; stickAiming = true; if (!this.autoShoot) fire = av.len > R * 0.45; }
+    const kn = this.touch.takeKnife();
+    if (kn != null) { this.latch.knife = true; this.knifeAim = kn; this.stats.knives++; }
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     let padAiming = false;
     for (const gp of pads) {

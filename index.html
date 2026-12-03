@@ -59,7 +59,6 @@
   </div>
 
   <div id="scr-title" class="screen menu-room">
-    <div id="room-bg"></div>
     <div id="tv-wrap">
       <div id="tv-screen">
         <div class="tv-scan"></div>
@@ -134,10 +133,6 @@
       </div>
       <img id="tv-frame" src="./assets/hd/tv.png" alt="" draggable="false" />
     </div>
-    <div id="room-floor">
-      <img id="chair" class="hidden" src="./assets/hd/chair.png" alt="" draggable="false" />
-      <div id="mason" class="seated"><img id="mason-img" src="./assets/hd/mason_seated.png" alt="" draggable="false" /><div class="snap l"></div><div class="snap r"></div></div>
-    </div>
   </div>
 
   <div id="scr-how" class="screen hidden">
@@ -167,13 +162,23 @@
   </div>
 
   <div id="scr-over" class="screen hidden">
-    <h2>The house fell</h2>
-    <p>You reached round <b id="o-round">1</b></p>
-    <p><span id="o-score">0</span> points · <span id="o-kills">0</span> takedowns</p>
-    <p id="o-best"></p>
-    <button id="o-again">Play again</button>
-    <button id="o-editor" class="hidden">Back to editor</button>
-    <button id="o-title">Title</button>
+    <div class="go-body">
+      <h1 class="go-title">GAME OVER</h1>
+      <p class="go-sub">You survived <b id="o-round">1</b> <span id="o-rword">round</span></p>
+      <table class="go-stats">
+        <tr><td>Points</td><td id="o-score">0</td></tr>
+        <tr><td>Kills</td><td id="o-kills">0</td></tr>
+        <tr><td>Time</td><td id="o-time">0:00</td></tr>
+        <tr><td>Map</td><td id="o-map">—</td></tr>
+      </table>
+      <p id="o-best"></p>
+      <p id="o-save" class="fine"></p>
+      <div class="go-btns">
+        <button id="o-again">Retry</button>
+        <button id="o-editor" class="hidden">Back to editor</button>
+        <button id="o-title">Main Menu</button>
+      </div>
+    </div>
   </div>
 
   <div id="editor" class="hidden"></div>

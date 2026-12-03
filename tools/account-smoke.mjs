@@ -46,8 +46,8 @@ ok('signs back in', /Welcome back/.test(await ev(() => document.getElementById('
 // play, then end the game: the score should be saved
 await ev(() => window.__gyStart('keno', 3)); await sleep(4000);
 await ev(() => { const w = window.__gy.sim().world; w.players[0].kills = 3; w.players[0].score = 820; w.players[0].out = true; });
-await pg.waitForFunction(() => !document.getElementById('scr-over').classList.contains('hidden') && /saved/i.test(document.getElementById('o-best').textContent), { polling: 300, timeout: 15000 }).catch(() => {});
-const over = await ev(() => document.getElementById('o-best').textContent);
+await pg.waitForFunction(() => !document.getElementById('scr-over').classList.contains('hidden') && /saved/i.test(document.getElementById('o-save').textContent), { polling: 300, timeout: 15000 }).catch(() => {});
+const over = await ev(() => document.getElementById('o-save').textContent);
 ok('score saved at game over', /saved/i.test(over), over);
 await pg.screenshot({ path: 'qa/d-gameover.png' });
 await ev(() => document.getElementById('o-title').click()); await sleep(400);

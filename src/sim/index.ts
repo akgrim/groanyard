@@ -26,3 +26,4 @@ export * from './nades';
 export * from './feels';
 export * from './headshot';
 export * from './knife';
+export * from './menuRoom';
