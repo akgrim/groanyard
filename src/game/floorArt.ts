@@ -9,8 +9,21 @@ function loadImg(src: string): Promise<HTMLImageElement | null> {
   return new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
 }
 
+const TEX_NAMES = ['concrete', 'wood', 'carpet', 'checker'] as const;
+const texCache: Record<string, HTMLImageElement | null> = {};
+async function loadTextures() {
+  for (const n of TEX_NAMES) if (!(n in texCache)) texCache[n] = typeof Image !== 'undefined' ? await loadImg(texUrl('assets/hd/floor_' + n + '.jpg')) : null;
+}
+function pat(x: CanvasRenderingContext2D, n: string, s: number): CanvasPattern | null {
+  const im = texCache[n]; if (!im) return null;
+  const p = x.createPattern(im, 'repeat'); if (!p) return null;
+  try { p.setTransform(new DOMMatrix().scale(0.5 * s * 1.25)); } catch { /* old browsers: unscaled */ }
+  return p;
+}
+
 export async function makeFloorCanvases(lv: Level, extra: (string | null)[] = []): Promise<HTMLCanvasElement[]> {
   const out: HTMLCanvasElement[] = [];
+  await loadTextures();
   for (const F of lv.floors) {
     const s = Math.min(1, MAX_FLOOR_PX / Math.max(F.cols * C, F.rows * C));
     const c = document.createElement('canvas'); c.width = Math.round(F.cols * C * s); c.height = Math.round(F.rows * C * s);
@@ -36,11 +49,23 @@ function drawPlaceholder(x: CanvasRenderingContext2D, lv: Level, fi: number, s: 
   const upper = fi > 0;
   for (let i = 0; i < n; i++) {
     const cx = i % F.cols, cy = (i - cx) / F.cols, v = F.grid[i], X = cx * k, Y = cy * k;
-    if (outside[i]) { x.fillStyle = upper ? '#0b0f12' : ((cx * 7 + cy * 13) % 5 === 0 ? '#1f3024' : '#1b2a20'); x.fillRect(X, Y, k + 1, k + 1); continue; }
-    if (v === CODE.wall) { x.fillStyle = '#3a3242'; x.fillRect(X, Y, k + 1, k + 1); x.strokeStyle = '#2a2430'; x.strokeRect(X + 1, Y + 1, k - 2, k - 2); continue; }
+    if (outside[i]) {
+      const pc = !upper && pat(x, 'concrete', s);
+      if (pc) { x.fillStyle = pc; x.fillRect(X, Y, k + 1, k + 1); x.fillStyle = 'rgba(10,24,16,0.62)'; x.fillRect(X, Y, k + 1, k + 1); }
+      else { x.fillStyle = upper ? '#0b0f12' : ((cx * 7 + cy * 13) % 5 === 0 ? '#1f3024' : '#1b2a20'); x.fillRect(X, Y, k + 1, k + 1); }
+      continue;
+    }
+    if (v === CODE.wall) {
+      const pw = pat(x, 'concrete', s);
+      x.fillStyle = pw || '#3a3242'; x.fillRect(X, Y, k + 1, k + 1);
+      if (pw) { x.fillStyle = 'rgba(30,22,36,0.55)'; x.fillRect(X, Y, k + 1, k + 1); }
+      x.strokeStyle = 'rgba(0,0,0,0.55)'; x.strokeRect(X + 1, Y + 1, k - 2, k - 2); continue;
+    }
     if (v === CODE.window) { x.fillStyle = '#10161b'; x.fillRect(X, Y, k + 1, k + 1); x.strokeStyle = '#6b5236'; x.lineWidth = 3 * s; x.strokeRect(X + 3 * s, Y + 3 * s, k - 6 * s, k - 6 * s); x.lineWidth = 1; continue; }
     if (v === CODE.door) { x.fillStyle = '#4a403a'; x.fillRect(X, Y, k + 1, k + 1); continue; }
-    x.fillStyle = (cx + cy) & 1 ? (upper ? '#5a4a36' : '#4d453c') : (upper ? '#54452f' : '#48413a'); x.fillRect(X, Y, k + 1, k + 1);
+    const pf = pat(x, fi === 0 ? 'wood' : fi === 1 ? 'carpet' : 'checker', s);
+    if (pf) { x.fillStyle = pf; x.fillRect(X, Y, k + 1, k + 1); x.fillStyle = 'rgba(0,0,0,0.18)'; x.fillRect(X, Y, k + 1, k + 1); }
+    else { x.fillStyle = (cx + cy) & 1 ? (upper ? '#5a4a36' : '#4d453c') : (upper ? '#54452f' : '#48413a'); x.fillRect(X, Y, k + 1, k + 1); }
     if (v === CODE.stairs) { x.fillStyle = '#7a6a3a'; for (let j = 0; j < 4; j++) x.fillRect(X + 2 * s, Y + (j * 10 + 2) * s, k - 4 * s, 5 * s); }
   }
   // stair arrows show which way is "up"

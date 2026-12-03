@@ -12,7 +12,7 @@ export interface Manifest { version: number; sprites: Record<string, SpriteSpec>
 export const SPRITE_KEYS = ['player', 'zombie_walker', 'zombie_walker_b', 'zombie_walker_c', 'zombie_crawler', 'zombie_brute', 'zombie_skitter', 'zombie_gremlin'];
 export const IMAGE_KEYS = ['station_gun', 'station_perk', 'station_power', 'station_bench', 'station_crate', 'door_closed', 'window_board',
   'drop_fullclip', 'drop_twicenice', 'drop_bigboom', 'drop_onetap', 'drop_boardblitz', 'drop_firesale', 'fx_muzzle', 'fx_spark', 'fx_goo',
-  'station_trap', 'station_pad', 'station_tel', 'station_nade', 'station_clay', 'station_sticky', 'station_howie', 'feel_reel'];
+  'station_trap', 'station_pad', 'station_tel', 'station_nade', 'station_clay', 'station_sticky', 'station_howie', 'feel_reel', 'perk_jugg', 'perk_speedy', 'perk_tapioca', 'perk_revive'];
 
 export const art = { manifest: null as Manifest | null, real: new Set<string>(), anims: new Set<string>() };
 
@@ -86,6 +86,7 @@ function placeholderImage(scene: Phaser.Scene, key: string) {
   else if (key === 'station_clay') box(32, 32, 0x6a8a4a);
   else if (key === 'station_sticky') box(32, 32, 0xc45a3a);
   else if (key === 'station_howie') box(32, 32, 0xc9a44a);
+  else if (key.startsWith('perk_')) box(32, 32, 0xc0504d);
   else if (key === 'feel_reel') box(28, 28, 0xe8c44a);
   else if (key === 'door_closed') box(40, 40, 0x5a4a3a, 0x2a2018);
   else if (key === 'window_board') { g.fillStyle(0x9a7044, 1).fillRect(0, 0, 40, 6); g.generateTexture(key, 40, 6); }

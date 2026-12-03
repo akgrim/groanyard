@@ -42,40 +42,99 @@
     <div id="stick-move" class="stick hidden"><div class="knob"></div></div>
     <div id="stick-aim" class="stick hidden"><div class="knob"></div></div>
     <div id="touch-actions">
-      <button id="t-use" class="tbtn t-use">USE</button>
-      <div class="t-mid">
-        <button id="t-swap" class="tbtn small t-swap">SWAP</button>
-        <button id="t-reload" class="tbtn small t-reload">R</button>
+      <div class="t-tri">
+        <button id="t-use" class="tbtn prim t-use" aria-label="Use">USE</button>
+        <button id="t-reload" class="tbtn prim t-reload" aria-label="Reload">R</button>
+        <button id="t-nade" class="tbtn prim t-nade" aria-label="Grenade">NADE</button>
       </div>
-      <div class="t-bot">
-        <button id="t-nade" class="tbtn small t-nade">NADE</button>
-        <button id="t-sprint" class="tbtn small t-sprint">SPRINT</button>
-        <button id="t-auto" class="tbtn small t-auto">AUTO</button>
-        <button id="t-cling" class="tbtn small t-cling">CLING</button>
-        <button id="t-clay" class="tbtn small t-clay">CLAY</button>
+      <div class="t-arc">
+        <button id="t-swap" class="tbtn sec">SWAP</button>
+        <button id="t-sprint" class="tbtn sec t-sprint">RUN</button>
+        <button id="t-auto" class="tbtn sec t-auto">AUTO</button>
+        <button id="t-cling" class="tbtn sec">CLING</button>
+        <button id="t-clay" class="tbtn sec">CLAY</button>
       </div>
     </div>
   </div>
 
-  <div id="scr-title" class="screen">
-    <h1>GROANYARD</h1>
-    <p class="tag">Board the windows. Hold the house. Survive the night.</p>
-    <p id="t-best" class="best"></p>
-    <div id="t-maps" class="col"></div>
-    <div class="row">
-      <label class="filebtn">Load a map file (.json)<input id="t-file" type="file" accept=".json,application/json" /></label>
+  <div id="scr-title" class="screen menu-room">
+    <div id="room-bg"></div>
+    <div id="tv-wrap">
+      <div id="tv-screen">
+        <div class="tv-scan"></div>
+        <div id="tv-main" class="tv-panel">
+          <h1>GROANYARD</h1>
+          <p class="tag">Board the windows. Hold the house. Survive the night.</p>
+          <p id="t-best" class="best"></p>
+          <div class="tv-menu">
+            <button id="m-play" class="tvbtn">Play</button>
+            <button id="m-online" class="tvbtn">Online co-op</button>
+            <button id="t-editor" class="tvbtn">Map editor</button>
+            <button id="m-settings" class="tvbtn">Settings</button>
+            <button id="m-scores" class="tvbtn">High scores</button>
+            <button id="t-how" class="tvbtn">How to play</button>
+          </div>
+          <p class="who"><span id="acct-name">Guest</span> · <button id="m-account" class="linkbtn">Sign in</button></p>
+        </div>
+        <div id="tv-play" class="tv-panel hidden">
+          <h2>Choose a map</h2>
+          <div id="t-maps" class="col"></div>
+          <label class="filebtn">Load a map file (.json)<input id="t-file" type="file" accept=".json,application/json" /></label>
+          <p id="t-err" class="err hidden"></p>
+          <button class="tvback">Back</button>
+        </div>
+        <div id="tv-settings" class="tv-panel hidden">
+          <h2>Settings</h2>
+          <div class="row">
+            <button id="t-quality">Lighting: high</button>
+            <button id="t-sound">Sound: on</button>
+            <button id="t-autoshoot">Auto-shoot: on</button>
+            <button id="t-gore">Gore: on</button>
+            <button id="t-zoom">Zoom: in</button>
+          </div>
+          <button class="tvback">Back</button>
+        </div>
+        <div id="tv-scores" class="tv-panel hidden">
+          <h2>High scores</h2>
+          <div class="row"><select id="hs-map"></select><select id="hs-sort"><option value="round">Highest round</option><option value="points">Points</option><option value="kills">Kills</option></select></div>
+          <ol id="hs-list" class="hs-list"></ol>
+          <p id="hs-note" class="fine"></p>
+          <button class="tvback">Back</button>
+        </div>
+        <div id="tv-online" class="tv-panel hidden">
+          <h2>Online co-op</h2>
+          <div id="on-idle">
+            <button id="on-quick" class="tvbtn">Quick match</button>
+            <button id="on-host" class="tvbtn">Host a room</button>
+            <div class="row"><input id="on-code" maxlength="6" placeholder="ROOM CODE" autocomplete="off" /><button id="on-join">Join</button></div>
+          </div>
+          <div id="on-lobby" class="hidden">
+            <p>Room code <b id="on-roomcode" class="code"></b></p>
+            <ul id="on-players" class="plist"></ul>
+            <div class="row"><select id="on-map"></select></div>
+            <button id="on-start" class="tvbtn">Start game</button>
+            <button id="on-leave">Leave</button>
+          </div>
+          <p id="on-status" class="fine"></p>
+          <button class="tvback">Back</button>
+        </div>
+        <div id="tv-account" class="tv-panel hidden">
+          <h2>Sign in</h2>
+          <p class="fine">Pick a name and a 4–6 digit PIN. The PIN is scrambled before it is saved.</p>
+          <div class="row"><input id="ac-name" maxlength="16" placeholder="Name" autocomplete="off" /><button id="ac-random">Random name</button></div>
+          <div class="row"><input id="ac-pin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN" autocomplete="off" /></div>
+          <div class="row"><button id="ac-signin" class="tvbtn">Sign in / create</button><button id="ac-guest">Play as guest</button></div>
+          <button id="ac-signout" class="linkbtn hidden">Sign out</button>
+          <p id="ac-msg" class="fine"></p>
+          <button class="tvback">Back</button>
+        </div>
+      </div>
+      <img id="tv-frame" src="./assets/hd/tv.png" alt="" draggable="false" />
     </div>
-    <p id="t-err" class="err hidden"></p>
-    <div class="row">
-      <button id="t-editor">Map editor</button>
-      <button id="t-how">How to play</button>
-      <button id="t-quality">Lighting: high</button>
-      <button id="t-sound">Sound: on</button>
-      <button id="t-autoshoot">Auto-shoot: on</button>
-      <button id="t-gore">Gore: on</button>
-      <button id="t-zoom">Zoom: in</button>
+    <div id="room-floor">
+      <img id="chair" class="hidden" src="./assets/hd/chair.png" alt="" draggable="false" />
+      <div id="mason" class="seated"><img id="mason-img" src="./assets/hd/mason_seated.png" alt="" draggable="false" /><div class="snap l"></div><div class="snap r"></div></div>
     </div>
-    <p class="fine">Placeholder art. Single player. Works offline once loaded.</p>
   </div>
 
   <div id="scr-how" class="screen hidden">

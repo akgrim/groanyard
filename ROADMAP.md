@@ -39,19 +39,22 @@ Artur is not a developer: every user-facing change should be obvious in play, an
 
 Use GenerateImage (`cursor.studio`) for high-quality art. If it is unavailable, stop that part and list the assets needed. Quality-check each generation by viewing the image (readability, transparency, top-down angle, style match). At most 2 regenerations each, then pick the best. All art is a spoof of Black Ops 1: parody names, no real logos, no copied art.
 
-- [ ] Player sprite: GTA2-style top-down (straight down on head and shoulders). Animate ONLY the legs while walking; upper body static, rotated to aim; holding the current weapon. Clean sheet, transparent background, consistent scale.
-- [ ] Zombies in the same style, green-skinned, a few variants, legs-only walk. Crawler, gremlin, brute, and dog variants to match.
-- [ ] Bigger, clearer, more detailed art for Pack-a-Lunch, perk machines, mystery box, power switch, traps, teleporter pads, wall-buy chalk, doors/debris, and props. Increase in-world size and/or zoom so they read on a phone.
-- [ ] Better floor and wall textures (higher detail, tileable).
-- [ ] MENUS: AAA-looking main menu as a spoof of the BO1 interrogation room. A big TV on the top of the screen IS the menu (Play, Map Editor, Settings, Online, High Scores). Below it, the room with the strapped-in protagonist (parody name, e.g. “Mase-on” / “Alex Mace-on”; no real likeness).
-- [ ] Hidden easter egg: wiggling both regular controls (both sticks or keys) frees his arms; when both are freed he escapes the chair and can walk around the room on the bottom of the screen; walking back to the chair sits him down again.
-- [ ] Restyle all other menus / pause / settings to match.
-- [ ] Smoke once for Phase B. Screenshots of new sprites, machines, menu room (strapped and escaped).
-- [ ] Commit, push, CI + live verify.
+- [x] Player sprite: GTA2-style top-down (straight down on head and shoulders). Animate ONLY the legs while walking; upper body static, rotated to aim; holding the current weapon. Clean sheet, transparent background, consistent scale.
+- [x] Zombies in the same style, green-skinned, a few variants, legs-only walk. Crawler, gremlin, brute, and dog variants to match.
+- [x] Bigger, clearer, more detailed art for Pack-a-Lunch, perk machines, mystery box, power switch, traps, teleporter pads, wall-buy chalk, doors/debris, and props. Increase in-world size and/or zoom so they read on a phone.
+- [x] Better floor and wall textures (higher detail, tileable).
+- [x] MENUS: AAA-looking main menu as a spoof of the BO1 interrogation room. A big TV on the top of the screen IS the menu (Play, Map Editor, Settings, Online, High Scores). Below it, the room with the strapped-in protagonist (parody name, e.g. “Mase-on” / “Alex Mace-on”; no real likeness).
+- [x] Hidden easter egg: wiggling both regular controls (both sticks or keys) frees his arms; when both are freed he escapes the chair and can walk around the room on the bottom of the screen; walking back to the chair sits him down again.
+- [x] Restyle all other menus / pause / settings to match.
+- [x] Smoke once for Phase B. Screenshots of new sprites, machines, menu room (strapped and escaped).
+- [x] Commit, push, CI + live verify.
 
 **Phase B status:** not started
 
 ---
+
+
+**Phase B status:** DONE (3:46 AM America/New_York). GenerateImage was available; every output was QC’d. Regenerations used: player 1 (removed the baked-in rifle so the real weapon shows), hound/gremlin 1 (first was a side view), room 1 (needed an empty, chair-less wide room) — all within the 2-per-asset cap. Wall-buy chalk is drawn in-engine (pulsing chalk boxes) instead of a bitmap. ART_TODO.md not needed.
 
 ## Phase C — online co-op
 

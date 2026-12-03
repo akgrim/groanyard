@@ -63,7 +63,9 @@ export class GameScene extends Phaser.Scene {
     this.doorObjs = this.level.doors.map(dr => ({ id: dr.id, f: dr.f, imgs: dr.cells.map(([x, y]) => this.add.image((x + 0.5) * C, (y + 0.5) * C, 'door_closed').setDisplaySize(C, C).setDepth(2)) }));
     this.stationObjs = this.level.stations.map(s => {
       const sz = s.kind === 'gun' || s.kind === 'howie' || s.kind === 'perk' || s.kind === 'bench' || s.kind === 'crate' ? 40 : 34;
-      const obj = this.add.image(s.x, s.y, 'station_' + s.kind).setDepth(2).setDisplaySize(sz, sz);
+      const perkTex: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
+      const tex = s.kind === 'perk' && perkTex[s.ref] && this.textures.exists(perkTex[s.ref]) ? perkTex[s.ref] : 'station_' + s.kind;
+      const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : sz, s.kind === 'bench' ? 52 : sz);
       const label = this.add.text(s.x, s.y - 22 - (s.cx % 2) * 12, this.stationLabel(s.id), { fontFamily: 'system-ui, sans-serif', fontSize: '10px', color: '#f4f0e0', backgroundColor: 'rgba(0,0,0,0.45)', padding: { x: 3, y: 1 } }).setOrigin(0.5, 1).setDepth(6).setResolution(2);
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });

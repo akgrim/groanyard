@@ -110,3 +110,15 @@ Suggested in-world scale is slightly under the player (~0.5–0.7).
 ## Equipment stations
 
 `station_nade`, `station_clay`, `station_sticky` — wall-buy icons for frags, claymores, and Cling-tex.
+
+## HD art pass (Phase B, 3 Dec 2026)
+
+Original generated art lives in `art-src/` (magenta-keyed JPGs). `python3 tools/build_art.py` keys, slices and composes it into `public/assets/hd/`:
+
+- `player.png` 9×128 px frames, faces east. Upper body is the generated GTA2-style top-down torso (empty hands — the held weapon is drawn on top by the game); only the legs are drawn per frame, so only the legs animate.
+- `zombie_walker(_b,_c).png`, `zombie_crawler.png`, `zombie_gremlin.png` 16×128, `zombie_brute.png` 16×192, `zombie_skitter.png` (hellhound) 16×96. Frame order: walk 0–3, run 4–7, tear 8–9, attack 10–11, hit 12, death 13–15.
+- Stations 160 px: Pack-a-Lunch (`station_bench`), perk machines (`perk_jugg/speedy/tapioca/revive`, `station_perk` for the rest), box, power lever. Icons 128 px: trap panel, teleporter pad and core, frag / claymore / Cling-tex crates, Howie Knife, film reel.
+- Floors: `floor_concrete/wood/carpet/checker.jpg` 256 px tileable (used when a map floor has no picture or paint).
+- Menu: `room_wide.jpg`, `tv.png` (screen is transparent; the menu renders inside it), `mason_seated.png`, `mason_free.png`, `chair.png`. The protagonist is an original parody (“Alex Mace-on”), no real likeness, no real logos.
+
+To replace any of these, drop a PNG with the same name and size into `public/assets/hd/`.

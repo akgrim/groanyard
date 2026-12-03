@@ -3,10 +3,10 @@
   "version": 3,
   "sprites": {
     "player": {
-      "file": "starter/player.png",
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.7,
+      "file": "hd/player.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.36,
       "anims": {
         "idle": {
           "frames": [
@@ -47,11 +47,17 @@
       }
     },
     "zombie_walker": {
-      "file": "starter/zombie_walker.png",
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.7,
+      "file": "hd/zombie_walker.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.36,
       "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
         "walk": {
           "frames": [
             0,
@@ -62,86 +68,200 @@
           "fps": 6,
           "loop": true
         },
-        "tear": {
+        "run": {
           "frames": [
             4,
-            5
-          ],
-          "fps": 4,
-          "loop": true
-        },
-        "attack": {
-          "frames": [
+            5,
             6,
             7
           ],
-          "fps": 10
-        }
-      }
-    },
-    "zombie_brute": {
-      "file": "starter/zombie_brute.png",
-      "frameWidth": 96,
-      "frameHeight": 96,
-      "scale": 0.7,
-      "anims": {
-        "walk": {
-          "frames": [
-            0,
-            1,
-            2,
-            3
-          ],
-          "fps": 4,
+          "fps": 10,
           "loop": true
         },
-        "tear": {
+        "sprint": {
           "frames": [
             4,
-            5
-          ],
-          "fps": 3,
-          "loop": true
-        },
-        "attack": {
-          "frames": [
+            5,
             6,
             7
-          ],
-          "fps": 8
-        }
-      }
-    },
-    "zombie_skitter": {
-      "file": "starter/zombie_skitter.png",
-      "frameWidth": 48,
-      "frameHeight": 48,
-      "scale": 0.85,
-      "anims": {
-        "walk": {
-          "frames": [
-            0,
-            1,
-            2,
-            3
           ],
           "fps": 14,
           "loop": true
         },
         "tear": {
           "frames": [
-            0,
-            1
+            8,
+            9
           ],
-          "fps": 10,
+          "fps": 5,
           "loop": true
         },
         "attack": {
           "frames": [
-            4,
-            5
+            10,
+            11
           ],
-          "fps": 12
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
+    },
+    "zombie_brute": {
+      "file": "hd/zombie_brute.png",
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "scale": 0.36,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 14,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
+    },
+    "zombie_skitter": {
+      "file": "hd/zombie_skitter.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "scale": 0.45,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 14,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
         }
       }
     },
@@ -164,36 +284,304 @@
       "scale": 1
     },
     "zombie_walker_b": {
-      "file": null,
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.55
+      "file": "hd/zombie_walker_b.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.36,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 14,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
     },
     "zombie_walker_c": {
-      "file": null,
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.55
+      "file": "hd/zombie_walker_c.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.36,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 10,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            4,
+            5,
+            6,
+            7
+          ],
+          "fps": 14,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
     },
     "zombie_crawler": {
-      "file": null,
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.55
+      "file": "hd/zombie_crawler.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.34,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
     },
     "zombie_gremlin": {
-      "file": null,
-      "frameWidth": 64,
-      "frameHeight": 64,
-      "scale": 0.55
+      "file": "hd/zombie_gremlin.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "scale": 0.36,
+      "anims": {
+        "idle": {
+          "frames": [
+            0
+          ],
+          "fps": 1
+        },
+        "walk": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "run": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "sprint": {
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "fps": 6,
+          "loop": true
+        },
+        "tear": {
+          "frames": [
+            8,
+            9
+          ],
+          "fps": 5,
+          "loop": true
+        },
+        "attack": {
+          "frames": [
+            10,
+            11
+          ],
+          "fps": 10
+        },
+        "hit": {
+          "frames": [
+            12
+          ],
+          "fps": 8
+        },
+        "death": {
+          "frames": [
+            13,
+            14,
+            15
+          ],
+          "fps": 8
+        }
+      }
     }
   },
   "images": {
     "station_gun": "starter/station_gun.png",
-    "station_perk": "starter/station_perk.png",
-    "station_power": "starter/station_power.png",
-    "station_bench": "starter/station_bench.png",
-    "station_crate": "starter/station_crate.png",
+    "station_perk": "hd/station_perk.png",
+    "station_power": "hd/station_power.png",
+    "station_bench": "hd/station_bench.png",
+    "station_crate": "hd/station_crate.png",
     "door_closed": "starter/door_closed.png",
     "window_board": "starter/window_board.png",
     "drop_fullclip": "starter/drop_fullclip.png",
@@ -205,10 +593,18 @@
     "fx_spark": "starter/fx_spark.png",
     "fx_goo": "starter/fx_goo.png",
     "egg_meteor": "starter/egg_meteor.png",
-    "station_nade": null,
-    "station_clay": null,
-    "station_sticky": null,
-    "feel_reel": null
+    "station_nade": "hd/station_nade.png",
+    "station_clay": "hd/station_clay.png",
+    "station_sticky": "hd/station_sticky.png",
+    "feel_reel": "hd/feel_reel.png",
+    "perk_jugg": "hd/perk_jugg.png",
+    "perk_speedy": "hd/perk_speedy.png",
+    "perk_tapioca": "hd/perk_tapioca.png",
+    "perk_revive": "hd/perk_revive.png",
+    "station_trap": "hd/station_trap.png",
+    "station_pad": "hd/station_pad.png",
+    "station_tel": "hd/station_tel.png",
+    "station_howie": "hd/station_howie.png"
   },
   "floorArt": {
     "_readme": "Optional background picture per built-in map floor (the editor stores its own pictures inside map files).",

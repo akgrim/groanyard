@@ -4,6 +4,7 @@ import { BUILTIN_MAPS, GMap, buildLevel, parseMap, serializeMap } from '../sim';
 import { GameScene, GameInit } from './GameScene';
 import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
+import { initMenu, showPanel } from './menu';
 import * as AU from './audio';
 import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
@@ -26,8 +27,9 @@ class BootScene extends Phaser.Scene {
   create() { finishArt(this); ready(); }
 }
 
-function show(id: string | null) {
+function show(id: string | null, panel: Parameters<typeof showPanel>[0] = 'main') {
   for (const s of ['scr-title', 'scr-how', 'scr-pause', 'scr-over']) $(s).classList.toggle('hidden', s !== id);
+  if (id === 'scr-title') showPanel(panel);
 }
 function updateTitle() {
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
@@ -124,9 +126,10 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   };
   sc.onPause = () => show('scr-pause');
 }
-function fail(msg: string) { $('t-err').textContent = msg; $('t-err').classList.remove('hidden'); show('scr-title'); }
+function fail(msg: string) { $('t-err').textContent = msg; $('t-err').classList.remove('hidden'); show('scr-title', 'play'); }
 
 // ---------- menu wiring ----------
+initMenu();
 $('t-how').onclick = () => show('scr-how');
 $('how-back').onclick = () => show('scr-title');
 $('t-sound').onclick = () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); updateTitle(); };
