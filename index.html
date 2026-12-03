@@ -58,7 +58,17 @@
 
   <div id="sound-admin" class="hidden" role="dialog" aria-label="Sound settings">
     <div class="sa-head"><b>Sound settings</b> <span class="sa-tag">Admin</span><button id="sa-close" class="sa-x" aria-label="Close">Close</button></div>
-    <p class="sa-note">Uploads stay in this browser on this device only (IndexedDB). To ship a sound for everyone, send the file to be committed to the game.</p>
+    <p class="sa-note">Uploads play on this device straight away. With Shared sounds set up (below), they also play for every player. Without it, send the file to be committed to the game.</p>
+    <div id="sa-shared" class="sa-note">
+      <b>Shared sounds:</b> <span id="sa-shared-state">checking...</span>
+      <div id="sa-shared-ctl" class="hidden">
+        <input id="sa-shared-secret" type="password" autocomplete="off" placeholder="Admin secret (kept on this device only)" />
+        <button id="sa-shared-save">Save secret</button>
+        <label><input id="sa-shared-on" type="checkbox" checked /> Share my uploads with everyone</label>
+        <button id="sa-shared-publish">Publish all my uploads now</button>
+        <button id="sa-shared-wipe">Remove all shared sounds</button>
+      </div>
+    </div>
     <div class="sa-tabs" role="tablist"></div>
     <input id="sa-filter" type="search" placeholder="Filter slots..." />
     <div id="sa-list"></div>

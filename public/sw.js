@@ -1,6 +1,6 @@
 /* Offline support. The first visit caches the game shell; every file the game loads after that
    is cached as it is fetched, so single player works with no connection. Bump VERSION to refresh. */
-const VERSION = 'groanyard-v21';
+const VERSION = 'groanyard-v22';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './assets/manifest.json', './icons/icon-192.png', './icons/icon-512.png',
   './audio/sfx/zombie_barrier_tear_01.m4a', './audio/sfx/zombie_barrier_tear_02.m4a',
   './audio/sfx/gun_fire_default_01.m4a', './audio/sfx/gun_reload_default_01.m4a', './audio/music/music_round_start_01.m4a'];
@@ -9,7 +9,7 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => 
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  const fresh = req.mode === 'navigate' || req.url.endsWith('/assets/manifest.json') || req.url.includes('leaderboard-config.json');
+  const fresh = req.mode === 'navigate' || req.url.endsWith('/assets/manifest.json') || req.url.includes('leaderboard-config.json') || req.url.includes('shared-sounds-config.json');
   e.respondWith(caches.open(VERSION).then(async cache => {
     const hit = await cache.match(req, { ignoreSearch: true });
     const net = fetch(req).then(res => { if (res && res.ok) cache.put(req, res.clone()); return res; }).catch(() => hit || cache.match('./index.html'));

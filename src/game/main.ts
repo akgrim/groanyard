@@ -11,6 +11,7 @@ import { initAccountUI, currentName, submitScore } from './accountUI';
 import { initOnline, leave as leaveOnline, gameOver as onlineOver } from './online';
 import type { NetInit } from './GameScene';
 import * as AU from './audio';
+import { initShared } from './sharedSounds';
 import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 
@@ -113,7 +114,7 @@ addEventListener('resize', queueSync); addEventListener('orientationchange', que
 
 async function boot() {
   manifest = await fetchManifest();
-  AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.loadShippedSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {});
+  AU.loadSounds().catch(() => {}); AU.loadTearSounds().catch(() => {}); AU.loadShippedSounds().catch(() => {}); AU.reloadCustomSounds().catch(() => {}); initShared().catch(() => {});
   game.scene.add('boot', BootScene, true);
   game.scene.add('game', GameScene, false);
 }

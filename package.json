@@ -18,7 +18,8 @@
     "smoke:fx": "node tools/fx-shots.mjs",
     "smoke:hud": "node tools/hud-shots.mjs",
     "smoke:admin": "node tools/admin-sounds-shots.mjs",
-    "smoke:gunsound": "node tools/gun-sound-smoke.mjs"
+    "smoke:gunsound": "node tools/gun-sound-smoke.mjs",
+    "smoke:shared": "node tools/shared-sounds-smoke.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

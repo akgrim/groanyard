@@ -268,6 +268,14 @@ let customBufs = new Map<string, { id: string; buf: AudioBuffer }[]>();
 export const playLog: { slot: string; from: string; at: number }[] = [];
 const logPlay = (slot: string, from: string) => { playLog.push({ slot, from, at: Date.now() }); if (playLog.length > 60) playLog.shift(); };
 const slotHist = new Map<string, number[]>();
+/** Shared sounds (published by the admin for everyone): used for a slot only when this device has no upload of its own. */
+let sharedFiles: { id: string; slot: string; data: ArrayBuffer }[] = [];
+const sharedDecoded = new Map<string, AudioBuffer>();
+let sharedSlots = new Set<string>();
+export const isSharedSlot = (slot: string) => sharedSlots.has(slot);
+export async function setSharedFiles(list: { id: string; slot: string; data: ArrayBuffer }[]) {
+  sharedFiles = list; await reloadCustomSounds();
+}
 let needRedecode = false, reloading: Promise<string[]> | null = null;
 /** Decode every upload and swap the table in one step (a play never sees a half-empty table). Returns the ids that would not decode. */
 export function reloadCustomSounds(): Promise<string[]> {
@@ -281,6 +289,18 @@ export function reloadCustomSounds(): Promise<string[]> {
       if (!next.has(f.slot)) next.set(f.slot, []);
       next.get(f.slot)!.push({ id: f.id, buf: b });
     }
+    // shared sounds fill the slots this device has no upload for, so rank is: own upload > shared > built-in
+    const nextShared = new Set<string>(), live = new Set<string>(), localKeys = new Set(next.keys());
+    for (const f of sharedFiles) {
+      live.add(f.id); if (localKeys.has(f.slot)) continue;
+      let b = sharedDecoded.get(f.id);
+      if (!b) { b = (await decode(f.data)) || undefined; if (b) sharedDecoded.set(f.id, b); }
+      if (!b) continue;
+      if (!next.has(f.slot)) next.set(f.slot, []);
+      next.get(f.slot)!.push({ id: 'shared:' + f.id, buf: b }); nextShared.add(f.slot);
+    }
+    for (const k of [...sharedDecoded.keys()]) if (!live.has(k)) sharedDecoded.delete(k);
+    sharedSlots = nextShared;
     customBufs = next; return bad;
   };
   reloading = (reloading || Promise.resolve([] as string[])).then(run, run);
