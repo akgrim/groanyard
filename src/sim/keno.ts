@@ -273,7 +273,7 @@ export function kenoMap(): GMap {
   upper.props = dressUpper();
   // Meteor-wright rocks: stage corner, dressing-room nook, upper hall behind a keno table
   ground.objects.push({ t: 'egg', x: 17, y: 9 }, { t: 'egg', x: 8, y: 12 });
-  ground.objects.push({ t: 'clay', x: 16, y: 48, cost: 1000 }, { t: 'sticky', x: 68, y: 46, cost: 750 }, { t: 'howie', x: 10, y: 36, cost: 3000 });
+  ground.objects.push({ t: 'clay', x: 16, y: 48, cost: 1000 }, { t: 'howie', x: 10, y: 36, cost: 3000 });
   // Film Feels — hidden, away from the Meteor-wright rocks, and none in the lobby
   ground.objects.push({ t: 'feel', x: 13, y: 26 }, { t: 'feel', x: 71, y: 50 });
   upper.objects.push({ t: 'egg', x: 24, y: 22 }, { t: 'feel', x: 22, y: 38 });

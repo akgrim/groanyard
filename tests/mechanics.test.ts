@@ -84,24 +84,42 @@ describe('frag grenades', () => {
     sim.startRound(2);
     expect(sim.world.players[0].nades).toBe(4);
   });
-  it('arms on pin, cooks only while aiming, throws on release, and can crawler-gib', () => {
+  it('Cling-tex: arms on pin, marks aim, throws on release, cannot be cooked', () => {
     const sim = Sim.create(buildLevel(houseMap()), 5);
     const w = sim.world, p = w.players[0];
     p.nades = 2; p.nadeArmed = false;
-    const z = sim.spawnZombie('walker')!;
-    z.state = 'in'; z.x = p.x + 40; z.y = p.y; z.f = p.f; z.hp = z.maxhp = 5000; z.ang = Math.PI; // faces west, legs toward player? ang=pi faces west, legs east... put nade at feet
     sim.updatePlayerNade(p, makeCmd(0, 0, 0, false, false, false, false, true, false, 80));
     expect(p.nadeArmed).toBe(true);
-    expect(p.cookT).toBe(0);
-    // aim starts cook
-    for (let i = 0; i < 15; i++) sim.updatePlayerNade(p, makeCmd(0, 0, 0, false, false, false, false, false, true, 80));
-    expect(p.cookT).toBeGreaterThan(0);
-    expect(p.cookT).toBeLessThan(NADE.fuse);
-    // release aim throws
+    for (let i = 0; i < 90; i++) sim.updatePlayerNade(p, makeCmd(0, 0, 0, false, false, false, false, false, true, 80));
+    expect(p.cookT).toBeLessThanOrEqual(0.5); // aim marker only, no fuse and no overcook
+    expect(w.nades.length).toBe(0);
     sim.updatePlayerNade(p, makeCmd(0, 0, 0, false, false, false, false, false, false, 80));
     expect(p.nadeArmed).toBe(false);
     expect(w.nades.length).toBe(1);
     expect(p.nades).toBe(1);
+    expect(w.nades[0].fuse).toBeGreaterThan(STICKY.fuse + 1); // fuse is not ticking in the air
+  });
+  it('Cling-tex sticks to a zombie, goes off ~2 s later and kills it; stats match the lethal', () => {
+    const sim = Sim.create(buildLevel(houseMap()), 5);
+    const w = sim.world, p = w.players[0];
+    expect(STICKY.fuse).toBeGreaterThanOrEqual(1.5); expect(STICKY.fuse).toBeLessThanOrEqual(2);
+    expect(STICKY.max).toBe(4); expect(STICKY.damage).toBe(NADE.damage); expect(STICKY.splash).toBe(NADE.splash);
+    const z = sim.spawnZombie('walker')!;
+    z.state = 'in'; z.f = p.f; z.x = p.x + 60; z.y = p.y; z.hp = z.maxhp = 250; z.speed = 0;
+    p.ang = 0; p.nades = 1; p.nadeArmed = true; p.cookT = 0.1;
+    sim.throwNade(p, makeCmd(0, 0, 0, false, false, false, false, false, false, 20));
+    const n = w.nades[0];
+    let stuckAt = -1, gone = -1;
+    for (let t = 0; t < 120; t++) {
+      z.x = p.x + 60; z.y = p.y; z.speed = 0; z.vx = z.vy = 0;
+      sim.updateNades();
+      if (stuckAt < 0 && n.rest) stuckAt = t;
+      if (!w.nades.length) { gone = t; break; }
+    }
+    expect((gone - stuckAt) / 30).toBeGreaterThan(1.4); expect((gone - stuckAt) / 30).toBeLessThan(2.2);
+    expect(stuckAt).toBeGreaterThanOrEqual(0);
+    expect(w.nades.length).toBe(0); // it went off
+    expect(z.hp).toBeLessThanOrEqual(0);
   });
 });
 

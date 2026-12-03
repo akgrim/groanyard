@@ -13,12 +13,11 @@ export interface Cmd {
   nade: number;    // 1 on the tick the grenade pin is pulled (arm)
   aiming: number;  // 1 while the aim stick / cook-aim button is held
   power: number;   // 0..100 throw strength from aim-stick length (desktop default is mid-long)
-  sticky: number;  // 1 on the tick Cling-tex is armed
   clay: number;    // 1 on the tick a claymore is placed
   knife: number;   // 1 on the tick a melee lunge was requested
   sprint: number;  // 1 while the sprint toggle is on
 }
-export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0, nade: 0, aiming: 0, power: 0, sticky: 0, clay: 0, knife: 0, sprint: 0 };
+export const EMPTY_CMD: Cmd = { mx: 0, my: 0, aim: 0, fire: 0, use: 0, reload: 0, swap: 0, nade: 0, aiming: 0, power: 0, clay: 0, knife: 0, sprint: 0 };
 
 export interface WeaponSlot { id: string; up: boolean; mag: number; res: number; upT: number }
 export interface Player {
@@ -29,8 +28,8 @@ export interface Player {
   downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
   weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; prevFire: number; burstLeft: number; perks: Record<string, number>;
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
-  nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind: 'frag' | 'sticky';
-  stickies: number; claymores: number; clayOwned: boolean;
+  nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind?: 'sticky';
+  claymores: number; clayOwned: boolean;
   howie: boolean;
   /** seconds of electric-trap shock left (slows movement) */
   shockT?: number;
@@ -41,14 +40,14 @@ export type SpeedTier = 'walk' | 'run' | 'sprint';
 export interface Zombie {
   id: number; type: ZType; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; speed: number; dmg: number; pts: number; pressure: number;
-  state: ZState; win: number; tear: number; tearT: number; attackT: number; swipe: number; hitT: number;
-  flank: boolean; stuckT: number; stuckN?: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
+  state: ZState; win: number; tear: number; tearT: number; attackT: number; /** the instant-attack roll for this approach has been made */ atkRolled?: boolean; swipe: number; hitT: number;
+  flank: boolean; stuckT: number; stuckN?: number; ancX?: number; ancY?: number; ancT?: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
   tier: SpeedTier; hasLegs: boolean; crawling: boolean; dieT: number; variant: number; spedUp: boolean;
 }
 export interface Nade {
   id: number; owner: number; x: number; y: number; z: number; f: number;
   vx: number; vy: number; vz: number; fuse: number; rest: boolean;
-  kind: 'frag' | 'sticky'; stuck: number;
+  kind: 'sticky'; stuck: number;
 }
 export interface Mine {
   id: number; owner: number; x: number; y: number; f: number; ang: number; t: number; beep: boolean;

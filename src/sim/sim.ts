@@ -15,6 +15,9 @@ import { resolveCircle, rayHit } from './collide';
 import { GREMLIN_CHANCE, GREMLIN_NAME, GAS_SECONDS, GAS_RADIUS, GAS_DPS } from './power';
 import { hasLOS } from './aim';
 import { stepVelocity } from './move';
+import { INSTANT_ATTACK_CHANCE } from './data';
+/** in the air the fuse is not running: it is set to STICKY.fuse the moment the grenade sticks */
+const NADE_FLIGHT_FUSE = 30;
 import { TRAP_COST, TRAP_PLAYER_DPS, TRAP_SHOCK_T, TRAP_SHOCK_SLOW, inTrap, freshTrap, trapCenter, trapName, trapOn, trapCd, TURRET_RANGE, TURRET_RATE } from './traps';
 import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
@@ -676,14 +679,11 @@ export class Sim {
       else if (ws.up) { pr.text = 'Already overclocked'; pr.can = false; }
       else { pr.cost = s.cost; pr.text = PAP_NAME + ' your ' + (this.guns()[ws.id]?.name || ws.id); }
     } else if (s.kind === 'nade') {
-      if (p.nades >= NADE.max) { pr.text = 'Frag satchel is full'; pr.can = false; }
-      else { pr.cost = s.cost; pr.text = 'Frag satchel (fill grenades)'; }
+      if (p.nades >= NADE.max) { pr.text = STICKY.name + ' satchel is full'; pr.can = false; }
+      else { pr.cost = s.cost; pr.text = 'Buy ' + STICKY.name + ' (fill to ' + STICKY.max + ')'; }
     } else if (s.kind === 'clay') {
       if (p.clayOwned) { pr.text = 'You have ' + CLAY.name + 's'; pr.can = false; }
       else { pr.cost = s.cost || CLAY.cost; pr.text = 'Buy ' + CLAY.name + 's (2, refill each round)'; }
-    } else if (s.kind === 'sticky') {
-      if (p.stickies >= STICKY.max) { pr.text = STICKY.name + ' satchel is full'; pr.can = false; }
-      else { pr.cost = s.cost || STICKY.cost; pr.text = 'Buy ' + STICKY.name + ' (fill to ' + STICKY.max + ')'; }
     } else if (s.kind === 'howie') {
       if (p.howie) { pr.text = 'You have the ' + HOWIE.name; pr.can = false; }
       else { pr.cost = s.cost || HOWIE.cost; pr.text = 'Buy the ' + HOWIE.name + ' (heavier melee)'; }
@@ -742,10 +742,6 @@ export class Sim {
       if (!this.pay(p, pr.cost)) return;
       p.clayOwned = true; p.claymores = CLAY.ammo;
       this.ev({ type: 'buy', p: p.id, s: 'clay' });
-    } else if (pr.kind === 'sticky') {
-      if (!this.pay(p, pr.cost)) return;
-      p.stickies = STICKY.max;
-      this.ev({ type: 'buy', p: p.id, s: 'sticky' });
     } else if (pr.kind === 'howie') {
       if (!this.pay(p, pr.cost)) return;
       p.howie = true;
@@ -954,6 +950,9 @@ export class Sim {
         if (speed > 0 && moved < z.speed * 0.5 * 0.15) { z.stuckT += 0.5; if (z.stuckT >= 1) { const a = rand(w) * Math.PI * 2; z.jx = Math.cos(a) * 0.9; z.jy = Math.sin(a) * 0.9; z.jitterT = 0.6; z.stuckT = 0; z.stuckN = (z.stuckN || 0) + 1; } }
         else if (moved > C * 0.5) { z.stuckT = 0; z.stuckN = 0; } else z.stuckT = 0;
         z.lastX = z.x; z.lastY = z.y;
+        // long-window progress: a wiggle can keep resetting the check above, so also watch net travel over 12 s
+        if (z.ancX === undefined || Math.hypot(z.x - z.ancX, z.y - (z.ancY || 0)) > 80) { z.ancX = z.x; z.ancY = z.y; z.ancT = 0; }
+        else if (z.state === 'in' && (!p || !sameFloor || pd > 160) && ((z.ancT = (z.ancT || 0) + 0.5) >= 12)) { z.stuckN = 10; z.ancT = 0; }
       }
       if (p && sameFloor) this.attack(z, p, pd < z.r + p.r + 7);
     }
@@ -1004,7 +1003,9 @@ export class Sim {
   }
   attack(z: Zombie, p: Player, inReach: boolean) {
     if (z.attackT < 0) { z.attackT += DT; return; }
-    if (!inReach || p.downed) { z.attackT = 0; return; }
+    if (!inReach || p.downed) { z.attackT = 0; z.atkRolled = false; return; }
+    // one roll per approach (deterministic sim RNG, so online stays in sync): ~1 in 5 swing at once, the rest wind up as usual
+    if (!z.atkRolled) { z.atkRolled = true; if (rand(this.world) < INSTANT_ATTACK_CHANCE) z.attackT = 0.45 - DT; }
     z.attackT += DT;
     if (z.attackT >= 0.45) { z.attackT = -0.65; z.swipe = 0.2; this.hurtPlayer(p, z.dmg, z.x, z.y); this.ev({ type: 'swipe', x: z.x, y: z.y, f: z.f }); }
   }
@@ -1151,7 +1152,6 @@ export class Sim {
         if (pl.out || pl.downed) continue;
         for (const ws of pl.weapons) { const d = this.wdef(ws); ws.res = d.reserve; }
         pl.nades = NADE.max;
-        if (pl.stickies > 0 || pl.nadeKind === 'sticky') pl.stickies = STICKY.max;
         if (pl.clayOwned) pl.claymores = CLAY.ammo;
       }
     }
@@ -1298,7 +1298,6 @@ export class Sim {
       ws.mag = d.mag; ws.res = d.reserve;
     }
     p.nades = NADE.max;
-    p.stickies = STICKY.max;
     if (p.clayOwned) p.claymores = CLAY.ammo;
   }
 
@@ -1380,32 +1379,22 @@ export class Sim {
     this.ev({ type: 'tele', s: 'return', x: pad.x, y: pad.y, f: pad.f });
   }
 
+  /** Cling-tex is the only grenade. Press NADE to pull it (READY), hold aim then release to throw. It cannot be cooked: the
+   *  2 s fuse only starts when it sticks, so holding aim never burns it. NADE again while ready and not aiming cancels. */
   updatePlayerNade(p: Player, cmd: Cmd) {
     if (cmd.clay && p.clayOwned && p.claymores > 0) this.placeClaymore(p);
-    if (cmd.sticky && !p.nadeArmed && p.stickies > 0) {
+    if (cmd.nade && !p.nadeArmed && p.nades > 0) {
       p.nadeArmed = true; p.nadeKind = 'sticky'; p.cookT = 0;
-      this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id, a: 1 });
-    } else if (cmd.nade && !p.nadeArmed && p.nades > 0) {
-      p.nadeArmed = true; p.nadeKind = 'frag'; p.cookT = 0;
       this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id });
-    } else if ((cmd.nade || cmd.sticky) && p.nadeArmed && p.cookT <= 0 && !cmd.aiming) {
+    } else if (cmd.nade && p.nadeArmed && p.cookT <= 0 && !cmd.aiming) {
       p.nadeArmed = false; p.cookT = 0;
       this.ev({ type: 'nade', s: 'cancel', p: p.id });
     }
-    const fuse = p.nadeKind === 'sticky' ? STICKY.fuse : NADE.fuse;
     if (p.nadeArmed) {
-      const aiming = !!cmd.aiming;
-      if (aiming) {
-        if (!p.prevAiming) this.ev({ type: 'nade', s: 'cook', x: p.x, y: p.y, f: p.f, p: p.id });
-        p.cookT += DT;
-        if (p.cookT >= fuse) {
-          if (p.nadeKind === 'sticky') p.stickies = Math.max(0, p.stickies - 1);
-          else p.nades = Math.max(0, p.nades - 1);
-          p.nadeArmed = false; p.cookT = 0;
-          this.ev({ type: 'nade', s: 'cooked', x: p.x, y: p.y, f: p.f, p: p.id });
-          this.detonateNade(p.x, p.y, p.f, p.id, p.nadeKind);
-        }
-      } else if (p.prevAiming && p.cookT > 0 && p.cookT < fuse) {
+      if (cmd.aiming) {
+        if (!p.prevAiming) this.ev({ type: 'nade', s: 'aim', x: p.x, y: p.y, f: p.f, p: p.id });
+        p.cookT = Math.min(p.cookT + DT, 0.5);   // only marks "aiming"; there is no overcook
+      } else if (p.prevAiming && p.cookT > 0) {
         this.throwNade(p, cmd);
       }
     }
@@ -1413,21 +1402,18 @@ export class Sim {
   }
   throwNade(p: Player, cmd: Cmd) {
     const w = this.world;
-    const fuseMax = p.nadeKind === 'sticky' ? STICKY.fuse : NADE.fuse;
-    const left = Math.max(0.05, fuseMax - p.cookT);
-    if (p.nadeKind === 'sticky') p.stickies = Math.max(0, p.stickies - 1);
-    else p.nades = Math.max(0, p.nades - 1);
+    p.nades = Math.max(0, p.nades - 1);
     p.nadeArmed = false; p.cookT = 0;
     const power = (cmd.power || 70) / 100;
     const ang = p.ang;
     const spd = NADE.throwSpeedMin + (NADE.throwSpeed - NADE.throwSpeedMin) * power;
     const n: Nade = {
       id: w.nextId++, owner: p.id, x: p.x + Math.cos(ang) * 16, y: p.y + Math.sin(ang) * 16, z: 18, f: p.f,
-      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, vz: NADE.tossVz * (0.7 + 0.4 * power), fuse: left, rest: false,
-      kind: p.nadeKind || 'frag', stuck: -1
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, vz: NADE.tossVz * (0.7 + 0.4 * power), fuse: NADE_FLIGHT_FUSE, rest: false,
+      kind: 'sticky', stuck: -1
     };
     w.nades.push(n);
-    this.ev({ type: 'nade', s: 'throw', x: n.x, y: n.y, f: n.f, p: p.id, a: left });
+    this.ev({ type: 'nade', s: 'throw', x: n.x, y: n.y, f: n.f, p: p.id, a: STICKY.fuse });
   }
   nadeLanding(p: Player, cmd: Cmd): { x: number; y: number; f: number } | null {
     if (!p.nadeArmed || !cmd.aiming) return null;
@@ -1452,7 +1438,7 @@ export class Sim {
           for (const z of w.zombies) {
             if (z.f !== n.f || z.hp <= 0) continue;
             if (Math.hypot(z.x - n.x, z.y - n.y) <= z.r + 4) {
-              n.stuck = z.id; n.vx = n.vy = n.vz = 0; n.rest = true;
+              n.stuck = z.id; n.vx = n.vy = n.vz = 0; n.rest = true; n.fuse = STICKY.fuse;
               this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f, p: z.id });
               break;
             }
@@ -1464,7 +1450,7 @@ export class Sim {
           if (hit) {
             n.x = hit.x; n.y = hit.y;
             if (n.kind === 'sticky') {
-              n.vx = n.vy = n.vz = 0; n.z = 8; n.rest = true;
+              n.vx = n.vy = n.vz = 0; n.z = 8; n.rest = true; n.fuse = STICKY.fuse;
               this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f });
             } else {
               if (Math.abs(n.vx) >= Math.abs(n.vy)) n.vx *= -0.55; else n.vy *= -0.55;
@@ -1475,7 +1461,7 @@ export class Sim {
         }
         if (n.stuck < 0 && n.z <= 0) {
           n.z = 0;
-          if (n.kind === 'sticky') { n.vx = n.vy = n.vz = 0; n.rest = true; this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f }); }
+          if (n.kind === 'sticky') { n.vx = n.vy = n.vz = 0; n.rest = true; n.fuse = STICKY.fuse; this.ev({ type: 'nade', s: 'stick', x: n.x, y: n.y, f: n.f }); }
           else {
             n.vz = -n.vz * 0.35; n.vx *= 0.6; n.vy *= 0.6;
             if (Math.abs(n.vz) < 40 && Math.hypot(n.vx, n.vy) < 30) { n.vx = 0; n.vy = 0; n.vz = 0; n.rest = true; }
@@ -1600,7 +1586,7 @@ export function newPlayer(id: number, lv: Level, slot: number): Player {
     hp: D.player.hp, maxhp: D.player.hp, lastHurt: -99, inv: 0, downed: false, downT: 0, selfRevive: false, bleedT: 0, reviveBy: -1, reviveT: 0, out: false,
     weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
     points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0,
-    nades: 0, nadeArmed: false, cookT: 0, prevAiming: 0, nadeKind: 'frag',
-    stickies: 0, claymores: 0, clayOwned: false, howie: false
+    nades: 0, nadeArmed: false, cookT: 0, prevAiming: 0, 
+    claymores: 0, clayOwned: false, howie: false
   };
 }

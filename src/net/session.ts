@@ -12,7 +12,7 @@ import { EMPTY_CMD } from '../sim/types';
 import { isFamilyFriendly } from '../account/names';
 import { Flat, Delta, flatten, diff, applyDelta, bytes, newCache } from './snapshot';
 
-export const NET_VERSION = 1;
+export const NET_VERSION = 2;  // 2: Cling-tex replaced the frag (cmd flags changed)
 export const MAX_PLAYERS = 4;
 export const SNAP_EVERY = 2;      // ticks per snapshot (30 Hz sim -> 15 Hz snapshots)
 export const INTERP_MS = 100;
@@ -26,7 +26,7 @@ export interface Link {
 export interface Seat { seat: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean }
 export interface LobbyInfo { code: string; mapId: string; players: { seat: number; name: string }[]; started: boolean }
 
-const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'sticky', 'clay', 'knife'];
+const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'clay', 'knife'];
 
 export class NetHost {
   seats: (Seat | null)[] = [null, null, null, null];

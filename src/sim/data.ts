@@ -78,3 +78,6 @@ export const BOX_COST = PRICES.box;
 export const PAP_COST = PRICES.packALunch;
 
 export { WEAPONS, WEAPON_IDS, START_WEAPON, PRESET_GUNS, mergeGuns, GUN_GROUPS, defaultBoxWeights, parseGun, blankGun, gunIdFromName } from './weapons';
+
+/** Chance (per approach) that a zombie that just got within reach of a player swings at once, with no wind-up. Tweak here. */
+export const INSTANT_ATTACK_CHANCE = 0.2;

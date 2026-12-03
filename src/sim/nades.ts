@@ -38,14 +38,17 @@ export function splashScale(dist: number, radius: number, bodyR: number): number
   return 1 - 0.5 * dist / reach;
 }
 
-/** Cling-tex (Semtex spoof). BO1 MP sticky: short fuse after it sticks; not a Kino ZM weapon (see SOURCES.md). */
+/** Cling-tex (Semtex spoof) is THE lethal grenade now: it replaces the frag in every slot (start, per-round refill,
+ *  Max Ammo, wall-buy, button). BO1 Semtex: sticks on contact, fixed 2 s fuse that starts when it sticks, cannot be cooked,
+ *  max 4 carried like every BO1 lethal. Damage and splash scale exactly like the BO1 lethal (see SOURCES.md). */
 export const STICKY = {
   name: 'Cling-tex',
-  cost: 750,
-  max: 2,
+  cost: 500,
+  max: NADE.max,
+  /** seconds from sticking to the bang (fixed, no cooking) */
   fuse: 2,
-  damage: 225,
-  splash: 90
+  damage: NADE.damage,
+  splash: NADE.splash
 };
 
 /** _zombiemode_claymore.gsc */

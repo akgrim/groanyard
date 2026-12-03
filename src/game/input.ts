@@ -13,7 +13,7 @@ export class Input {
   mouse = { x: 0, y: 0, down: false, active: false };
   touch = new TouchSticks();
   get sticks() { return { move: this.touch.move, aim: this.touch.aim }; }
-  latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false, knife: false };
+  latch = { reload: false, swap: false, use: false, nade: false, clay: false, knife: false };
   knifeAim: number | null = null;
   useHeld = false; touchUse = false;
   lastAim = -Math.PI / 2;
@@ -45,7 +45,6 @@ export class Input {
         if (k === 'q' || k === 'tab') this.latch.swap = true;
         if (k === 'e' || k === 'f') this.latch.use = true;
         if (k === 'g') this.latch.nade = true;
-        if (k === 't') this.latch.sticky = true;
         if (k === 'c') this.latch.clay = true;
         if (k === 'shift') this.sprintOn = !this.sprintOn;
       }
@@ -101,7 +100,6 @@ export class Input {
     this.hold('t-reload', () => { this.latch.reload = true; });
     this.hold('t-swap', () => { this.latch.swap = true; });
     this.hold('t-nade', () => { this.latch.nade = true; });
-    this.hold('t-cling', () => { this.latch.sticky = true; });
     this.hold('t-clay', () => { this.latch.clay = true; });
     this.hold('t-sprint', () => { this.sprintOn = !this.sprintOn; this.syncSprintBtn(); });
     this.hold('t-auto', () => { /* wired in main / GameScene via click too */ });
@@ -151,7 +149,7 @@ export class Input {
     this.stats.resets++;
     this.keys.clear(); this.mouse.down = false; this.touch.reset();
     for (const id of [...this.btnPointers.keys()]) this.endButton(id);
-    this.latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false, knife: false };
+    this.latch = { reload: false, swap: false, use: false, nade: false, clay: false, knife: false };
     this.touchUse = false; this.autoR = AUTO_R_STILL; this.knifeAim = null;
   }
   tickAutoR(moving: boolean, dt: number) { this.autoR = autoRadius(this.autoR, moving, dt); }
@@ -238,8 +236,8 @@ export class Input {
       const l = Math.hypot(a.x - a.ox, a.y - a.oy);
       power = Math.max(30, Math.min(100, (l / R) * 100));
     }
-    const cmd = makeCmd(mx, my, aim, fire && !armed && !this.latch.knife, use || this.latch.use, this.latch.reload, this.latch.swap, this.latch.nade, cookAim, power, this.latch.sticky, this.latch.clay, this.latch.knife, this.sprintOn);
-    this.latch = { reload: false, swap: false, use: false, nade: false, sticky: false, clay: false, knife: false };
+    const cmd = makeCmd(mx, my, aim, fire && !armed && !this.latch.knife, use || this.latch.use, this.latch.reload, this.latch.swap, this.latch.nade, cookAim, power, this.latch.clay, this.latch.knife, this.sprintOn);
+    this.latch = { reload: false, swap: false, use: false, nade: false, clay: false, knife: false };
     this.knifeAim = null;
     return cmd;
   }

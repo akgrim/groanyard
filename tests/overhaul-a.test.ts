@@ -152,7 +152,7 @@ describe('economy fidelity vs Scrappy research (3 Dec 2026)', () => {
     expect(sim.killPoints('knife')).toBe(130);
   });
   it('cmd packing keeps knife and sprint flags', () => {
-    const c = makeCmd(0, 1, 1.2, false, false, false, false, false, false, 0, false, false, true, true);
+    const c = makeCmd(0, 1, 1.2, false, false, false, false, false, false, 0, false, true, true);
     const back = unpackCmd(packCmd(c));
     expect(back.knife).toBe(1);
     expect(back.sprint).toBe(1);

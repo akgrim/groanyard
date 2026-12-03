@@ -141,21 +141,21 @@ From `animscripts/zombie_death.gsc` (`get_gib_ref`) and related spawner damage, 
 - Brutes, dogs, Gas Gremlins, and already-crawling zombies are skipped.
 - Explosion → crawler is **not** a flat per-blast roll.
 
-## Frag grenades
+## Lethal grenade: Cling-tex (replaces the frag)
 
-From `_zombiemode.gsc` `award_grenades_for_survivors` (start of every round, including 1): 0→2, 1→3, else→4 (init clip is 0, then the award). Cap 4.
+The game has one lethal now: **Cling-tex**, a spoof of the BO1 Semtex. The old frag is gone (starting grenades, per-round refill, the NADE button and the wall-buy all hand out Cling-tex).
 
-- `get_gib_ref` comment: grenade damage usually 160–250; we use 225 mid.
-- Extra scripted `DoDamage(round + randomintrange(100, 200))` (max exclusive).
-- Fuse ~3s is not in the leaked GSC (weapon GDT). Design / community: 3 seconds, cookable.
-- Controls: pin (G or NADE) arms, it does not cook. Cooking starts when aim is held (mouse button / aim stick). Release throws. Overcook while aiming explodes in hand. G / NADE again while armed and not aiming cancels without spending one.
-- Self-damage is intended (`DisableGrenadeSuicide` exists in T5 but downing yourself with your own nade is still allowed here).
-- Falloff: 100% at centre, 50% at splash edge. Splash radius 100 game units (not a 1:1 Treyarch unit).
+- Refill rule is the BO1 grenade one from `_zombiemode.gsc` `award_grenades_for_survivors` (start of every round, including 1): 0→2, 1→3, else→4. Cap 4. Max Ammo does not touch grenades (BO1 Max Ammo fills guns).
+- Behaviour copies BO1 Semtex: it **sticks on contact** with a zombie, wall or the floor, and goes off after a fixed fuse. Community-documented Semtex fuse is roughly 1.5 to 2 s after sticking; we use 2 s. The fuse does not run in the air (30 s safety timer only), and a zombie it is stuck to carries it.
+- **It cannot be cooked** like the old frag: holding aim only shows the landing marker, there is no overcook and nothing to release early. G or NADE arms it, the aim stick/mouse throws, G again cancels without spending one.
+- Damage scaling is unchanged from the lethal we already had: 225 base (mid of the 160 to 250 "usual grenade damage" band in `animscripts/zombie_death.gsc` `get_gib_ref`), plus `zombie_damage()` extra of round + rand(100,200), splash radius 100 game units with 100% at the centre falling to 50% at the edge. Self-damage is intended.
+- Fuse is not in the leaked GSC (it lives in the weapon GDT), so 2 s is a community / design value.
+- Wall-buy is the old grenade station (500, fills to 4). Old custom maps with a "sticky" object load as the same station.
+- Netcode: the old sticky cmd flag is gone and `NET_VERSION` is 2, so older clients are refused instead of desyncing.
 
-## Cling-tex and claymores
+## Claymores (EXP button)
 
-- Cling-tex is a spoof of BO1 Semtex. It is **not** a Kino der Toten zombie-mode wall weapon; sticky scripts exist on later maps / MP. Values: max 2, 2s fuse after cook or stick, 225 damage, splash 90. No per-round refill. Wall-buy in Keno’s lounge (750) is a design addition so the weapon can be found in play, not a Kino recreation.
-- Claymores from `_zombiemode_claymore.gsc`: wall cost 1000, first buy gives 2, `between_round_over` refills clip to 2 if owned (we refill at `startRound`). Trigger radius 96, minDist 20, cone cos(70°), 0.4s beep, owner does not trigger. Damage is not in that GSC; we use 500 plus the grenade extra, splash 110.
+- Claymores from `_zombiemode_claymore.gsc`: wall cost 1000, first buy gives 2, `between_round_over` refills clip to 2 if owned (we refill at `startRound`). Trigger radius 96, minDist 20, cone cos(70°), 0.4s beep, owner does not trigger. Damage is not in that GSC; we use 500 plus the grenade extra, splash 110. The touch button is labelled EXP; mechanics are unchanged.
 
 ## Teleporter (Keno / Kino der Toten)
 

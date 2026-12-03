@@ -217,9 +217,8 @@ export class GameScene extends Phaser.Scene {
     if (s.kind === 'perk') return PERKS[s.ref].name + ' · ' + s.cost;
     if (s.kind === 'power') return 'Power' + (s.cost ? ' · ' + s.cost : '');
     if (s.kind === 'bench') return 'Pack-a-Lunch · ' + s.cost;
-    if (s.kind === 'nade') return 'Frag grenades · ' + s.cost;
+    if (s.kind === 'nade') return 'Cling-tex · ' + s.cost;
     if (s.kind === 'clay') return 'Claymores · ' + s.cost;
-    if (s.kind === 'sticky') return 'Cling-tex · ' + s.cost;
     return 'Mystery Box · ' + (this.sim.level.box?.cost || 950);
   }
 
@@ -613,7 +612,7 @@ export class GameScene extends Phaser.Scene {
     // doors, stations
     for (const d of this.doorObjs) { const vis = d.f === pf && !w.doorsOpen[d.id]; for (const im of d.imgs) im.setVisible(vis); }
     const pr0 = me && !me.out && this.sim.prompt(me);
-    const nearId = pr0 && /^(gun|howie|perk|bench|crate|power|nade|clay|sticky)$/.test(pr0.kind) ? pr0.ref : -1;
+    const nearId = pr0 && /^(gun|howie|perk|bench|crate|power|nade|clay)$/.test(pr0.kind) ? pr0.ref : -1;
     for (const q of this.wallPlaques) q.g.setVisible(q.f === pf);
     for (const s of this.stationObjs) {
       let vis = s.f === pf;
@@ -782,7 +781,7 @@ export class GameScene extends Phaser.Scene {
     const fx = this.fxg; fx.clear();
     for (const b of w.bullets) if (b.f === pf) { fx.lineStyle(b.up ? 3 : 2, b.up ? 0xc58bff : 0xffe27a, 1); fx.lineBetween(b.x, b.y, b.x - b.vx * 0.018, b.y - b.vy * 0.018); }
     for (const n of w.nades) if (n.f === pf) {
-      const col = n.kind === 'sticky' ? 0xff6a3d : 0xc9a14a;
+      const col = 0xff6a3d;
       fx.fillStyle(col, 1).fillCircle(n.x, n.y, 5);
       fx.lineStyle(1, 0x222222, 0.8).strokeCircle(n.x, n.y, 5);
     }

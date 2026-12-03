@@ -148,13 +148,12 @@ export class Hud {
     }
     this.set('h-wname', d.name + (ws.upT > 0 ? ' (overclocking...)' : p.reloadT > 0 ? ' (reloading)' : ''));
     this.set('h-ammo', ws.mag + ' / ' + ws.res);
-    const nadeIcons = '●'.repeat(p.nades);
-    const cling = (p.stickies > 0 || p.nadeKind === 'sticky') ? (' <span class="eq-cling">' + '◆'.repeat(Math.max(1, p.stickies)) + '</span>') : '';
+    const nadeIcons = '◆'.repeat(p.nades);
     const clay = (p.clayOwned || p.claymores > 0) ? (' <span class="eq-clay">' + '▲'.repeat(Math.max(0, p.claymores)) + '</span>') : '';
-    const cook = p.nadeArmed ? (p.cookT > 0 ? ' <span class="eq-cook">COOKING</span>' : ' <span class="eq-cook">PIN</span>') : '';
+    const cook = p.nadeArmed ? (p.cookT > 0 ? ' <span class="eq-cook">AIM</span>' : ' <span class="eq-cook">READY</span>') : '';
     const found = w.feels.filter(f => f.on).length;
     const feels = w.feels && w.feels.length ? `<span class="eq-feels">${w.feelDone ? 'Film Feels done' : 'Film Feels ' + found + '/' + w.feels.length}</span>` : '';
-    this.set('h-eq', `<span class="eq-nade">${nadeIcons}</span>${cling}${clay}${cook}${feels}`, true);
+    this.set('h-eq', `<span class="eq-nade">${nadeIcons}</span>${clay}${cook}${feels}`, true);
     const fx: string[] = [];
     if (w.fx.twice > 0) fx.push(`<span class="pwr p-twice">${puIcon('twicenice')}2X <small>${Math.ceil(w.fx.twice)}</small></span>`);
     if (w.fx.onetap > 0) fx.push(`<span class="pwr p-ik">${puIcon('onetap')}IK <small>${Math.ceil(w.fx.onetap)}</small></span>`);
