@@ -25,8 +25,23 @@ import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
 import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale } from './nades';
 import { headChance, rollHeadshot } from './headshot';
 import { KNIFE, HOWIE } from './knife';
+import { bo1RoundCount, bo1SpawnDelay, bo1SpawnHealth, bo1BoardEarnMax, bo1BoardPays, bo1PenaltyLoss, PENALTY_DOWNED, PENALTY_NO_REVIVE, PENALTY_DIED, BLEEDOUT_SECONDS, RESPAWN_MIN_POINTS, RESPAWN_MIN_FROM_ROUND } from './bo1';
+import { buildZones, ZoneMap, activeZones } from './zones';
 
 const BOARDS = D.windows.boards;
+/** Top-down cannot aim at body parts, so a non-head bullet hit picks a BO1 hit location by area:
+    neck 5%, chest (torso_upper) 30%, abdomen (torso_lower) 25%, arms/legs 40%. Kill bonus follows _zombiemode_score.gsc. */
+export type BodySpot = 'head' | 'neck' | 'chest' | 'abdomen' | 'limb';
+export function bodySpot(r: number): BodySpot { return r < 0.05 ? 'neck' : r < 0.35 ? 'chest' : r < 0.60 ? 'abdomen' : 'limb'; }
+/** Weapon damage multiplier for a hit location (weapon file values; e.g. M1911 head 3.5, chest 1.25, abdomen 1.1, limbs 1.0). */
+export function spotMult(def: WeaponDef | null | undefined, spot: BodySpot): number {
+  const d = (def || {}) as any;
+  if (spot === 'head') return d.head || 1;
+  if (spot === 'chest') return d.chest || 1;
+  if (spot === 'abdomen') return d.abdomen || 1;
+  if (spot === 'neck') return d.neck || 1;
+  return 1;
+}
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 export interface Prompt { kind: string; ref: number; cost: number; text: string; can: boolean; hold: boolean }
@@ -35,7 +50,7 @@ export class Sim {
   level: Level; world: World; nav: NavFloor[];
   private navEvery: number;
   constructor(level: Level, world: World) {
-    this.level = level; this.world = world; this.nav = makeNav(level);
+    this.level = level; this.world = world; this.nav = makeNav(level); this.zones = buildZones(level);
     const biggest = Math.max(...level.floors.map(F => (F.navCols || F.cols) * (F.navRows || F.rows)));
     this.navEvery = biggest <= 8000 ? 1 : biggest <= 40000 ? 3 : 6;
     this.refreshNav(true);
@@ -116,6 +131,24 @@ export class Sim {
     this.reach = reach;
   }
   reach: Uint8Array[] = [];
+  zones!: ZoneMap;
+  /** BO1 active zones (occupied + adjacent through open doors), refreshed every tick from player positions. */
+  zoneAct: Uint8Array = new Uint8Array(0);
+  updateZones() {
+    const w = this.world;
+    this.zoneAct = activeZones(this.zones, this.level, w.players.filter(p => !p.out), w.doorsOpen);
+  }
+  /** Window usable for spawning: leads into reachable space AND into an active zone. */
+  winSpawnable(i: number): boolean {
+    if (!this.world.winActive[i]) return false;
+    const z = this.zones.winZone[i];
+    return z < 0 || !!this.zoneAct[z];
+  }
+  pointActive(f: number, x: number, y: number): boolean {
+    const F = this.level.floors[f], i = F ? cellOf(F, x, y) : -1;
+    const z = i >= 0 ? this.zones.of[f][i] : -1;
+    return z < 0 || !!this.zoneAct[z];
+  }
 
   // ---------- navigation ----------
   /** Flow fields. A door / floor change or a floor that just got zombies recomputes at once; otherwise ONE field per tick
@@ -195,6 +228,7 @@ export class Sim {
     w.tick++; w.time = w.tick * DT;
     for (let i = 0; i < w.players.length; i++) this.updatePlayer(w.players[i], cmds[i] || cmds[0]);
     this.refreshNav();
+    this.updateZones();
     this.updateRound();
     this.updateZombies();
     this.rescueStranded();
@@ -213,32 +247,16 @@ export class Sim {
   }
 
   // ---------- rounds and the horde director ----------
-  zombieHp(r: number) {
-    const h = D.health;
-    if (r <= (h.flatUntil || 9)) return Math.floor(h.base + h.perRound * (r - 1));
-    return Math.floor(h.expStart * Math.pow(h.expGrowth, r - (h.expOffset || 9)));
-  }
-  /** Solo or scaled player-count zombie quota for a normal (non-dog) round. */
-  roundCount(r: number, players = 1) {
-    const c = D.roundCount, extra = Math.max(0.5, players - 1) * 6;
-    if (r < 10) {
-      const core = (c.base || 24) + extra * Math.max(1, r / 5);
-      const m = (c.earlyMult && c.earlyMult[r] != null) ? c.earlyMult[r] : 1;
-      return Math.min(c.max || 2000, Math.floor(core * m));
-    }
-    return Math.min(c.max || 2000, Math.floor((c.base || 24) + extra * (r / 5) * r * (c.lateQuad || 0.15)));
-  }
-  spawnDelay(r: number) {
-    const s = D.spawn || { delayStart: 2, delayMult: 0.95, delayMin: 0.08 };
-    return Math.max(s.delayMin, s.delayStart * Math.pow(s.delayMult, Math.max(0, r - 1)));
-  }
+  /** ai_calculate_health(): see src/sim/bo1.ts. Same for solo and co-op; never capped. */
+  zombieHp(r: number) { return bo1SpawnHealth(r); }
+  /** round_spawning() + default_max_zombie_func(): zombie_total for a normal (non-dog) round. */
+  roundCount(r: number, players = 1) { return bo1RoundCount(r, players); }
+  /** zombie_spawn_delay for this round (2.0, x0.95 after each round, floor 0.08). */
+  spawnDelay(r: number) { return bo1SpawnDelay(r); }
   isSwarm(r: number) { return r > 0 && r === this.world.nextDogRound; }
   budget(r: number) { const d = D.director; return Math.min(d.budgetMax, d.budgetBase + d.budgetPerRound * r); }
-  repairCap(r: number) {
-    const w = D.windows as any;
-    if (w.repairCapBase != null) return Math.min(w.repairCapMax || 490, w.repairCapBase + (w.repairCapPerRound || 50) * Math.max(0, r - 1));
-    return w.repairPointsCapPerRound || 300;
-  }
+  /** rebuild_barrier_cap_per_round = min(50r, 500); the reward check makes the real cap 40/90/.../490. */
+  repairCap(r: number) { return bo1BoardEarnMax(r, D.windows.repairPoints); }
 
   startRound(r: number) {
     const w = this.world, s = D.specials;
@@ -263,6 +281,7 @@ export class Sim {
   }
   endRound() {
     const w = this.world; w.roundState = 'break'; w.breakT = D.breakSeconds;
+    this.respawnSpectators();
     this.banner('Round ' + w.round + ' survived', 'Next round in a few seconds');
     this.ev({ type: 'roundEnd', a: w.round });
   }
@@ -324,9 +343,10 @@ export class Sim {
     const busy = new Int32Array(lv.windows.length);
     for (const z of w.zombies) if (z.state !== 'in' && z.win >= 0) busy[z.win]++;
     let total = 0; const weights: number[] = [];
+    const zoned = lv.windows.some((_, i) => this.winSpawnable(i));
     lv.windows.forEach((win, i) => {
       let wt = 0;
-      if (w.winActive[i]) {
+      if (zoned ? this.winSpawnable(i) : w.winActive[i]) {
         let best = 0;
         for (const p of players) {
           const dx = win.cx - p.x, dy = win.cy - p.y, dist = Math.hypot(dx, dy);
@@ -352,7 +372,8 @@ export class Sim {
     if (wi >= 0) { const win = lv.windows[wi]; x = win.spX; y = win.spY; f = win.f; }
     else {
       // no windows: use spawn zones the zombies can walk from
-      const ok = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = navAt(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
+      const all = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = navAt(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
+      const inZone = all.filter(z => this.pointActive(z.f, z.x, z.y)), ok = inZone.length ? inZone : all;
       if (!ok.length) return null;
       const z = pick(w, ok); x = z.x; y = z.y; f = z.f; state = 'in';
     }
@@ -369,7 +390,6 @@ export class Sim {
     } else if (type === 'skitter') _tier = 'sprint';
     else if (type === 'gremlin') _tier = 'walk';
     else _tier = 'walk';
-    hp = Math.round(hp * (1 + 0.25 * (w.players.length - 1)));
     const crawling = type === 'gremlin';
     const z: Zombie = {
       id: w.nextId++, type, x, y, f, r: T.radius, ang: 0, vx: 0, vy: 0, hp, maxhp: hp, speed, dmg: T.damage, pts: T.points, pressure: T.pressure,
@@ -575,17 +595,45 @@ export class Sim {
   }
   downPlayer(p: Player) {
     p.hp = 0; p.downed = true; p.reloadT = 0;
-    const tax = Math.floor(p.points * (((D as any).points && (D as any).points.downTax) || 0.05));
+    const tax = bo1PenaltyLoss(p.points, ((D as any).points && (D as any).points.downTax) || PENALTY_DOWNED);
     if (tax > 0) { p.points -= tax; (p as any).downTax = tax; }
     else (p as any).downTax = 0;
     if (p.perks.secondwind) { delete p.perks.secondwind; p.selfRevive = true; p.downT = D.player.reviveSeconds; this.banner('DOWN!', 'Second Wind is getting you back up...', '#6fdc7a'); }
-    else { p.selfRevive = false; p.bleedT = 30; this.banner('DOWN!', this.world.players.length > 1 ? 'A teammate can pick you up' : '', '#ff5d4d'); }
+    else { p.selfRevive = false; p.bleedT = BLEEDOUT_SECONDS; this.banner('DOWN!', this.world.players.length > 1 ? 'A teammate can pick you up' : '', '#ff5d4d'); }
     this.ev({ type: 'down', p: p.id, x: p.x, y: p.y, f: p.f, a: tax });
   }
   updateDowned(p: Player) {
     if (p.selfRevive) { p.downT -= DT; if (p.downT <= 0) this.revive(p); return; }
     p.bleedT -= DT;
-    if (p.bleedT <= 0) { p.out = true; this.ev({ type: 'bledout', p: p.id }); }
+    if (p.bleedT <= 0) this.bleedOut(p);
+  }
+  /** Bled out: player_died_penalty() takes 10% from every other living player (round_up_to_ten); the dead player loses
+      penalty_died (25%, table value). In co-op they come back at the end of the round (spectators_respawn). */
+  bleedOut(p: Player) {
+    const w = this.world;
+    p.out = true; p.downed = false; p.reviveT = 0; (p as any).downTax = 0;
+    p.points -= bo1PenaltyLoss(p.points, PENALTY_DIED);
+    for (const o of w.players) if (o !== p && !o.out) o.points -= bo1PenaltyLoss(o.points, PENALTY_NO_REVIVE);
+    this.ev({ type: 'bledout', p: p.id });
+  }
+  /** spectators_respawn(): out players come back near a teammate with the starting pistol, no perks; after round 6
+      anyone below 1500 points is raised to 1500. */
+  respawnSpectators() {
+    const w = this.world, lv = this.level;
+    if (w.players.length < 2) return;
+    const mate = w.players.find(q => !q.out && !q.downed) || w.players.find(q => !q.out);
+    for (const p of w.players) {
+      if (!p.out) continue;
+      const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
+      p.out = false; p.downed = false; p.selfRevive = false; p.bleedT = 0; p.reviveBy = -1; p.reviveT = 0;
+      p.perks = {}; p.hp = p.maxhp = D.player.hp; p.inv = D.player.reviveInvuln; p.lastHurt = w.time;
+      p.weapons = [{ id: START_WEAPON, up: false, mag: d.mag, res: (d as any).startReserve ?? d.reserve, upT: 0 }]; p.cur = 0; p.reloadT = 0;
+      if (mate) { p.x = mate.x; p.y = mate.y; p.f = mate.f; } else { p.x = lv.pspawn.x; p.y = lv.pspawn.y; p.f = lv.pspawn.f; }
+      p.vx = 0; p.vy = 0;
+      if (w.round + 1 >= RESPAWN_MIN_FROM_ROUND && p.points < RESPAWN_MIN_POINTS) p.points = RESPAWN_MIN_POINTS;
+      this.ev({ type: 'revive', p: p.id, x: p.x, y: p.y, f: p.f });
+    }
+    this.updateReach();
   }
   revive(p: Player, by: Player | null = null) {
     const tax = (p as any).downTax || 0;
@@ -756,7 +804,7 @@ export class Sim {
         p.repT = 0;
         if (w.boards[pr.ref] < BOARDS) {
           w.boards[pr.ref]++;
-          if (p.repairPts < this.repairCap(w.round || 1)) { p.repairPts += D.windows.repairPoints; this.addPoints(p, D.windows.repairPoints); }
+          const [nr, pays] = bo1BoardPays(p.repairPts, w.round || 1, D.windows.repairPoints); p.repairPts = nr; if (pays) this.addPoints(p, D.windows.repairPoints);
           const win = this.level.windows[pr.ref]; this.ev({ type: 'board', x: win.cx, y: win.cy, f: win.f, a: pr.ref });
         }
       }
@@ -883,7 +931,11 @@ export class Sim {
     for (const p of w.players) { const F = lv.floors[p.f], i = cellOf(F, p.x, p.y); if (i >= 0 && !this.reach[p.f]?.[i]) { this.updateReach(); break; } }
     for (const z of w.zombies) {
       if (z.dieT > 0 || z.hp <= 0) continue;
-      const bad = z.state === 'in' ? (!this.zombieReachable(z) || (z.stuckN || 0) >= 10) : (z.win >= 0 && !w.winActive[z.win]);
+      let far = false;
+      if (z.state === 'out' && z.win >= 0 && w.winActive[z.win] && !this.winSpawnable(z.win) && lv.windows.some((_, i) => this.winSpawnable(i))) {
+        z.offT = (z.offT || 0) + DT; far = z.offT >= 5;
+      } else z.offT = 0;
+      const bad = z.state === 'in' ? (!this.zombieReachable(z) || (z.stuckN || 0) >= 10) : (z.win >= 0 && !w.winActive[z.win]) || far;
       if (!bad) continue;
       const wi = this.pickWindow(false);
       if (wi >= 0) { const win = lv.windows[wi]; z.x = win.spX; z.y = win.spY; z.f = win.f; z.state = 'out'; z.win = wi; z.tearT = 0; }
@@ -892,7 +944,7 @@ export class Sim {
         if (!ok.length) continue;
         const sp = pick(w, ok); z.x = sp.x; z.y = sp.y; z.f = sp.f; z.state = 'in'; z.win = -1;
       }
-      z.lastX = z.x; z.lastY = z.y; z.vx = 0; z.vy = 0; z.stuckT = 0; z.stuckN = 0;
+      z.lastX = z.x; z.lastY = z.y; z.vx = 0; z.vy = 0; z.stuckT = 0; z.stuckN = 0; z.offT = 0;
       this.ev({ type: 'zrespawn', a: z.id });
     }
   }
@@ -901,6 +953,7 @@ export class Sim {
     for (const z of w.zombies) {
       if (z.hitT > 0) z.hitT -= DT;
       if (z.swipe > 0) z.swipe -= DT;
+      if (z.hp <= 0) continue; // a zombie playing its death animation can no longer walk or swipe
       const p = this.nearestPlayer(z);
       if (z.state !== 'in') { this.windowBehaviour(z, p); continue; }
       const F = lv.floors[z.f], nf = this.nav[z.f], G = navGrid(F), walk = (i: number) => !!F.navWalk[i] || (F.navDoorOf && F.navDoorOf[i] >= 0 && !!w.doorsOpen[F.navDoorOf[i]]);
@@ -1033,8 +1086,11 @@ export class Sim {
           const id = pl ? pl.weapons[pl.cur].id : '';
           const chance = headChance(id, def?.pellets || 1, def?.snd, def?.mode);
           const head = rollHeadshot(chance, rand(w));
-          const mult = head && def && def.head ? def.head : 1;
-          this.damageZombie(z, b.dmg * mult, b.owner, b.vx / sp, b.vy / sp, head ? 'head' : 'torso');
+          const spot = head ? 'head' : bodySpot(rand(w));
+          let dmg = b.dmg * spotMult(def, spot);
+          // BO1 wonder weapons (Wunderwaffe DG-2 tesla, Thundergun fling) kill a normal zombie on any round
+          if (def && (def as any).wonderKill) dmg = z.type === 'brute' ? Math.max(dmg, Math.ceil(z.maxhp * 0.25)) : z.hp + 1;
+          this.damageZombie(z, dmg, b.owner, b.vx / sp, b.vy / sp, spot === 'head' ? 'head' : spot === 'neck' ? 'neck' : spot === 'limb' ? 'limb' : 'torso');
 
           if (b.pierce-- <= 0) { dead = true; break; }
         }
@@ -1070,7 +1126,7 @@ export class Sim {
       }
     }
   }
-  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number, kind: 'torso' | 'head' | 'knife' | 'limb' = 'torso', blast?: { x: number; y: number }) {
+  damageZombie(z: Zombie, dmg: number, owner: number, nx: number, ny: number, kind: 'torso' | 'head' | 'knife' | 'limb' | 'neck' = 'torso', blast?: { x: number; y: number }) {
     const w = this.world, p = w.players.find(q => q.id === owner);
     if (w.fx.onetap > 0) dmg = z.hp + 1;
     z.hp -= dmg; z.hitT = 0.08; z.kx += nx * (z.type === 'brute' ? 4 : 18); z.ky += ny * (z.type === 'brute' ? 4 : 18);
@@ -1159,8 +1215,8 @@ export class Sim {
     }
     else if (type === 'twicenice') w.fx.twice = P.dur || 30;
     else if (type === 'onetap') w.fx.onetap = P.dur || 30;
-    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null, 'nuke'); } w.zombies.length = 0; this.addPoints(p, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
-    else if (type === 'boardblitz') { w.boards.fill(BOARDS); this.addPoints(p, ((D as any).points && (D as any).points.carpenter) || 200); }
+    else if (type === 'bigboom') { for (const z of w.zombies) { if (z.hp > 0) this.killZombie(z, null, 'nuke'); } w.zombies.length = 0; for (const q of w.players) if (!q.out && !q.downed) this.addPoints(q, ((D as any).points && (D as any).points.nuke) || 400); this.ev({ type: 'bigboom', x, y }); }
+    else if (type === 'boardblitz') { w.boards.fill(BOARDS); for (const q of w.players) if (!q.out && !q.downed) this.addPoints(q, ((D as any).points && (D as any).points.carpenter) || 200); }
     else if (type === 'firesale') w.fx.firesale = P.dur || 30;
     this.banner(P.name.toUpperCase(), P.desc, '#ffd84a');
     this.ev({ type: 'power-up', s: type, x, y, p: p.id });
@@ -1586,7 +1642,7 @@ export function newPlayer(id: number, lv: Level, slot: number): Player {
   return {
     id, name: 'Player ' + (id + 1), x: lv.pspawn.x + off[0], y: lv.pspawn.y + off[1], f: lv.pspawn.f, r: 14, ang: -Math.PI / 2, vx: 0, vy: 0,
     hp: D.player.hp, maxhp: D.player.hp, lastHurt: -99, inv: 0, downed: false, downT: 0, selfRevive: false, bleedT: 0, reviveBy: -1, reviveT: 0, out: false,
-    weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
+    weapons: [{ id: START_WEAPON, up: false, mag: d.mag, res: (d as any).startReserve ?? d.reserve, upT: 0 }], cur: 0, reloadT: 0, fireCd: 0, prevFire: 0, burstLeft: 0, perks: {},
     points: D.player.startPoints, score: 0, kills: 0, prevUse: 0, repT: 0, repairPts: 0, moving: false, firedT: 0,
     nades: 0, nadeArmed: false, cookT: 0, prevAiming: 0, 
     claymores: 0, clayOwned: false, howie: false

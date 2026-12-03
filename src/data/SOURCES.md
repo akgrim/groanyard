@@ -203,3 +203,25 @@ Deviations that were making money (and TTK) too easy, now fixed:
 Not the culprit: HP scaling, cheap PaP (still 5000), an extra kill bonus (there was none besides the headshot 100), or the barrier cap (already the 40+50×(r−1) bug). Early-round zombie counts are slightly *under* the wiki (our earlyMult gives 6, 7, 12, 16, 21 vs 6, 8, 13, 18, 24) so that would not make money faster; left unchanged in this pass. No extra early-spawn-interval nerf was applied after matching the list above.
 
 Double Points already doubles Nuke and Carpenter through `addPoints`. Chest 1.25× / abdomen 1.1× body multipliers are sourced for the M1911 but are not used in this top-down damage path (body shots stay 1× with a head-chance roll).
+
+## BO1 game flow (Dec 3, 2026: Artur's spec checked against the T5 scripts)
+Source: the public T5 script dump, github.com/plutoniummod/t5-scripts, `ZM/Common/maps/`: `_zombiemode.gsc`
+(round_spawning, default_max_zombie_func, round_think, ai_calculate_health, award_grenades_for_survivors,
+spectators_respawn), `_zombiemode_score.gsc`, `_zombiemode_blockers.gsc`, `_zombiemode_spawner.gsc`,
+`_zombiemode_zone_manager.gsc`, `_laststand.gsc`, `_zombiemode_utility.gsc` (set_zombie_var). Code: `src/sim/bo1.ts`, `src/sim/zones.ts`.
+- Count: 24 + int(3*mult) solo or int((n-1)*6*mult) co-op, mult = max(1, r/5), x r*0.15 from round 10; rounds 1-5 x0.25/0.3/0.5/0.7/0.9. No cap.
+- Alive at once: 24 (zombie_ai_limit). Spawn delay 2.0, x0.95 after each round while > 0.08, then 0.08 (dips to 0.079 on round 64).
+- Speed: set_run_speed rand in [move, move+35), <=35 walk, <=70 run, else sprint; move = 1 on round 1, else (r-1)*8
+  (round_think sets round*8 at the END of the round). So round 1 is all walkers and round 10+ all sprinters.
+- Health: 150, +100 to round 9, then hp += int(hp*0.1). Truncated every round (round 20 = 2701, not the 2710 in wiki tables);
+  32-bit wrap at round 163 gives 1-HP zombies. Same health solo and co-op.
+- Points: kill 50 + bonus (head 50, neck 20, torso 10, limb 0, melee 80), hit 10. Team points 45/35/30 are declared
+  but add_to_team_score() is empty ("MM (3/10/10) Disable team points"): BO1 never pays them.
+- Penalties: down 5% (round_up_to_ten), returned to the reviver; bleedout: every other player -10% (penalty_no_revive);
+  penalty_died is a table value (mp/zombiemode.csv, script default 0.0); 25% used per the 2017 datamine and Artur's spec.
+  Bled-out players respawn at the end of the round near a teammate; after round 6 anyone below 1500 gets 1500.
+- Bleedout 45 s (SetDvar player_lastStandBleedoutTime 45); revive 3 s (halved by Quick Revive).
+- Barrier cap: min(50r, 500), reward counted before the `<` check, so 40/90/.../490.
+- Zones: spawners only in occupied zones and zones adjacent through open doors. Our maps have no zone volumes, so a zone is
+  the walkable area between walls and doors. Waiting window zombies of a zone nobody is near are moved after 5 s, round count unchanged.
+- Jugg: script sets max health 160 (not 250); damage scaling lives in the engine, so the community 250 / 5 hits is kept.

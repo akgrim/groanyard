@@ -21,6 +21,12 @@ export interface WeaponDef {
   cost?: number; crate?: boolean; snd: string;
   mode?: FireMode; burst?: number; move?: number; weight?: number;
   sprite?: string; knockback?: number; chain?: number; range?: number; head?: number;
+  /** BO1 hit-location multipliers (weapon file): chest = torso_upper, abdomen = torso_lower. Default 1. */
+  chest?: number; abdomen?: number; neck?: number;
+  /** Reserve ammo when the gun is first given (BO1 M1911 starts 8+32, Max Ammo fills to `reserve`). */
+  startReserve?: number;
+  /** Wonder weapon: kills any normal zombie on any round (BO1 Wunderwaffe DG-2, Thundergun). */
+  wonderKill?: boolean;
   upStats?: Partial<WeaponDef>;
 }
 export const UPGRADE_COST = PRICES.packALunch;

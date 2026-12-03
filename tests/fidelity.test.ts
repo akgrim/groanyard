@@ -12,14 +12,15 @@ import { swapLayer } from '../src/editor/layers';
 
 describe('BO1-style health, counts, delay, prices', () => {
   const sim = Sim.create(buildLevel(houseMap()), 1);
-  it('health is 150 + 100 through round 9, then ×1.1 from 950', () => {
+  it('health is 150 + 100 through round 9, then hp += int(hp*0.1) from round 10 (T5 ai_calculate_health)', () => {
     const expectHp = [0, 150, 250, 350, 450, 550, 650, 750, 850, 950, 1045, 1150, 1265, 1391, 1530];
     // round 12: floor(950*1.1^3)=1264.5 -> 1264; wiki lists 1264. Some tables say 1265.
     expect(sim.zombieHp(1)).toBe(150);
     expect(sim.zombieHp(9)).toBe(950);
     expect(sim.zombieHp(10)).toBe(1045);
-    expect(sim.zombieHp(20)).toBe(2710);
-    expect(sim.zombieHp(30)).toBe(7030);
+    // the script truncates each round, so these sit just under floor(950*1.1^n) tables (2710 / 7030)
+    expect(sim.zombieHp(20)).toBe(2701);
+    expect(sim.zombieHp(30)).toBe(7000);
   });
   it('solo zombie count follows the wiki early-round and post-10 formulas', () => {
     expect(sim.roundCount(1, 1)).toBe(6);
@@ -34,7 +35,9 @@ describe('BO1-style health, counts, delay, prices', () => {
   it('spawn delay starts at 2s and is ×0.95 per round, floored at 0.08', () => {
     expect(sim.spawnDelay(1)).toBeCloseTo(2, 5);
     expect(sim.spawnDelay(2)).toBeCloseTo(1.9, 5);
-    expect(sim.spawnDelay(64)).toBeCloseTo(0.08, 3);
+    // GSC order: multiply while > 0.08, so round 64 dips to 0.079, then snaps to 0.08
+    expect(sim.spawnDelay(64)).toBeCloseTo(0.079, 3);
+    expect(sim.spawnDelay(65)).toBe(0.08);
     expect(sim.spawnDelay(80)).toBe(0.08);
   });
   it('perk, box and Pack-a-Lunch prices match the roster', () => {

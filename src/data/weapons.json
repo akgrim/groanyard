@@ -17,6 +17,9 @@
       "move": 1.05,
       "weight": 0,
       "head": 3.5,
+      "chest": 1.25,
+      "abdomen": 1.1,
+      "startReserve": 32,
       "upStats": {
         "dmg": 150,
         "mag": 6,
@@ -837,6 +840,7 @@
       "reloadEmpty": 3.0
     },
     "thundergunk": {
+      "wonderKill": true,
       "name": "Thunder Gunk",
       "up": "Thunder Gunk XL",
       "dmg": 2000,
@@ -865,6 +869,7 @@
       "reloadEmpty": 2.0
     },
     "wunderwaffle": {
+      "wonderKill": true,
       "name": "Wunderwaffle",
       "up": "Wunderwaffle Deluxe",
       "dmg": 500,
