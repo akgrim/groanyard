@@ -1,9 +1,9 @@
 /* Map editor model: every editing operation, with no DOM. The UI (ui.ts) only calls these.
    Works on the same "groanyard-map" v1 format as the PocketOS editor, so files go both ways. */
-import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, MapTexture, components, parseMap, serializeMap } from '../sim/map';
+import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, MapTexture, components, parseMap, serializeMap, objBox, OBJ_MIN_MUL, OBJ_MAX_MUL } from '../sim/map';
 import { CELL as C, WEAPONS, PERKS, UPGRADE_COST, WeaponDef, parseGun, blankGun, gunIdFromName, defaultBoxWeights } from '../sim/data';
 import { BoxSettings, defaultBox, parseBox } from '../sim/box';
-import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps, turnProp, faceOf, PROP_MIN_MUL, PROP_MAX_MUL } from '../sim/props';
+import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps, turnProp, faceOf, PROP_MIN_MUL, PROP_MAX_MUL, faceFromRot, FACE_ANG } from '../sim/props';
 import { expandMap, ExpandDir } from '../sim/expand';
 import { EggSettings, defaultEgg, parseEgg } from '../sim/egg';
 import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
@@ -24,7 +24,7 @@ export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs' | 'prop'; i: numb
 export type Pick = { kind: 'obj' | 'prop'; i: number };
 /** wall-buys hang on walls; moving them keeps them there (Z) */
 export const WALL_ONLY = new Set(['gun', 'nade', 'clay', 'howie']);
-export type GroupPos = { kind: 'obj' | 'prop'; i: number; x: number; y: number };
+export type GroupPos = { kind: 'obj' | 'prop'; i: number; x: number; y: number; dx?: number; dy?: number };
 export interface ImageDataLike { width: number; height: number; data: ArrayLike<number> }
 export interface DoorExtra extends MapDoor { links?: string[] }
 
@@ -277,7 +277,7 @@ export class EditorModel {
   groupStart(): GroupPos[] {
     const f = this.floor(), out: GroupPos[] = [];
     for (const q of this.group()) {
-      if (q.kind === 'obj') { const o = f.objects[q.i]; if (o) out.push({ kind: 'obj', i: q.i, x: o.x, y: o.y }); }
+      if (q.kind === 'obj') { const o = f.objects[q.i]; if (o) out.push({ kind: 'obj', i: q.i, x: o.x, y: o.y, dx: Number(o.dx) || 0, dy: Number(o.dy) || 0 }); }
       else if (q.kind === 'prop') { const p = (f.props || [])[q.i]; if (p) out.push({ kind: 'prop', i: q.i, x: p.x, y: p.y }); }
     }
     return out;
@@ -286,11 +286,46 @@ export class EditorModel {
    *  wall-only items only land on cells next to a wall (else they stay where they were). Returns true if anything moved. */
   /** AE: resize prop i by dragging a corner; (ax, ay) = the opposite corner (world), stays fixed. Size snaps to
    *  quarter cells (Shift = free), at least MIN_PROP world units a side; saved as sw / sh on the prop. */
+  /** AS: put an object's centre at world (wx, wy): its cell plus an off-grid offset */
+  setObjCentre(o: MapObject, wx: number, wy: number): boolean {
+    const nx = Math.floor(wx / C), ny = Math.floor(wy / C), ddx = Math.round((wx - (nx + 0.5) * C) * 10) / 10, ddy = Math.round((wy - (ny + 0.5) * C) * 10) / 10;
+    if (nx === o.x && ny === o.y && ddx === (o.dx || 0) && ddy === (o.dy || 0)) return false;
+    o.x = nx; o.y = ny; if (ddx) o.dx = ddx; else delete o.dx; if (ddy) o.dy = ddy; else delete o.dy; return true;
+  }
+  /** AS: corner-drag resize for machines / box / spawns / pads...: opposite corner stays put, keep-aspect and snap per item */
+  resizeObj(i: number, ax: number, ay: number, hx: number, hy: number, rot: number, px: number, py: number, free = false) {
+    const o = this.floor().objects[i]; if (!o) return;
+    const b = objBox(o, C), cs = Math.cos(rot), sn = Math.sin(rot), dx = px - ax, dy = py - ay, q = free || o.snapGrid === false ? 1 : C / 4;
+    let W = Math.max(MIN_PROP, Math.round(((dx * cs + dy * sn) * hx) / q) * q), H = Math.max(MIN_PROP, Math.round(((-dx * sn + dy * cs) * hy) / q) * q);
+    if (o.keep !== false) { const k = Math.max(W / b.w, H / b.h); W = Math.max(MIN_PROP, b.w * k); H = Math.max(MIN_PROP, b.h * k); }
+    const cx = hx * W / 2, cy = hy * H / 2;
+    this.setObjCentre(o, ax + cx * cs - cy * sn, ay + cx * sn + cy * cs);
+    const m = (v: number) => Math.round(Math.max(OBJ_MIN_MUL, Math.min(OBJ_MAX_MUL, v)) * 1000) / 1000;
+    o.sw = m(W / b.bw); o.sh = m(H / b.bh); if (o.sw === 1) delete o.sw; if (o.sh === 1) delete o.sh;
+  }
+  /** AS: rotation handle: set the angle (radians) of a prop or object */
+  rotateTo(kind: 'prop' | 'obj', i: number, a: number) {
+    const f = this.floor();
+    if (kind === 'obj') { const o = f.objects[i]; if (!o) return; let d = Math.round(a * 180 / Math.PI * 10) / 10; d = ((d % 360) + 360) % 360; o.ang = d; delete o.turn; return; }
+    const p = (f.props || [])[i]; const d = PROP_DEFS[p?.kind]; if (!p || !d) return;
+    if (d.faced) { const r90 = Math.round(a / (Math.PI / 2)) * (Math.PI / 2), face = faceFromRot(r90); p.face = face; delete p.diag; let t = a - FACE_ANG[face]; while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) < 1e-4) delete p.tilt; else p.tilt = t; }
+    else { p.rot = a; delete p.tilt; }
+  }
+  /** AS: which object is under world point (wx, wy) (its sized, turned box; topmost first) */
+  objAt(wx: number, wy: number): number {
+    const f = this.floor();
+    for (let i = f.objects.length - 1; i >= 0; i--) {
+      const b = objBox(f.objects[i], C), cs = Math.cos(b.rot), sn = Math.sin(b.rot), dx = wx - b.x, dy = wy - b.y;
+      if (Math.abs(dx * cs + dy * sn) <= Math.max(b.w, 12) / 2 && Math.abs(-dx * sn + dy * cs) <= Math.max(b.h, 12) / 2) return i;
+    }
+    return -1;
+  }
   resizeProp(i: number, ax: number, ay: number, hx: number, hy: number, rot: number, px: number, py: number, free = false) {
     const p = (this.floor().props || [])[i]; const d = PROP_DEFS[p?.kind]; if (!p || !d) return;
     const cs = Math.cos(rot), sn = Math.sin(rot), dx = px - ax, dy = py - ay;
-    const lx = (dx * cs + dy * sn) * hx, ly = (-dx * sn + dy * cs) * hy, q = free ? 1 : C / 4;
-    const W = Math.max(MIN_PROP, Math.round(lx / q) * q), H = Math.max(MIN_PROP, Math.round(ly / q) * q);
+    const lx = (dx * cs + dy * sn) * hx, ly = (-dx * sn + dy * cs) * hy, q = free || p.snapGrid === false ? 1 : C / 4;
+    let W = Math.max(MIN_PROP, Math.round(lx / q) * q), H = Math.max(MIN_PROP, Math.round(ly / q) * q);
+    if (p.keep !== false) { const cur = propSize(p), k = Math.max(W / cur.w, H / cur.h); W = Math.max(MIN_PROP, cur.w * k); H = Math.max(MIN_PROP, cur.h * k); } // AS
     const cx = hx * W / 2, cy = hy * H / 2;
     p.x = ax + cx * cs - cy * sn; p.y = ay + cx * sn + cy * cs;
     const f = d.faced ? faceOf(p) : 's', swap = f === 'e' || f === 'w';
@@ -308,6 +343,10 @@ export class EditorModel {
         if (nx !== p.x || ny !== p.y) { p.x = nx; p.y = ny; moved = true; }
       } else {
         const o = f.objects[s.i]; if (!o) continue;
+        if (o.snapGrid === false && !WALL_ONLY.has(o.t)) { // AS: off-grid objects move freely (centre = cell centre + offset)
+          const wx = Math.max(0, Math.min(f.cols * C - 1, (s.x + 0.5) * C + (s.dx || 0) + dx)), wy = Math.max(0, Math.min(f.rows * C - 1, (s.y + 0.5) * C + (s.dy || 0) + dy));
+          if (this.setObjCentre(o, wx, wy)) moved = true; continue;
+        }
         let nx = Math.max(0, Math.min(f.cols - 1, s.x + cdx)), ny = Math.max(0, Math.min(f.rows - 1, s.y + cdy));
         if (WALL_ONLY.has(o.t)) { const w = this.wallSpot(nx, ny); if (!w) continue; nx = w.x; ny = w.y; }
         if (nx !== o.x || ny !== o.y) { o.x = nx; o.y = ny; moved = true; }

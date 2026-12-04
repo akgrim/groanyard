@@ -94,7 +94,7 @@ export class Sim {
     return k === CODE.wall || k === CODE.invis || (k === CODE.door && !this.world.doorsOpen[F.doorOf[i]]);
   }
   /** Light is blocked by walls and closed doors (windows let light through). */
-  lightBlock(f: number, cx: number, cy: number): boolean { const F = this.level.floors[f]; return this.bulletStop(F, cellAt(F, cx, cy)); }
+  lightBlock(f: number, cx: number, cy: number): boolean { const F = this.level.floors[f], i = cellAt(F, cx, cy); return i >= 0 && F.grid[i] === CODE.invis ? false : this.bulletStop(F, i); } // AT: Invisiwalls never touch light
 
   /** Push a circle out of solid geometry (polygons, with a cell-grid fallback). */
   collide(e: { x: number; y: number }, r: number, f: number, solid: (F: Floor, i: number) => boolean) {
@@ -742,8 +742,8 @@ export class Sim {
     for (const s of lv.stations) {
       if (s.f !== p.f) continue;
       if (s.kind === 'crate' && s.id !== w.crate.station && !(w.fx.firesale > 0)) continue;
-      const d = Math.hypot(s.x - p.x, s.y - p.y); if (d >= 60) continue;
-      offer(d, 60, this.stationPrompt(p, s));
+      const R = 60 * Math.max(1, s.sw || 1, s.sh || 1), d = Math.hypot(s.x - p.x, s.y - p.y); if (d >= R) continue; // AS: bigger machines reach further
+      offer(d, R, this.stationPrompt(p, s));
     }
     for (const dr of lv.doors) {
       if (dr.f !== p.f || w.doorsOpen[dr.id]) continue;

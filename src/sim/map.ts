@@ -20,7 +20,7 @@ export const DIRV: Record<Dir, [number, number]> = { n: [0, -1], s: [0, 1], e: [
 export interface MapWindow { cells: [number, number][]; dir: Dir }
 export interface MapDoor { cells: [number, number][]; cost: number; name: string; power?: boolean }
 export interface MapStairs { x: number; y: number; w: number; h: number; dir: Dir; to: number; manual?: boolean }
-export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number; kind?: string; /** visual turn in 45° steps, 0-7 */ turn?: number; /** teleporter: its link pads as [floor, x, y] cells (none = every pad) */ pads?: [number, number, number][] }
+export interface MapObject { t: string; x: number; y: number; /** AS: size multipliers (1 = one cell; the box is 2×1) */ sw?: number; sh?: number; /** AS: corner drags keep the proportions (default on) */ keep?: boolean; /** AS: free angle in degrees (overrides turn); off-grid offset in world units */ ang?: number; dx?: number; dy?: number; /** AS: snap rotation to 15° / snap to grid (default on) */ snapRot?: boolean; snapGrid?: boolean; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number; kind?: string; /** visual turn in 45° steps, 0-7 */ turn?: number; /** teleporter: its link pads as [floor, x, y] cells (none = every pad) */ pads?: [number, number, number][] }
 export interface MapTexture { id: number; name: string; src: string; sx?: number; sy?: number; sw?: number; sh?: number; /** the picture spans this many cells before repeating */ rep?: number }
 export interface MapFloor {
   name: string; cols: number; rows: number; bg: string | null; bgStyle?: string | null;
@@ -206,4 +206,17 @@ export function mapFromAscii(name: string, floors: AsciiFloor[]): GMap {
     out.floors.push(f);
   }
   return out;
+}
+
+/** AS: an object's size multipliers, clamped (old maps: 1 × 1) */
+export const OBJ_MIN_MUL = 0.25, OBJ_MAX_MUL = 6;
+export function objMul(o: { sw?: number; sh?: number }) {
+  const k = (v: unknown) => { const n = Number(v); return n > 0 ? Math.max(OBJ_MIN_MUL, Math.min(OBJ_MAX_MUL, n)) : 1; };
+  return { sw: k(o.sw), sh: k(o.sh) };
+}
+/** AS: an object's box in world units: centre (cell centre + off-grid offset), size (the box is 2×1 cells), angle */
+export function objBox(o: MapObject, cell = 40) {
+  const { sw, sh } = objMul(o), bw = o.t === 'crate' ? 2 : 1;
+  return { x: (o.x + 0.5) * cell + (Number(o.dx) || 0), y: (o.y + 0.5) * cell + (Number(o.dy) || 0), w: bw * cell * sw, h: cell * sh, bw: bw * cell, bh: cell,
+    rot: o.ang != null ? Number(o.ang) * Math.PI / 180 : (o.turn || 0) * Math.PI / 4 };
 }

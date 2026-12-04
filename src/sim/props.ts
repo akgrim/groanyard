@@ -19,6 +19,7 @@ export interface PropDef {
 export type Face = 'n' | 'e' | 's' | 'w';
 
 export interface MapProp {
+  /** AS: corner drags keep the proportions (default on) */ keep?: boolean; /** AS: free extra turn (radians) on top of rot/face */ tilt?: number; /** AS: snap rotation 15° / snap to grid (default on) */ snapRot?: boolean; snapGrid?: boolean;
   kind: string; x: number; y: number; // world units, centre
   rot?: number; scale?: number;
   /** AE: per-axis size multipliers along the art's own width / height (from corner-drag resizing); override scale */
@@ -144,6 +145,8 @@ export function parseProps(raw: any): MapProp[] {
     const o: MapProp = { kind: String(p.kind), x, y };
     if (p.rot) o.rot = Number(p.rot) || 0;
     if (p.scale && Number(p.scale) > 0) o.scale = Math.max(0.3, Math.min(3, Number(p.scale)));
+    if (p.keep === false) o.keep = false; if (p.snapRot === false) o.snapRot = false; if (p.snapGrid === false) o.snapGrid = false; // AS
+    if (Number(p.tilt)) o.tilt = Number(p.tilt);
     for (const k of ['sw', 'sh'] as const) if (p[k] && Number(p[k]) > 0) o[k] = Math.max(PROP_MIN_MUL, Math.min(PROP_MAX_MUL, Number(p[k])));
     if (p.cover === 'none' || p.cover === 'low' || p.cover === 'solid') o.cover = p.cover;
     if (p.block === false) o.block = false;
@@ -176,16 +179,17 @@ export function propDims(p: MapProp): { uw: number; uh: number } {
 export function propSize(p: MapProp): { w: number; h: number; rot: number } {
   const d = PROP_DEFS[p.kind];
   const { uw: w, uh: h } = propDims(p);
-  if (d?.faced) { const f = faceOf(p), r = p.diag ? Math.PI / 4 : 0; return f === 'e' || f === 'w' ? { w: h, h: w, rot: r } : { w, h, rot: r }; }
-  return { w, h, rot: p.rot || 0 };
+  const t = p.tilt || 0;
+  if (d?.faced) { const f = faceOf(p), r = (p.diag ? Math.PI / 4 : 0) + t; return f === 'e' || f === 'w' ? { w: h, h: w, rot: r } : { w, h, rot: r }; }
+  return { w, h, rot: (p.rot || 0) + t };
 }
 /** Angle each face is drawn at (matches faceFromRot). */
 export const FACE_ANG: Record<Face, number> = { s: 0, w: Math.PI / 2, n: Math.PI, e: -Math.PI / 2 };
 /** Extra rotation to apply on top of the art drawn for faceOf(p), so the editor and the game show the same 45° steps. */
 export function propArtRot(p: MapProp): number {
   const d = PROP_DEFS[p.kind];
-  if (d?.faced) return p.diag ? Math.PI / 4 : 0;
-  let r = (p.rot || 0) - FACE_ANG[faceOf(p)];
+  if (d?.faced) return (p.diag ? Math.PI / 4 : 0) + (p.tilt || 0);
+  let r = (p.rot || 0) + (p.tilt || 0) - FACE_ANG[faceOf(p)];
   while (r > Math.PI) r -= 2 * Math.PI; while (r < -Math.PI) r += 2 * Math.PI;
   return r;
 }

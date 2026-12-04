@@ -7,7 +7,7 @@ import { propSize, propPolys, parseProps } from '../src/sim/props';
 it('AE: corner-drag resize', () => {
   const m = new EditorModel(newMap(20, 14));
   m.placeProp('table', 8 * C, 7 * C, true);
-  const p = m.props()[0], { w, h, rot } = propSize(p);
+  const p = m.props()[0]; p.keep = false; const { w, h, rot } = propSize(p);
   const ax = p.x - w / 2, ay = p.y - h / 2; // top-left anchor, dragging bottom-right
   m.resizeProp(0, ax, ay, 1, 1, rot, ax + 93, ay + 47);
   const s = propSize(p);

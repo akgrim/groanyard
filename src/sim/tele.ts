@@ -20,7 +20,7 @@ export const EEROOM_DROP_CHANCE = 0.30;
 export const TELE_LINK_HOLD = 0.8;
 export const TELE_RADIUS = 52;
 
-export interface TeleSpot { f: number; x: number; y: number; cx: number; cy: number }
+export interface TeleSpot { f: number; x: number; y: number; cx: number; cy: number; /** AS: size multiplier */ m?: number }
 
 export type TelePhase = 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown';
 
@@ -36,7 +36,7 @@ export interface TeleState {
 export function freshTele(): TeleState { return { phase: 'idle', t: 0, hold: 0, owner: -1, pads: 0 }; }
 
 export function nearSpot(s: TeleSpot | null | undefined, f: number, x: number, y: number, r = TELE_RADIUS): boolean {
-  return !!s && s.f === f && Math.hypot(s.x - x, s.y - y) < r;
+  return !!s && s.f === f && Math.hypot(s.x - x, s.y - y) < r * (s.m || 1);
 }
 
 /** When Film Feels are complete, the 90s cooldown is skipped and the booth can be used again after re-link...

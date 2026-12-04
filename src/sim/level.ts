@@ -2,7 +2,7 @@
    A Level never changes during a game (doors and boards live in the World state), and building it
    uses no randomness, so every machine builds the same Level from the same map. */
 import { CELL as C, PERKS, UPGRADE_COST, WeaponDef } from './data';
-import { CODE, DIRV, Dir, GMap, MapTexture, components } from './map';
+import { CODE, DIRV, Dir, GMap, MapTexture, components, objMul } from './map';
 import { CollisionSet, buildCollision } from './collide';
 import { expandCells, fineLogic, SUB } from './subgrid';
 import { mergeGuns } from './weapons';
@@ -27,7 +27,7 @@ export interface Stair { id: number; f: number; to: number; x: number; y: number
 /** AC: the mystery box is a long 1x2 crate (world units); it blocks bodies, turned with its station `turn` */
 export const CRATE_W = 76, CRATE_H = 36;
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'howie';
-export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
+export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; /** AS: size multipliers, free angle (radians; overrides turn), */ sw?: number; sh?: number; ang?: number; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
@@ -89,10 +89,10 @@ export function buildLevel(map: GMap): Level {
     }
     for (const tr of parseTraps((f as any).traps)) lv.traps.push({ ...tr, f: fi });
     for (const o of f.objects) {
-      const X = (o.x + 0.5) * C, Y = (o.y + 0.5) * C;
+      const X = (o.x + 0.5) * C + (Number(o.dx) || 0), Y = (o.y + 0.5) * C + (Number(o.dy) || 0), om = objMul(o), M = Math.max(om.sw, om.sh), sm = M !== 1 ? { m: M } : {};
       if (o.t === 'pspawn') { if (!pspawn) pspawn = { f: fi, x: X, y: Y }; continue; }
       if (o.t === 'zspawn') { lv.zspawns.push({ f: fi, x: X, y: Y }); continue; }
-      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power, ...(o.turn ? { turn: o.turn & 7 } : {}) };
+      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power, ...(o.turn ? { turn: o.turn & 7 } : {}), ...(M !== 1 ? { sw: om.sw, sh: om.sh } : {}), ...(o.ang != null ? { ang: Number(o.ang) * Math.PI / 180 } : {}) };
       if (o.t === 'gun') { const w = o.weapon || ''; if (!guns[w]) continue; st.ref = w; st.cost = o.cost != null ? o.cost | 0 : guns[w].cost || 1000; st.ammo = o.ammo != null ? o.ammo | 0 : Math.ceil(st.cost / 2); }
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
@@ -102,17 +102,17 @@ export function buildLevel(map: GMap): Level {
       else if (o.t === 'howie') { st.kind = 'howie'; st.cost = o.cost != null ? o.cost | 0 : 3000; st.ref = 'howie'; }
       else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi }); continue; }
       else if (o.t === 'feel') { lv.feels.push({ id: lv.feels.length, x: X, y: Y, f: fi }); continue; }
-      else if (o.t === 'pit') { lv.pit = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
-      else if (o.t === 'side') { lv.sideSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
+      else if (o.t === 'pit') { lv.pit = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }; continue; }
+      else if (o.t === 'side') { lv.sideSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }; continue; }
       else if (o.t === 'trap') {
         const tr = parseTrap(o); if (tr) lv.traps.push({ ...tr, f: fi });
         continue;
       }
-      else if (o.t === 'pad') { allPads.push({ f: fi, x: X, y: Y, cx: o.x, cy: o.y }); continue; }
-      else if (o.t === 'tel') { if (!lv.teleStage) { lv.teleStage = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; telLinks = Array.isArray(o.pads) ? o.pads : null; } continue; }
+      else if (o.t === 'pad') { allPads.push({ f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }); continue; }
+      else if (o.t === 'tel') { if (!lv.teleStage) { lv.teleStage = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }; telLinks = Array.isArray(o.pads) ? o.pads : null; } continue; }
       else if (o.t !== 'crate') continue;
       lv.stations.push(st);
-      if (o.t === 'bench' && !lv.papSpot) lv.papSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y };
+      if (o.t === 'bench' && !lv.papSpot) lv.papSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm };
     }
   });
   mountWallBuys(lv);
@@ -161,7 +161,7 @@ export function buildLevel(map: GMap): Level {
     const col = buildCollision([fine], C / SUB)[0];
     const props = map.floors[F.idx]?.props || [];
     autoFace(props, (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); if (cx < 0 || cy < 0 || cx >= F.cols || cy >= F.rows) return true; const k = F.grid[cy * F.cols + cx]; return k === CODE.wall || k === CODE.window || k === CODE.door; });
-    col.body = col.body.concat(propPolys(props, 'body'), lv.stations.filter(s => s.kind === 'crate' && s.f === F.idx).map(s => rotatedRectPoly(s.x, s.y, CRATE_W, CRATE_H, (s.turn || 0) * Math.PI / 4)));
+    col.body = col.body.concat(propPolys(props, 'body'), lv.stations.filter(s => s.kind === 'crate' && s.f === F.idx).map(s => rotatedRectPoly(s.x, s.y, CRATE_W * (s.sw || 1), CRATE_H * (s.sh || 1), s.ang ?? (s.turn || 0) * Math.PI / 4)));
     col.bullet = col.bullet.concat(propPolys(props, 'bullet'));
     const stairsOn = (wx: number, wy: number) => {
       const cx = Math.floor(wx / C), cy = Math.floor(wy / C);

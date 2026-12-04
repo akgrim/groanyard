@@ -120,8 +120,8 @@ export class GameScene extends Phaser.Scene {
       const sz = s.kind === 'gun' || s.kind === 'howie' || s.kind === 'perk' || s.kind === 'bench' || s.kind === 'crate' ? 40 : 34;
       const perkTex: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
       const tex = s.kind === 'perk' && perkTex[s.ref] && this.textures.exists(perkTex[s.ref]) ? perkTex[s.ref] : 'station_' + s.kind;
-      const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_W + 4 : sz, s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_H + 4 : sz); // AC: the box is a long 1x2 crate
-      if (s.turn && !(s.kind === 'gun' && s.wall)) obj.setRotation(s.turn * Math.PI / 4);
+      const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize((s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_W + 4 : sz) * (s.sw || 1), (s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_H + 4 : sz) * (s.sh || 1)); // AC: the box is a long 1x2 crate; AS: sized
+      if ((s.ang != null || s.turn) && !(s.kind === 'gun' && s.wall)) obj.setRotation(s.ang ?? (s.turn || 0) * Math.PI / 4);
       if (s.kind === 'gun' && s.wall) {
         // mounted on the wall face: a chalk-outlined plaque along the wall, gun lying flat along it
         const along = s.wall === 'e' || s.wall === 'w';
@@ -1015,8 +1015,8 @@ export class GameScene extends Phaser.Scene {
       const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(32, 32);
       (im as any)._trapF = tr.f;
     }
-    for (const tp of lv.telePads) this.add.image(tp.x, tp.y, 'station_pad').setDepth(2.3).setDisplaySize(32, 32).setData('f', tp.f);
-    if (lv.teleStage) this.add.image(lv.teleStage.x, lv.teleStage.y, 'station_tel').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.teleStage.f);
+    for (const tp of lv.telePads) this.add.image(tp.x, tp.y, 'station_pad').setDepth(2.3).setDisplaySize(32 * (tp.m || 1), 32 * (tp.m || 1)).setData('f', tp.f);
+    if (lv.teleStage) this.add.image(lv.teleStage.x, lv.teleStage.y, 'station_tel').setDepth(2.3).setDisplaySize(32 * (lv.teleStage.m || 1), 32 * (lv.teleStage.m || 1)).setData('f', lv.teleStage.f);
   }
 
   drawTrapsGasTele(fx: Phaser.GameObjects.Graphics, w: any, pf: number) {
