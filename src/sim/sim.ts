@@ -46,6 +46,8 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 export interface Prompt { kind: string; ref: number; cost: number; text: string; can: boolean; hold: boolean }
 
+/** Dry-fire clicks per trigger pull before the gun goes quiet (Artur, Dec 3 9 PM). */
+export const EMPTY_CLICKS = 3;
 export class Sim {
   level: Level; world: World; nav: NavFloor[];
   private navEvery: number;
@@ -489,11 +491,13 @@ export class Sim {
         // BO-style: the last round does not auto-reload; the next pull clicks the hammer, then the reload starts
       }
       else {
-        this.ev({ type: 'empty', p: p.id, s: cw.id, x: p.x, y: p.y, f: p.f });
+        // the dry click plays at most 3 times per trigger pull (auto-fire on an empty gun would click forever)
+        if ((p.emptyN || 0) < EMPTY_CLICKS) { this.ev({ type: 'empty', p: p.id, s: cw.id, x: p.x, y: p.y, f: p.f }); p.emptyN = (p.emptyN || 0) + 1; }
         p.fireCd = cw.res > 0 ? 0.18 : 0.4; p.burstLeft = 0;
         if (cw.res > 0) p.clickReload = true;
       }
     }
+    if (!cmd.fire || cw.mag > 0) p.emptyN = 0; // trigger released (or ammo back): the clicks re-arm
     p.prevFire = cmd.fire;
     // regen
     if (w.time - p.lastHurt > D.player.regenDelay && p.hp < p.maxhp) p.hp = Math.min(p.maxhp, p.hp + D.player.regenPerSecond * DT);

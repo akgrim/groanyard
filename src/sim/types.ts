@@ -32,6 +32,8 @@ export interface Player {
   claymores: number; clayOwned: boolean;
   howie: boolean;
   /** character variant 0-3 (look + colour); unique within an online game */
+  /** dry-fire clicks played during the current trigger pull */
+  emptyN?: number;
   crew?: number;
   /** online: nobody controls this player right now (left, or absent from a saved game); stays out until taken over */
   gone?: boolean;

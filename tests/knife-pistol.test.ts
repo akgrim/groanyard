@@ -75,3 +75,19 @@ describe('H: knifing a window hits the zombies attacking it', () => {
     expect(sim.tryKnife(p, true)).toBe(false);
   });
 });
+
+describe('J: empty-mag click on auto-fire', () => {
+  it('clicks 3 times, then stays quiet until the trigger is released', () => {
+    const { sim, w, p } = setup(1);
+    w.zombies.length = 0;
+    const ws = p.weapons[p.cur]; ws.mag = 0; ws.res = 0; // nothing to reload
+    const fire = makeCmd(0, 0, 0, true, false, false, false, false, true), idle = { ...EMPTY_CMD };
+    let clicks = 0;
+    const count = () => { clicks += w.events.filter(e => e.type === 'empty').length; };
+    for (let t = 0; t < 30 * 6; t++) { sim.step([fire]); count(); }
+    expect(clicks).toBe(3);
+    sim.step([idle]); count();
+    for (let t = 0; t < 30 * 4; t++) { sim.step([fire]); count(); }
+    expect(clicks).toBe(6);
+  });
+});
