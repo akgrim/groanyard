@@ -51,3 +51,27 @@ describe('E: starting pistol pierces every zombie in line', () => {
     expect(sim.wdef({ id: 'm1911', up: false } as any).pierce).toBeGreaterThanOrEqual(99);
   });
 });
+
+describe('H: knifing a window hits the zombies attacking it', () => {
+  it('damage passes through the boards to every zombie tearing at that window', () => {
+    const { sim, w, p } = setup(3);
+    const win = sim.level.windows[0];
+    const zs = lineUp(sim, 3, 1000);
+    // two zombies tearing at window 0, one elsewhere outside
+    zs[0].x = win.outX; zs[0].y = win.outY; zs[0].f = win.f; zs[0].state = 'tear' as any; zs[0].win = win.id;
+    zs[1].x = win.outX + 6; zs[1].y = win.outY + 6; zs[1].f = win.f; zs[1].state = 'tear' as any; zs[1].win = win.id;
+    zs[2].x = win.outX + 400; zs[2].y = win.outY; zs[2].f = win.f; zs[2].state = 'out' as any; zs[2].win = -1;
+    p.f = win.f; p.x = win.inX; p.y = win.inY; p.ang = Math.atan2(win.cy - p.y, win.cx - p.x); p.fireCd = 0; p.reloadT = 0;
+    expect(sim.tryKnife(p, true)).toBe(true);
+    expect(zs[0].hp).toBe(1000 - knifeDamage(1000, 3));
+    expect(zs[1].hp).toBe(1000 - knifeDamage(1000, 3));
+    expect(zs[2].hp).toBe(1000);
+  });
+  it('no attackers at the window: the knife swings at air', () => {
+    const { sim, p } = setup(3);
+    const win = sim.level.windows[0];
+    lineUp(sim, 1, 1000, 0, 2000);
+    p.f = win.f; p.x = win.inX; p.y = win.inY; p.ang = Math.atan2(win.cy - p.y, win.cx - p.x); p.fireCd = 0;
+    expect(sim.tryKnife(p, true)).toBe(false);
+  });
+});

@@ -507,6 +507,28 @@ export class Sim {
     // pick up drops
     for (let i = w.drops.length - 1; i >= 0; i--) { const dr = w.drops[i]; if (dr.f === p.f && Math.hypot(dr.x - p.x, dr.y - p.y) < 30) { w.drops.splice(i, 1); this.applyPower(p, dr.type, dr.x, dr.y); } }
   }
+  /** Knifing a window: the hit goes through the boards to every zombie tearing at that window. */
+  knifeWindow(p: Player, range: number, howieDmg: number, cd: number): boolean {
+    const w = this.world, lv = this.level;
+    let best: typeof lv.windows[0] | null = null, bd = 1e9;
+    for (const win of lv.windows) {
+      if (win.f !== p.f) continue;
+      const dx = win.cx - p.x, dy = win.cy - p.y, d = Math.hypot(dx, dy);
+      if (d > range + C * 0.8) continue;
+      if (d > 12 && (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / d < 0.2) continue; // roughly facing it
+      if (d < bd) { bd = d; best = win; }
+    }
+    if (!best) return false;
+    const attackers = w.zombies.filter(z => z.win === best!.id && z.hp > 0 && z.f === best!.f && (z.state === 'tear' || Math.hypot(z.x - best!.cx, z.y - best!.cy) < C * 1.3));
+    if (!attackers.length) return false;
+    p.fireCd = cd; p.firedT = 0.12;
+    for (const z of attackers) {
+      const nx = z.x - p.x, ny = z.y - p.y, L = Math.hypot(nx, ny) || 1;
+      this.damageZombie(z, Math.max(howieDmg, knifeDamage(z.maxhp, w.round)), p.id, nx / L, ny / L, 'knife');
+    }
+    this.ev({ type: 'knife', x: best.cx, y: best.cy, f: p.f, p: p.id, s: howieDmg ? 'howie' : 'knife' });
+    return true;
+  }
   tryKnife(p: Player, lunge = false): boolean {
     const w = this.world;
     const howie = !!p.howie;
@@ -525,6 +547,8 @@ export class Sim {
       const score = d - (lunge ? dot * 8 : 0);
       if (!best || score < bd || (lunge && dot > bestDot && score <= bd + 8)) { bd = score; best = z; bestDot = dot; }
     }
+    // only a deliberate knife (knife button, tap-swipe lunge) hits through a window; firing at the window still shoots
+    if (!best && lunge && this.knifeWindow(p, range, howie ? dmg : 0, cd)) return true;
     if (!best) {
       if (lunge) {
         // swing at air in the aim direction so the gesture still feels like a lunge
