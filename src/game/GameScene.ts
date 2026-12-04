@@ -918,7 +918,14 @@ export class GameScene extends Phaser.Scene {
       if (n.lure) fx.lineStyle(1.5, 0xffe27a, 0.5 * clap).strokeCircle(n.x, n.y, 12 + clap * 10);
       continue;
     }
-    for (const n of w.nades) if (n.f === pf && n.kind !== 'chimp') {
+    for (const n of w.nades) if (n.f === pf && n.kind === 'bolt') {
+      // AP: stuck crossbow bolt, blinking; a PaP bolt pulses a lure ring like the chimp
+      const blink = Math.floor(w.time * (n.fuse < 1 ? 16 : 6)) % 2 === 0;
+      fx.fillStyle(0x3a2a1a, 1).fillRect(n.x - 5, n.y - 1, 10, 2);
+      fx.fillStyle(blink ? 0xff3030 : 0x801010, 1).fillCircle(n.x, n.y, 2.5);
+      if (n.lure) fx.lineStyle(1.5, 0x7ad0ff, 0.5).strokeCircle(n.x, n.y, 10 + Math.abs(Math.sin(w.time * 10)) * 10);
+    }
+    for (const n of w.nades) if (n.f === pf && n.kind !== 'chimp' && n.kind !== 'bolt') {
       const col = 0xff6a3d;
       fx.fillStyle(col, 1).fillCircle(n.x, n.y, 5);
       fx.lineStyle(1, 0x222222, 0.8).strokeCircle(n.x, n.y, 5);

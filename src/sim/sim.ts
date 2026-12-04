@@ -22,7 +22,7 @@ import { TRAP_COST, TRAP_PLAYER_DPS, TRAP_SHOCK_T, TRAP_SHOCK_SLOW, inTrap, fres
 import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
-import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale , CHIMP } from './nades';
+import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale , CHIMP, BOLT } from './nades';
 import { headChance, rollHeadshot } from './headshot';
 import { KNIFE, HOWIE, knifeDamage } from './knife';
 import { bo1RoundCount, bo1SpawnDelay, bo1SpawnHealth, bo1BoardEarnMax, bo1BoardPays, bo1PenaltyLoss, PENALTY_DOWNED, PENALTY_NO_REVIVE, PENALTY_DIED, BLEEDOUT_SECONDS, RESPAWN_MIN_POINTS, RESPAWN_MIN_FROM_ROUND } from './bo1';
@@ -606,7 +606,7 @@ export class Sim {
     const mx = p.x + Math.cos(p.ang) * (p.r + 8), my = p.y + Math.sin(p.ang) * (p.r + 8);
     for (let k = 0; k < n; k++) {
       const a = p.ang + randRange(w, -d.spread, d.spread);
-      const b: Bullet = { id: w.nextId++, owner: p.id, x: p.x + Math.cos(p.ang) * 6, y: p.y + Math.sin(p.ang) * 6, f: p.f, vx: Math.cos(a) * d.speed, vy: Math.sin(a) * d.speed, dmg: d.dmg, pierce: d.pierce, splash: d.splash || 0, life: d.life || 0.8, hits: [], up: ws.up };
+      const b: Bullet = { id: w.nextId++, owner: p.id, x: p.x + Math.cos(p.ang) * 6, y: p.y + Math.sin(p.ang) * 6, f: p.f, vx: Math.cos(a) * d.speed, vy: Math.sin(a) * d.speed, dmg: d.dmg, pierce: d.pierce, splash: d.splash || 0, life: d.life || 0.8, hits: [], up: ws.up, bolt: ws.id === 'crossbow' || undefined };
       w.bullets.push(b);
     }
     this.ev({ type: 'shot', x: mx, y: my, f: p.f, a: p.ang, s: ws.id, p: p.id });
@@ -1166,12 +1166,13 @@ export class Sim {
         const layer = lv.collision && lv.collision[b.f];
         const prevX = b.x - b.vx * sdt, prevY = b.y - b.vy * sdt;
         const hit = layer && layer.bullet.length ? rayHit(prevX, prevY, b.x, b.y, layer.bullet, w.doorsOpen) : (this.bulletStop(F, cellOf(F, b.x, b.y)) ? { x: prevX, y: prevY, t: 0 } : null);
-        if (hit) { if (b.splash) this.explode(b, hit.x, hit.y); this.ev({ type: 'impact', x: hit.x, y: hit.y, f: b.f }); dead = true; break; }
+        if (hit) { if (b.bolt) this.plantBolt(b, hit.x, hit.y, -1); if (b.splash) this.explode(b, hit.x, hit.y); this.ev({ type: 'impact', x: hit.x, y: hit.y, f: b.f }); dead = true; break; }
         for (const z of w.zombies) {
           if (z.f !== b.f || z.hp <= 0 || b.hits.includes(z.id)) continue;
           const dx = z.x - b.x, dy = z.y - b.y;
           if (dx * dx + dy * dy > (z.r + 3) * (z.r + 3)) continue;
           b.hits.push(z.id);
+          if (b.bolt && b.hits.length === 1) this.plantBolt(b, z.x, z.y, z.id);
           if (b.splash) { this.explode(b, b.x, b.y); dead = true; break; }
           const pl = w.players.find(q => q.id === b.owner);
           const def = pl ? this.wdef(pl.weapons[pl.cur]) : null;
@@ -1583,6 +1584,12 @@ export class Sim {
     const t = Math.min(0.9, 0.35 + 0.5 * power);
     return { x: p.x + Math.cos(p.ang) * spd * t, y: p.y + Math.sin(p.ang) * spd * t, f: p.f };
   }
+  /** AP: a crossbow bolt sticks where it hits (a zombie or the wall); PaP bolts lure like a chimp */
+  plantBolt(b: Bullet, x: number, y: number, zid: number) {
+    const w = this.world;
+    w.nades.push({ id: w.nextId++, x, y, z: 10, f: b.f, vx: 0, vy: 0, vz: 0, fuse: b.up ? BOLT.upFuse : BOLT.fuse, owner: b.owner, rest: true, kind: 'bolt', stuck: zid, lure: b.up || undefined } as Nade);
+    if (b.up) w.navDirty = true;
+  }
   updateNades() {
     const w = this.world, lv = this.level;
     for (let i = w.nades.length - 1; i >= 0; i--) {
@@ -1634,7 +1641,8 @@ export class Sim {
       if (n.kind === 'chimp' && n.rest && !n.lure) { n.lure = true; n.fuse = CHIMP.fuse; w.navDirty = true; this.ev({ type: 'nade', s: 'chimp', x: n.x, y: n.y, f: n.f, p: n.owner }); }
       if (n.fuse <= 0) {
         if (n.lure) w.navDirty = true;
-        this.detonateNade(n.x, n.y, n.f, n.owner, n.kind);
+        if (n.kind === 'bolt') { const up = !!n.lure; this.ev({ type: 'nade', s: 'explode', x: n.x, y: n.y, f: n.f, p: n.owner }); this.explodeAt(n.f, n.x, n.y, up ? BOLT.upSplash : BOLT.splash, up ? BOLT.upDamage : BOLT.damage, n.owner, true, false); }
+        else this.detonateNade(n.x, n.y, n.f, n.owner, n.kind);
         w.nades.splice(i, 1);
       }
     }

@@ -72,3 +72,7 @@ export const CLAY = {
  *  NADE (it takes priority over grenades while you hold any). It lands, clangs its cymbals for `fuse` s while every
  *  zombie on its floor walks to it instead of the players, then blows up big. */
 export const CHIMP = { id: 'chimp', name: "Clangin' Chimp", per: 3, fuse: 8, splash: 170, damage: 1e7 };
+
+/** AP: BO1-style explosive crossbow bolt: it sticks in what it hits and blows after `fuse` s. Pack-a-Punched
+ *  ("Mk II") bolts also act like a chimp: every zombie on that floor goes to the bolt until it blows. */
+export const BOLT = { fuse: 2, upFuse: 4, splash: 90, upSplash: 130, damage: 500, upDamage: 1500 };

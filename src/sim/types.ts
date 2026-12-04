@@ -53,12 +53,12 @@ export interface Zombie {
 export interface Nade {
   id: number; owner: number; x: number; y: number; z: number; f: number;
   vx: number; vy: number; vz: number; fuse: number; rest: boolean;
-  kind: 'sticky' | 'chimp'; stuck: number; /** AO: a landed chimp clanging (zombies go to it) */ lure?: boolean;
+  kind: 'sticky' | 'chimp' | 'bolt'; stuck: number; /** AO: a landed chimp clanging (zombies go to it) */ lure?: boolean;
 }
 export interface Mine {
   id: number; owner: number; x: number; y: number; f: number; ang: number; t: number; beep: boolean;
 }
-export interface Bullet { id: number; owner: number; x: number; y: number; f: number; vx: number; vy: number; dmg: number; pierce: number; splash: number; life: number; hits: number[]; up: boolean }
+export interface Bullet { id: number; owner: number; x: number; y: number; f: number; vx: number; vy: number; dmg: number; pierce: number; splash: number; life: number; hits: number[]; up: boolean; /** AP: crossbow bolt (sticks, then explodes) */ bolt?: boolean }
 export interface Drop { id: number; type: string; x: number; y: number; f: number; t: number }
 export interface SimEvent { type: string; x?: number; y?: number; f?: number; a?: number; b?: number; s?: string; p?: number }
 
