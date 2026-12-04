@@ -404,3 +404,5 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 @media (orientation: landscape) and (max-height: 500px) { #h-goal { font-size: 11px; padding: 2px 10px; } #h-goal #h-goal-next { font-size: 10px; } }
 /* character colour around the HUD portrait (Dec 3, Artur) */
 #h-bar .hb-who #h-portrait { box-shadow: 0 0 0 2px var(--crew, #556); border-radius: 4px; }
+
+#m-continue small { display: block; font-size: 11px; letter-spacing: 0; text-transform: none; opacity: 0.75; margin-top: 2px; }

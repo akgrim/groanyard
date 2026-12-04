@@ -1,8 +1,9 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
+import { restoreSim } from '../sim/saveState';
 import { pickCrew, CREW_COLORS, CREW_CSS } from './portrait';
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, World, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
@@ -31,7 +32,7 @@ interface Flash { x: number; y: number; f: number; r: number; power: number; lif
 export type ZoomMode = 'in' | 'normal' | 'out';
 /** Online play: the host runs the real sim; clients mirror it (see src/net). */
 export interface NetInit { role: 'host' | 'client'; host?: NetHost; client?: NetClient; n: number; me: number; names: string[]; code: string; crews?: number[] }
-export interface GameInit { /** the title-screen interrogation room: no zombies, no HUD */ menu?: boolean; /** solo character (random when missing) */ crew?: number; net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
+export interface GameInit { /** the title-screen interrogation room: no zombies, no HUD */ menu?: boolean; /** solo character (random when missing) */ crew?: number; /** Save and Quit: continue this world */ resume?: World; net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -84,14 +85,14 @@ export class GameScene extends Phaser.Scene {
     (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.mateTags = []; this.mateArrows = []; this.arrows = []; this.powerArrows = []; this.dropArrowImgs = new Map();
     this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
     this.menu = !!d.menu; this.menuS = newMenuState(); this.menuTxt = null;
-    this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
+    this.sim = d.resume ? restoreSim(d.level, d.resume) : Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
     // title-room lockers: the Wunderwaffle joins the box for this one game (the host rolls the box online)
-    if (!d.menu && (!this.net || this.net.role === 'host')) {
+    if (!d.menu && !d.resume && (!this.net || this.net.role === 'host')) {
       try { if (localStorage.getItem('gy_waffe') === '1') { this.sim.world.waffe = true; localStorage.removeItem('gy_waffe'); } } catch { /* private mode */ }
     }
     if (this.net) this.net.names.forEach((nm, i) => { const pl = this.sim.world.players[i]; if (pl) pl.name = nm; });
     // characters: online the host hands out distinct ones; solo picks one at random
-    this.sim.world.players.forEach((pl, i) => { pl.crew = this.net?.crews?.[i] ?? (i === 0 && d.crew != null ? d.crew : i === 0 ? pickCrew([]) : i % 4); });
+    this.sim.world.players.forEach((pl, i) => { pl.crew = this.net?.crews?.[i] ?? pl.crew ?? (i === 0 && d.crew != null ? d.crew : i === 0 ? pickCrew([]) : i % 4); });
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
     this.zoomMode = d.settings.zoom || 'in';

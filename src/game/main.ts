@@ -16,6 +16,9 @@ import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 import { initUpdater, atMenu } from './updater';
 import { showSplash } from './splash';
+import { putSave, getSave, clearSave, describeSave, SavedGame } from './suspend';
+import { snapshotWorld } from '../sim/saveState';
+import type { World } from '../sim/types';
 import { APP_VERSION, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY } from './legal';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -56,7 +59,34 @@ async function startMenuRoom() {
     game.scene.start('game', init);
   } catch (e) { (window as any).__gyReportError?.(e, 'frame'); }
 }
+// ---------- Save and Quit (solo) ----------
+function mapNameOf(s: SavedGame) { return s.map?.name || BUILTIN_MAPS.find(m => m.id === s.mapId)?.make().name || s.mapId; }
+function syncContinue() {
+  const b = document.getElementById('m-continue'); if (!b) return;
+  const s = getSave('solo');
+  b.classList.toggle('hidden', !s);
+  if (s) b.innerHTML = `Continue<small>${describeSave(s, mapNameOf(s))}</small>`;
+}
+function saveAndQuit() {
+  const sc = game.scene.getScene('game') as GameScene | null;
+  if (!sc || sc.menu || sc.over || !lastStart) return;
+  if (onlineGame) { hostSaveAndQuit(); return; }
+  const w = snapshotWorld(sc.sim);
+  const builtin = BUILTIN_MAPS.some(m => m.id === lastStart!.mapId);
+  const ok = putSave({ format: 1, kind: 'solo', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, map: builtin ? undefined : lastStart.map, seed: w.seed, round: w.round, world: w });
+  AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title');
+  if (!ok) { $('t-err').textContent = 'Could not save on this device (storage full or private mode).'; }
+}
+function continueSolo() {
+  const s = getSave('solo'); if (!s) return;
+  const m = s.map || BUILTIN_MAPS.find(x => x.id === s.mapId)?.make();
+  if (!m) { clearSave('solo'); syncContinue(); return fail('That saved map is no longer in the game.'); }
+  clearSave('solo'); // a save is used up when you continue it
+  start(m, s.mapId, s.seed, false, undefined, s.world);
+}
+let hostSaveAndQuit = () => {};
 function updateTitle() {
+  syncContinue();
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
   $('t-sound').textContent = 'Sound: ' + (save.muted ? 'off' : 'on');
   $('t-quality').textContent = 'Lighting: ' + save.quality;
@@ -136,7 +166,7 @@ function ready() {
   (window as any).__gyStart = (id: string, seed?: number) => { const m = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0]; return start(m.make(), m.id, seed); };
 }
 
-async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit) {
+async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit, resume?: World) {
   menuToken++; // a pending title room must not replace this game
   AU.initAudio(); AU.setMuted(save.muted);
   $('t-err').classList.add('hidden');
@@ -148,8 +178,9 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
   onlineGame = !!net; gameStartAt = Date.now(); gamePlayers = net ? net.n : 1;
   $('o-again').classList.toggle('hidden', onlineGame);
+  $('p-savequit').classList.toggle('hidden', fromEditor || (!!net && net.role !== 'host'));
   const pr = $('p-room'); pr.classList.toggle('hidden', !net); pr.textContent = net ? `ROOM ${net.code} · online games keep running while paused` : '';
-  const init: GameInit = { net, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
+  const init: GameInit = { net, resume, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
   AU.stopEggSong();
   show(null);
   if (game.scene.isActive('game')) game.scene.stop('game');
@@ -198,6 +229,9 @@ $('t-file').addEventListener('change', async e => {
 $('h-pause').onclick = () => { const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over) sc.setPaused(true); };
 $('h-wimg').addEventListener('pointerdown', e => { e.stopPropagation(); const sc = game.scene.getScene('game') as GameScene; if (sc && !sc.over && !sc.menu && (sc as any).input2) (sc as any).input2.latch.swap = true; });
 $('p-resume').onclick = () => { const sc = game.scene.getScene('game') as GameScene; show(null); sc.setPaused(false); };
+$('p-savequit').onclick = saveAndQuit;
+$('m-continue').onclick = continueSolo;
+(window as any).__gySave = { saveAndQuit, continueSolo, getSave, clearSave };
 $('p-quit').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
 $('o-title').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };

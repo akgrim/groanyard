@@ -119,4 +119,23 @@ await run('pad', 1280, 720, async page => {
   });
   for (const [k, v] of Object.entries(lat)) ok(v, 'pad: button ' + k);
 });
+await run('savequit', 390, 844, async page => {
+  await page.evaluate(() => window.__gySave.clearSave('solo'));
+  await startGame(page); await sleep(9000);
+  const before = await page.evaluate(() => { const s = window.__gy.scene, w = s.sim.world, p = w.players[0]; return { tick: w.tick, round: w.round, pts: p.points, x: Math.round(p.x), z: w.zombies.length, crew: p.crew, boards: w.boards.join() }; });
+  await page.evaluate(() => { window.__gy.scene.setPaused(true); }); await sleep(300);
+  await page.screenshot({ path: 'qa/save-quit-pause.png' });
+  await page.click('#p-savequit'); await sleep(1200);
+  const saved = await page.evaluate(() => { const s = window.__gySave.getSave('solo'), w = s.world, p = w.players[0]; return { tick: w.tick, round: w.round, pts: p.points, crew: p.crew, z: w.zombies.length }; });
+  ok(saved.tick >= before.tick && saved.round === before.round && saved.crew === before.crew, 'save holds the full world: ' + JSON.stringify(saved));
+  const t = await page.evaluate(() => ({ title: !document.getElementById('scr-title').classList.contains('hidden'), cont: document.getElementById('m-continue').innerText, hidden: document.getElementById('m-continue').classList.contains('hidden') }));
+  ok(t.title && !t.hidden, 'Save and Quit returns to the title with a Continue button: ' + JSON.stringify(t.cont));
+  await page.screenshot({ path: 'qa/save-quit-continue.png' });
+  await page.reload(); await page.waitForFunction('window.__gyReady === true'); await sleep(800);
+  ok(await page.evaluate(() => !document.getElementById('m-continue').classList.contains('hidden')), 'save survives a reload');
+  await page.click('#m-continue'); await page.waitForFunction(() => window.__gy.scene && window.__gy.scene.sim && !window.__gy.scene.menu); await sleep(100);
+  const after = await page.evaluate(() => { const s = window.__gy.scene, w = s.sim.world, p = w.players[0]; return { tick: w.tick, round: w.round, pts: p.points, x: Math.round(p.x), z: w.zombies.length, crew: p.crew, boards: w.boards.join() }; });
+  ok(after.round === saved.round && after.pts >= saved.pts && after.crew === saved.crew && after.tick >= saved.tick && after.tick < saved.tick + 60, 'resumed where it was saved (round, points, character, clock): ' + JSON.stringify({ saved, after }));
+  ok(await page.evaluate(() => document.getElementById('m-continue').classList.contains('hidden') || !window.__gySave.getSave('solo')), 'save is used up after continuing');
+});
 await browser.close(); console.log(fails.length ? 'PHONE SHOTS: FAIL' : 'PHONE SHOTS: ALL PASS'); process.exit(fails.length ? 1 : 0);
