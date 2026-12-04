@@ -1,5 +1,6 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
+import { pickCrew, CREW_COLORS, CREW_CSS } from './portrait';
 import Phaser from 'phaser';
 import { CELL as C, DT, Sim, Level, Zombie, Player, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS } from '../sim';
 import { art, spriteScale } from './assets';
@@ -29,8 +30,8 @@ interface Ring { x: number; y: number; f: number; r0: number; r1: number; life: 
 interface Flash { x: number; y: number; f: number; r: number; power: number; life: number; max: number }
 export type ZoomMode = 'in' | 'normal' | 'out';
 /** Online play: the host runs the real sim; clients mirror it (see src/net). */
-export interface NetInit { role: 'host' | 'client'; host?: NetHost; client?: NetClient; n: number; me: number; names: string[]; code: string }
-export interface GameInit { /** the title-screen interrogation room: no zombies, no HUD */ menu?: boolean; net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
+export interface NetInit { role: 'host' | 'client'; host?: NetHost; client?: NetClient; n: number; me: number; names: string[]; code: string; crews?: number[] }
+export interface GameInit { /** the title-screen interrogation room: no zombies, no HUD */ menu?: boolean; /** solo character (random when missing) */ crew?: number; net?: NetInit; level: Level; floors: HTMLCanvasElement[]; seed: number; mapId: string; settings: { quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore?: boolean; zoom?: ZoomMode } }
 
 export class GameScene extends Phaser.Scene {
   sim!: Sim; level!: Level; input2!: Input; hud!: Hud; init0!: GameInit;
@@ -68,6 +69,7 @@ export class GameScene extends Phaser.Scene {
   powerArrows: { x: number; y: number; type: string }[] = [];
   dropArrowImgs = new Map<number, Phaser.GameObjects.Image>();
   me = 0; net: NetInit | null = null; nameTags: Phaser.GameObjects.Text[] = [];
+  mateTags: Phaser.GameObjects.Text[] = []; mateArrows: { x: number; y: number; crew: number; name: string }[] = [];
   menu = false; menuS: MenuState = newMenuState(); menuTxt: Phaser.GameObjects.Text | null = null; menuNote = ''; menuNoteT = 0; strainT = 0;
   /** The player the camera follows: you, or a teammate while you are out. */
   get viewP(): Player { const w = this.sim.world, p = w.players[this.me]; if (!p.out) return p; return w.players.find(o => !o.out) || p; }
@@ -79,7 +81,7 @@ export class GameScene extends Phaser.Scene {
     const d = this.init0;
     // Phaser reuses this scene object between games: forget every game object from the last run
     // (they were destroyed at shutdown; touching one throws and leaves a half-built, HUD-less scene).
-    (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.arrows = []; this.powerArrows = []; this.dropArrowImgs = new Map();
+    (this as any).lightImg = undefined; this.stationObjs = []; this.wallPlaques = []; this.doorObjs = []; this.propImgs = []; this.eggImgs = []; this.feelImgs = []; this.pSprites = []; this.heldGuns = []; this.nameTags = []; this.mateTags = []; this.mateArrows = []; this.arrows = []; this.powerArrows = []; this.dropArrowImgs = new Map();
     this.level = d.level; this.net = d.net || null; this.me = this.net ? this.net.me : 0;
     this.menu = !!d.menu; this.menuS = newMenuState(); this.menuTxt = null;
     this.sim = Sim.create(d.level, d.seed, this.net ? this.net.n : 1);
@@ -88,6 +90,8 @@ export class GameScene extends Phaser.Scene {
       try { if (localStorage.getItem('gy_waffe') === '1') { this.sim.world.waffe = true; localStorage.removeItem('gy_waffe'); } } catch { /* private mode */ }
     }
     if (this.net) this.net.names.forEach((nm, i) => { const pl = this.sim.world.players[i]; if (pl) pl.name = nm; });
+    // characters: online the host hands out distinct ones; solo picks one at random
+    this.sim.world.players.forEach((pl, i) => { pl.crew = this.net?.crews?.[i] ?? (i === 0 && d.crew != null ? d.crew : i === 0 ? pickCrew([]) : i % 4); });
     this.lighting.scale = d.settings.quality === 'high' ? 0.5 : 0.33;
     this.gore = d.settings.gore !== false;
     this.zoomMode = d.settings.zoom || 'in';
@@ -254,6 +258,7 @@ export class GameScene extends Phaser.Scene {
   update0(_t: number, deltaMs: number) {
     const P = this.perf; P.frames.push(deltaMs); if (P.frames.length > 900) P.frames.shift();
     this.fps = this.fps * 0.95 + (1000 / Math.max(1, deltaMs)) * 0.05;
+    this.input2.pollPadPause();
     if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over && !this.menu) this.setPaused(!this.paused); }
     // online games never pause the world: the pause menu just covers your screen
     if ((!this.paused || this.net) && !this.over) {
@@ -742,8 +747,9 @@ export class GameScene extends Phaser.Scene {
     w.players.forEach((pl, i) => {
       const sp = this.pSprites[i], q = this.lerpPos(-1 - pl.id, pl.x, pl.y);
       sp.setVisible(pl.f === pf && !pl.out).setPosition(q.x, q.y).setRotation(pl.ang).setScale(spriteScale('player'));
-      const tag = this.nameTags[i];
-      if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText((isTalking(pl.name) ? '🔊 ' : '') + (pl.downed ? `${pl.name} · DOWN` : pl.name)).setColor(pl.downed ? '#ff8080' : '#bff5c8');
+      const tag = this.nameTags[i], crew = (pl.crew ?? i) % 4;
+      if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText((isTalking(pl.name) ? '🔊 ' : '') + (pl.downed ? `${pl.name} · DOWN` : pl.name)).setColor(pl.downed ? '#ff8080' : CREW_CSS[crew]);
+      if (!this.menu && pl.f === pf && !pl.out) { g.lineStyle(2.5, CREW_COLORS[crew], pl.downed ? 0.5 : 0.85).strokeEllipse(q.x, q.y + 3, 30, 22); }
       sp.setAlpha(pl.downed ? 0.45 : pl.inv > 0 && Math.floor(w.time * 10) % 2 === 0 ? 0.5 : 1);
       this.animate(sp, 'player', pl.downed ? 'down' : pl.firedT > 0 ? 'shoot' : pl.reloadT > 0 ? 'reload' : pl.moving ? 'walk' : 'idle', null);
       const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
@@ -1071,6 +1077,29 @@ export class GameScene extends Phaser.Scene {
       g.fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); g.strokeTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
       this.arrows.push({ x: ax, y: ay, a: ang, alpha });
     }
+    // teammate arrows (online): each in that player's colour, with their name, pinned to the screen edge
+    this.mateArrows = [];
+    let mi = 0;
+    w.players.forEach((pl, i) => {
+      if (i === this.me || pl.out || !this.net) return;
+      const sameF = pl.f === pf, onScreen = sameF && pl.x >= v.x && pl.x <= v.right && pl.y >= v.y && pl.y <= v.bottom;
+      if (onScreen) return;
+      const crew = (pl.crew ?? i) % 4, col = CREW_COLORS[crew];
+      const ang = Math.atan2(pl.y - cy, pl.x - cx), c = Math.cos(ang), s = Math.sin(ang), mm = 46 / z;
+      const k = Math.min(Math.abs(c) > 1e-6 ? (v.width / 2 - mm) / Math.abs(c) : 1e9, Math.abs(s) > 1e-6 ? (v.height / 2 - mm) / Math.abs(s) : 1e9);
+      const ax = cx + c * k, ay = cy + s * k, size = 12 / z, a = pl.downed ? 0.6 + 0.4 * Math.sin(w.time * 8) : 0.95;
+      g.fillStyle(col, a); g.lineStyle(2 / z, 0x000000, 0.9);
+      const p1 = { x: ax + c * size * 1.7, y: ay + s * size * 1.7 }, p2 = { x: ax - s * size * 0.9, y: ay + c * size * 0.9 }, p3 = { x: ax + s * size * 0.9, y: ay - c * size * 0.9 };
+      g.fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y); g.strokeTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+      g.fillStyle(0x0a0d0b, 0.85).fillCircle(ax, ay, size); g.lineStyle(2.5 / z, col, a).strokeCircle(ax, ay, size);
+      let t = this.mateTags[mi];
+      if (!t) { t = this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '11px', color: '#fff', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 0.5).setDepth(9.6).setResolution(2); this.mateTags[mi] = t; }
+      const label = (pl.name || 'P' + (i + 1)).slice(0, 10) + (pl.downed ? ' DOWN' : '') + (sameF ? '' : pl.f > pf ? ' ↑' : ' ↓');
+      t.setVisible(true).setText(label).setColor(pl.downed ? '#ff8080' : CREW_CSS[crew]).setScale(1 / z).setPosition(ax - c * size * 2.6, ay - s * size * 2.6);
+      this.mateArrows.push({ x: ax, y: ay, crew, name: pl.name });
+      mi++;
+    });
+    for (let j = mi; j < this.mateTags.length; j++) this.mateTags[j].setVisible(false);
     // power-up arrows: green-gold, with the token's mini icon; separate from (and not counted in) the 4 zombie arrows
     this.powerArrows = [];
     const used = new Set<number>();

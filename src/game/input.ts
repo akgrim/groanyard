@@ -30,6 +30,16 @@ export class Input {
   /** Counters for tests and the debug overlay. */
   stats = { downs: 0, ups: 0, cancels: 0, lost: 0, resets: 0, knives: 0 };
 
+  private pausePrev = false;
+  /** Start/Back on any pad toggles pause even while the game is paused (no Cmds are read then). */
+  pollPadPause() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let on = false;
+    for (const gp of pads) if (gp && gp.connected && ((gp.buttons[9] && gp.buttons[9].pressed) || (gp.buttons[8] && gp.buttons[8].pressed))) on = true;
+    if (on && !this.pausePrev) this.pauseRequested = true;
+    this.pausePrev = on;
+    for (const gp of pads) if (gp && gp.connected) { this.padPrev[8] = !!gp.buttons[8]?.pressed; this.padPrev[9] = !!gp.buttons[9]?.pressed; }
+  }
   constructor(private canvasHost: HTMLElement, private touchLayer: HTMLElement) {
     const sig = { signal: this.ac.signal };
     const opt = { signal: this.ac.signal, passive: false } as AddEventListenerOptions;
@@ -211,13 +221,17 @@ export class Input {
       if (lx || ly || rx || ry || gp.buttons.some(b => b.pressed)) { this.usingPad = true; }
       if (lx || ly) { [mx, my] = shapeStick(lx, ly); }
       if (Math.hypot(rx, ry) > 0.3) { aim = Math.atan2(ry, rx); aimed = true; assisted = true; padAiming = true; }
-      if (btn(7) || btn(5)) fire = true;
+      // standard mapping (Dec 3, Artur): RT fire, A use (hold to rebuild), X reload, Y switch weapon, RB grenade,
+      // LB or D-pad down EXP, B or right-stick click knife, left-stick click sprint, Start/Back pause
+      if (btn(7)) fire = true;
       if (btn(0)) use = true;
       if (pressed(0)) this.latch.use = true;
       if (pressed(2)) this.latch.reload = true;
       if (pressed(3)) this.latch.swap = true;
+      if (pressed(5)) this.latch.nade = true;
+      if (pressed(4) || pressed(13)) this.latch.clay = true;
+      if (pressed(1) || pressed(11)) this.latch.knife = true;
       if (pressed(10)) this.sprintOn = !this.sprintOn; // left stick click
-      if (pressed(9)) this.pauseRequested = true;
       this.padPrev = gp.buttons.map(b => b.pressed);
       break;
     }

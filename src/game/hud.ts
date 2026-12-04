@@ -2,7 +2,8 @@
 import { Sim, Prompt, POWERS, PERKS, WEAPONS, upgradedDef } from '../sim';
 import { Input } from './input';
 import { isTalking, talkVersion } from './voiceUI';
-import { drawPortrait, crewFor } from './portrait';
+import { drawPortrait, crewFor, CREW_CSS } from './portrait';
+import { goalText } from './goal';
 import { drawPowerIcon } from './powerIcons';
 const iconUrls: Record<string, string> = {};
 const puIcon = (id: string) => { if (!iconUrls[id]) { const c = document.createElement('canvas'); c.width = c.height = 48; drawPowerIcon(c.getContext('2d')!, id, 48, false); iconUrls[id] = c.toDataURL(); } return `<img class="pu-ic" src="${iconUrls[id]}" alt="">`; };
@@ -119,15 +120,32 @@ export class Hud {
     const el = document.getElementById('h-team'); if (!el) return;
     const ps = sim.world.players;
     if (!room) { if (this.teamKey) { el.innerHTML = ''; this.teamKey = ''; } el.classList.add('hidden'); return; }
-    const key = room + talkVersion + ps.map(p => `${p.name}${p.points}${p.downed ? 1 : 0}${p.out ? 1 : 0}`).join();
+    const key = room + talkVersion + ps.map(p => `${p.name}${p.points}${p.downed ? 1 : 0}${p.out ? 1 : 0}${p.crew}`).join();
     if (key === this.teamKey) return;
     this.teamKey = key; el.classList.remove('hidden');
     const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as any)[c]);
-    el.innerHTML = `<div class="tm-room">ROOM ${esc(room)}</div>` + ps.map((p, i) => `<div class="tm-p${i === me ? ' me' : ''}${p.downed ? ' down' : ''}${p.out ? ' out' : ''}"><span>${isTalking(p.name || '') ? '<i class="talk">🔊</i>' : ''}${esc(p.name || 'P' + (i + 1))}</span><b>${p.out ? 'OUT' : p.downed ? 'DOWN' : p.points}</b></div>`).join('');
+    el.innerHTML = `<div class="tm-room">ROOM ${esc(room)}</div>` + ps.map((p, i) => `<div class="tm-p${i === me ? ' me' : ''}${p.downed ? ' down' : ''}${p.out ? ' out' : ''}" style="border-left-color:${CREW_CSS[(p.crew ?? i) % 4]}"><span>${isTalking(p.name || '') ? '<i class="talk">🔊</i>' : ''}${esc(p.name || 'P' + (i + 1))}</span><b>${p.out ? 'OUT' : p.downed ? 'DOWN' : p.points}</b></div>`).join('');
+  }
+  private goalTop = -1; private goalTick = 0;
+  /** Round goal / next objective under the top bar, always visible during a game. */
+  goal(sim: Sim, me: number) {
+    const g = goalText(sim.world, me, sim.level);
+    this.set('h-goal-main', g.main); this.set('h-goal-next', g.next);
+    const el = document.getElementById('h-goal');
+    if (!el) return;
+    if (this.cache.goalTone !== g.tone) { this.cache.goalTone = g.tone; el.className = 'tone-' + g.tone; }
+    if (this.goalTick++ % 30 === 0) { // the bar wraps to two rows on narrow phones: sit right under it
+      const bar = document.getElementById('h-bar'), top = bar ? bar.offsetTop + bar.offsetHeight + 4 : 52;
+      if (top !== this.goalTop) { this.goalTop = top; el.style.top = top + 'px'; }
+      // power / Double Points badges go just under the goal line so nothing overlaps
+      const fx = document.getElementById('h-fx');
+      if (fx) fx.style.setProperty('top', (top + el.offsetHeight + 4) + 'px', 'important');
+    }
   }
   update(sim: Sim, pr: Prompt | null, input: Input, me = 0, room = '') {
     this.tickPops();
     this.team(sim, me, room);
+    this.goal(sim, me);
     const w = sim.world, p = w.players[me], ws = p.weapons[p.cur], base = (sim.level.guns[ws.id] || WEAPONS[ws.id]), d = ws.up ? upgradedDef(base) : base;
     if (w.round !== this.lastRound) {
       this.lastRound = w.round;
@@ -138,9 +156,9 @@ export class Hud {
     this.set('h-points', p.points.toLocaleString());
     // top bar: portrait (re-drawn when hurt changes in steps), name, weapon image + slot
     const hurtStep = p.downed ? 1 : Math.round(Math.max(0, 1 - p.hp / p.maxhp) * 4) / 4;
-    const pk = me + ':' + hurtStep;
-    if (this.cache.portrait !== pk) { this.cache.portrait = pk; const pc = document.getElementById('h-portrait') as HTMLCanvasElement | null; if (pc) drawPortrait(pc, me, hurtStep * 0.5); }
-    this.set('h-cname', p.name && room ? p.name : crewFor(me).name);
+    const crew = p.crew ?? me, pk = crew + ':' + hurtStep;
+    if (this.cache.portrait !== pk) { this.cache.portrait = pk; const pc = document.getElementById('h-portrait') as HTMLCanvasElement | null; if (pc) drawPortrait(pc, crew, hurtStep * 0.5); const ring = pc?.parentElement; if (ring) (ring as HTMLElement).style.setProperty('--crew', CREW_CSS[crew % 4]); }
+    this.set('h-cname', p.name && room ? p.name : crewFor(crew).name);
     const wk = ws.id + (ws.up ? '+' : '') + ':' + this.imgTick;
     if (this.cache.wimg !== wk) { this.cache.wimg = wk; const wc = document.getElementById('h-wcanvas') as HTMLCanvasElement | null; if (wc) drawWeaponSlot(wc, ws.id, base, !!ws.up, () => { this.imgTick++; }); }
     this.set('h-wslot', p.weapons.length > 1 ? (p.cur + 1) + '/' + p.weapons.length : '');

@@ -31,6 +31,8 @@ export interface Player {
   nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind?: 'sticky';
   claymores: number; clayOwned: boolean;
   howie: boolean;
+  /** character variant 0-3 (look + colour); unique within an online game */
+  crew?: number;
   /** seconds of electric-trap shock left (slows movement) */
   shockT?: number;
 }

@@ -36,7 +36,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
   for (const p of w.players) {
     f['p' + p.id] = [q1(p.x), q1(p.y), p.f, q2(p.ang), Math.round(p.hp), p.downed ? 1 : 0, p.out ? 1 : 0, q1(p.inv), q1(p.reloadT), q1(p.firedT),
       p.moving ? 1 : 0, p.cur, p.points, p.score, p.kills, p.nadeArmed ? 1 : 0, q1(p.cookT), q1(p.bleedT), q1(p.reviveT), p.selfRevive ? 1 : 0, p.nades, p.claymores, q1(p.repT), q1(p.downT), q1(p.vx), q1(p.vy), q2(p.shockT || 0)];
-    f['pw' + p.id] = [p.name, p.maxhp, p.weapons.map(s => [s.id, s.up ? 1 : 0, s.mag, s.res, q1(s.upT)]), Object.keys(p.perks).join(','), p.clayOwned ? 1 : 0, p.howie ? 1 : 0, p.nadeKind];
+    f['pw' + p.id] = [p.name, p.maxhp, p.weapons.map(s => [s.id, s.up ? 1 : 0, s.mag, s.res, q1(s.upT)]), Object.keys(p.perks).join(','), p.clayOwned ? 1 : 0, p.howie ? 1 : 0, p.nadeKind, p.crew ?? -1];
   }
   for (const z of w.zombies) f['Z' + z.id] = [ZT.indexOf(z.type), Math.round(z.x), Math.round(z.y), z.f, Math.round(z.ang * 20) / 20 + 0, Math.round(z.hp), z.maxhp, ZS.indexOf(z.state),
     TIER.indexOf(z.tier), (z.hasLegs ? 1 : 0) | (z.crawling ? 2 : 0) | (z.flank ? 4 : 0), q1(z.dieT), z.variant, q1(z.hitT), q1(z.swipe), z.r, z.win];
@@ -114,7 +114,7 @@ export function writeWorld(w: World, f: Flat) {
     if (b) {
       p.name = b[0]; p.maxhp = b[1]; p.weapons = b[2].map((s: any[]) => ({ id: s[0], up: !!s[1], mag: s[2], res: s[3], upT: s[4] }));
       p.perks = {}; for (const k of (b[3] as string).split(',')) if (k) p.perks[k] = 1;
-      p.clayOwned = !!b[4]; p.howie = !!b[5]; p.nadeKind = b[6];
+      p.clayOwned = !!b[4]; p.howie = !!b[5]; p.nadeKind = b[6]; if (typeof b[7] === 'number' && b[7] >= 0) p.crew = b[7];
     }
   }
   const byId = new Map(w.zombies.map(z => [z.id, z]));

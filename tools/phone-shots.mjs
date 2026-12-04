@@ -74,4 +74,49 @@ await run('splash-landscape', 844, 390, async page => {
   await splashChecks(page, 'landscape');
   await sleep(1200); await page.screenshot({ path: 'qa/splash-landscape.png' });
 }, '?splash', false);
+await run('goal', 390, 844, async page => {
+  await startGame(page);
+  const g = await page.evaluate(() => { const e = document.getElementById('h-goal'), r = e.getBoundingClientRect(), b = document.getElementById('h-bar').getBoundingClientRect(); return { t: e.innerText, top: r.top, barBottom: b.bottom, vis: r.width > 0 }; });
+  ok(g.vis && /Round \d/.test(g.t), 'goal banner visible: ' + JSON.stringify(g.t));
+  ok(g.top >= g.barBottom - 1, 'goal banner sits under the top bar');
+  await page.screenshot({ path: 'qa/goal-banner-portrait.png' });
+  await page.setViewportSize({ width: 844, height: 390 }); await sleep(1500);
+  await page.screenshot({ path: 'qa/goal-banner-landscape.png' });
+});
+await run('pad', 1280, 720, async page => {
+  await page.evaluate(() => {
+    const pad = { id: 'fake', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0, touched: false })) };
+    window.__pad = pad; navigator.getGamepads = () => [pad];
+    window.__press = (i, on) => { pad.buttons[i].pressed = on; pad.buttons[i].value = on ? 1 : 0; };
+  });
+  await startGame(page);
+  const sc = () => page.evaluate(() => { const s = window.__gy.scene, p = s.sim.world.players[s.me]; return { x: p.x, y: p.y, paused: s.paused, armed: p.nadeArmed, nades: p.nades, reload: p.reloadT, cur: p.cur, n: p.weapons.length, mag: p.weapons[p.cur].mag, ang: p.ang }; });
+  const a = await sc();
+  await page.evaluate(() => { window.__pad.axes[0] = 1; }); await sleep(700); await page.evaluate(() => { window.__pad.axes[0] = 0; });
+  const b = await sc(); ok(b.x - a.x > 20, 'pad: left stick moves (' + (b.x - a.x).toFixed(0) + ' px)');
+  await page.evaluate(() => { window.__pad.axes[2] = 0; window.__pad.axes[3] = 1; }); await sleep(300);
+  const c = await sc(); ok(Math.abs(c.ang - Math.PI / 2) < 0.3, 'pad: right stick aims (ang ' + c.ang.toFixed(2) + ')');
+  await page.evaluate(() => { window.__pad.axes[3] = 0; window.__press(7, true); }); await sleep(400); await page.evaluate(() => window.__press(7, false));
+  const d = await sc(); ok(d.mag < b.mag || d.reload > 0, 'pad: RT fires (mag ' + b.mag + ' -> ' + d.mag + ')');
+  await page.evaluate(() => window.__press(2, true)); await sleep(150); await page.evaluate(() => window.__press(2, false)); await sleep(100);
+  const e = await sc(); ok(e.reload > 0 || e.mag === 8, 'pad: X reloads');
+  await page.evaluate(() => window.__press(9, true)); await sleep(150); await page.evaluate(() => window.__press(9, false)); await sleep(150);
+  ok((await sc()).paused, 'pad: Start pauses');
+  await page.evaluate(() => window.__press(9, true)); await sleep(150); await page.evaluate(() => window.__press(9, false)); await sleep(150);
+  ok(!(await sc()).paused, 'pad: Start again resumes');
+  const lat = await page.evaluate(() => {
+    const s = window.__gy.scene, inp = s.input2, out = {};
+    s.setPaused(true); // keep the game from eating the presses
+    for (const [k, i] of [['nade', 5], ['clay', 4], ['clay', 13], ['knife', 1], ['knife', 11], ['swap', 3], ['use', 0]]) {
+      inp.padPrev = []; inp.sample({ x: 0, y: 0 }, undefined, s.sim.world, s.me); // settle
+      window.__press(i, true);
+      const cmd = inp.sample({ x: 0, y: 0 }, undefined, s.sim.world, s.me);
+      window.__press(i, false); inp.sample({ x: 0, y: 0 }, undefined, s.sim.world, s.me);
+      out[k + '(' + i + ')'] = !!cmd[k];
+    }
+    s.setPaused(false);
+    return out;
+  });
+  for (const [k, v] of Object.entries(lat)) ok(v, 'pad: button ' + k);
+});
 await browser.close(); console.log(fails.length ? 'PHONE SHOTS: FAIL' : 'PHONE SHOTS: ALL PASS'); process.exit(fails.length ? 1 : 0);

@@ -69,7 +69,7 @@ function attach(hd: Handle) {
   } else {
     const c = hd.c.client;
     c.onLobby = l => renderLobby(l, c.seat, false);
-    c.onStart = s => { inGame = true; hooks.startGame(s.mapId, s.seed, { role: 'client', client: c, n: s.n, me: s.me, names: s.names, code: c.code }); };
+    c.onStart = s => { inGame = true; hooks.startGame(s.mapId, s.seed, { role: 'client', client: c, n: s.n, me: s.me, names: s.names, code: c.code, crews: s.crews }); };
     c.onEnd = why => { const was = inGame; leave(); if (was) hooks.ended(why); else status(why, true); };
     renderLobby({ code: c.code, mapId: 'keno', players: [], started: false }, c.seat, false);
     status('Joined. Waiting for the player list…');
@@ -115,9 +115,9 @@ export function initOnline(h: OnlineHooks) {
   $('on-start').onclick = () => {
     if (cur?.kind !== 'host') return;
     const host = cur.h.host, seed = (Math.random() * 0x7fffffff) | 0;
-    const { names } = host.start(seed);
+    const { names, crews } = host.start(seed);
     inGame = true;
-    hooks.startGame(host.mapId, seed, { role: 'host', host, n: names.length, me: 0, names, code: host.code });
+    hooks.startGame(host.mapId, seed, { role: 'host', host, n: names.length, me: 0, names, code: host.code, crews });
   };
   (window as any).__gyOnline = { state: () => ({ cur: cur?.kind || null, busy, inGame }), voice: () => voice, opusSdp, VOICE_KBPS };
 }

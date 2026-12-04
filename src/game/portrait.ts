@@ -6,6 +6,15 @@ export const CREW: Crew[] = [
   { name: 'Takeo-san', skin: '#e2b98e', hair: '#141414', hat: 'band', shirt: '#4a4a6a' },
   { name: 'Richtofun', skin: '#eac2a6', hair: '#c8b088', glasses: true, shirt: '#3a3a3a' },
 ];
+/** Each character's colour: their ring, name tag, team list and off-screen arrow. */
+export const CREW_COLORS = [0x4aa8ff, 0xff6a4a, 0x5ee07a, 0xffd23a];
+export const CREW_CSS = ['#4aa8ff', '#ff6a4a', '#5ee07a', '#ffd23a'];
+/** A random character not already taken (online games never repeat one). */
+export function pickCrew(taken: number[], rand: () => number = Math.random): number {
+  const free = [0, 1, 2, 3].filter(c => !taken.includes(c));
+  const pool = free.length ? free : [0, 1, 2, 3];
+  return pool[Math.floor(rand() * pool.length) % pool.length];
+}
 export const crewFor = (playerIndex: number) => CREW[((playerIndex % CREW.length) + CREW.length) % CREW.length];
 
 export function drawPortrait(c: HTMLCanvasElement, idx: number, hurt = 0) {

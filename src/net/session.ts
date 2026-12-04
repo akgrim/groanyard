@@ -12,7 +12,7 @@ import { EMPTY_CMD } from '../sim/types';
 import { isFamilyFriendly } from '../account/names';
 import { Flat, Delta, flatten, diff, applyDelta, bytes, newCache } from './snapshot';
 
-export const NET_VERSION = 4;  // 4: first spawn at once, 10 s between rounds; 3: BO1 game-flow rules (zones, respawn, health); 2: Cling-tex replaced the frag
+export const NET_VERSION = 5;  // 5: characters (crew) in start + snapshots; 4: first spawn at once, 10 s between rounds; 3: BO1 game-flow rules (zones, respawn, health); 2: Cling-tex replaced the frag
 export const MAX_PLAYERS = 4;
 export const SNAP_EVERY = 2;      // ticks per snapshot (30 Hz sim -> 15 Hz snapshots)
 export const INTERP_MS = 100;
@@ -74,11 +74,17 @@ export class NetHost {
   }
   /** Seat -> player index mapping used for this game (players are packed 0..n-1). */
   order(): number[] { return this.seats.map((s, i) => (s ? i : -1)).filter(i => i >= 0); }
-  start(seed: number) {
+  /** Character per player index: distinct, random (Dec 3, Artur). */
+  crews: number[] = [];
+  start(seed: number, rand: () => number = Math.random) {
     this.started = true;
     const order = this.order();
-    order.forEach((seatIdx, pi) => this.seats[seatIdx]?.link?.sendRel({ t: 'start', mapId: this.mapId, seed, n: order.length, me: pi, names: order.map(i => this.seats[i]!.name) }));
-    return { order, names: order.map(i => this.seats[i]!.name) };
+    const pool = [0, 1, 2, 3];
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    this.crews = order.map((_, pi) => pool[pi % 4]);
+    const names = order.map(i => this.seats[i]!.name);
+    order.forEach((seatIdx, pi) => this.seats[seatIdx]?.link?.sendRel({ t: 'start', mapId: this.mapId, seed, n: order.length, me: pi, names, crews: this.crews }));
+    return { order, names, crews: this.crews };
   }
   /** Commands for one tick, in player order. Player 0 is the host's own input. */
   cmds(hostCmd: Cmd): Cmd[] {
@@ -129,7 +135,7 @@ export class NetClient {
   bytesIn = 0; t0 = Date.now();
   onWelcome: (seat: number, code: string) => void = () => {};
   onLobby: (l: LobbyInfo) => void = () => {};
-  onStart: (s: { mapId: string; seed: number; n: number; me: number; names: string[] }) => void = () => {};
+  onStart: (s: { mapId: string; seed: number; n: number; me: number; names: string[]; crews?: number[] }) => void = () => {};
   onReject: (why: string) => void = () => {};
   onEnd: (why: string) => void = () => {};
   constructor(public link: Link, public name: string) {}
