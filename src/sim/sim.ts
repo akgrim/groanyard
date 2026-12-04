@@ -50,6 +50,8 @@ export interface Prompt { kind: string; ref: number; cost: number; text: string;
 export const EMPTY_CLICKS = 3;
 /** AL: second grenade tap within this many ticks (~0.35 s) = quick throw */
 export const QUICK_NADE_TICKS = 11;
+/** AU: spawns come from this many nearest reachable windows (by path), failsafe distances (cells of path) */
+const SPAWN_NEAREST = 6, FAR_STEPS = 60, STALL_SECS = 6;
 export class Sim {
   level: Level; world: World; nav: NavFloor[];
   private navEvery: number;
@@ -132,9 +134,33 @@ export class Sim {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ni = cellAt(F, cx + dx, cy + dy); if (ni >= 0 && !reach[f][ni] && this.pWalk(F, ni)) { reach[f][ni] = 1; st.push([f, ni]); } }
     }
     lv.windows.forEach((win, i) => { const F = lv.floors[win.f], j = cellOf(F, win.inX, win.inY); w.winActive[i] = j >= 0 && !!reach[win.f][j]; });
-    this.reach = reach;
+    this.reach = reach; this.pdTick = -99;
   }
   reach: Uint8Array[] = [];
+  /** AU: steps (cells) of walking path from the nearest living player, over cells the players can reach (doors + stairs
+   *  respected). Rebuilt at most every 10 ticks, and at once after a door / teleport (updateReach clears it). */
+  private pdist: Int16Array[] = []; private pdTick = -99;
+  pathDist(): Int16Array[] {
+    const w = this.world, lv = this.level;
+    if (this.pdist.length === lv.floors.length && w.tick - this.pdTick < 10 && w.tick >= this.pdTick) return this.pdist;
+    this.pdTick = w.tick;
+    const d = lv.floors.map(F => new Int16Array(F.cols * F.rows).fill(-1)), q: [number, number][] = [];
+    const living = w.players.filter(p => !p.out && !p.downed), seeds = living.length ? living : w.players.filter(p => !p.out);
+    for (const p of seeds) { const F = lv.floors[p.f]; if (!F) continue; const i = cellOf(F, p.x, p.y); if (i >= 0 && d[p.f][i] < 0) { d[p.f][i] = 0; q.push([p.f, i]); } }
+    for (let h = 0; h < q.length; h++) {
+      const [f, c] = q[h], F = lv.floors[f], cx = c % F.cols, cy = (c - cx) / F.cols, n = d[f][c] + 1;
+      if (F.stairOf[c] >= 0) { const s = lv.stairs[F.stairOf[c]], o = s.f === f ? s.to : s.f, oi = cellAt(lv.floors[o], cx, cy); if (oi >= 0 && d[o][oi] < 0) { d[o][oi] = n; q.push([o, oi]); } }
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ni = cellAt(F, cx + dx, cy + dy); if (ni >= 0 && d[f][ni] < 0 && this.pWalk(F, ni)) { d[f][ni] = n; q.push([f, ni]); } }
+    }
+    return this.pdist = d;
+  }
+  /** path steps from the nearest living player to a world point (-1 = no open path) */
+  pathDistAt(f: number, x: number, y: number): number {
+    const F = this.level.floors[f], d = this.pathDist()[f]; if (!F || !d) return -1;
+    const cx = Math.floor(x / C), cy = Math.floor(y / C); let best = -1;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const i = cellAt(F, cx + dx, cy + dy); if (i >= 0 && d[i] >= 0 && (best < 0 || d[i] < best)) best = d[i]; }
+    return best;
+  }
   zones!: ZoneMap;
   /** BO1 active zones (occupied + adjacent through open doors), refreshed every tick from player positions. */
   zoneAct: Uint8Array = new Uint8Array(0);
@@ -352,9 +378,14 @@ export class Sim {
     for (const z of w.zombies) if (z.state !== 'in' && z.win >= 0) busy[z.win]++;
     let total = 0; const weights: number[] = [];
     const zoned = lv.windows.some((_, i) => this.winSpawnable(i));
+    // AU: only the nearest SPAWN_NEAREST usable windows by walking path from the nearest living player (stairs + doors count);
+    // very close ones (likely on screen) are less likely, so spawns happen just out of sight
+    const pdw = lv.windows.map(win => this.pathDistAt(win.f, win.inX, win.inY));
+    const okIdx = lv.windows.map((_, i) => i).filter(i => (zoned ? this.winSpawnable(i) : w.winActive[i]) && pdw[i] >= 0).sort((a, b) => pdw[a] - pdw[b]);
+    const near = new Set(okIdx.slice(0, SPAWN_NEAREST));
     lv.windows.forEach((win, i) => {
       let wt = 0;
-      if (zoned ? this.winSpawnable(i) : w.winActive[i]) {
+      if ((zoned ? this.winSpawnable(i) : w.winActive[i]) && (near.size === 0 || near.has(i))) {
         let best = 0;
         for (const p of players) {
           const dx = win.cx - p.x, dy = win.cy - p.y, dist = Math.hypot(dx, dy);
@@ -362,7 +393,7 @@ export class Sim {
           if (flank) { const dot = (dx * Math.cos(p.ang) + dy * Math.sin(p.ang)) / (dist || 1); s *= 1 + 2.5 * Math.max(0, -dot); }
           best = Math.max(best, s);
         }
-        wt = best * Math.pow(d.windowSpreadPenalty, busy[i]);
+        wt = best * Math.pow(d.windowSpreadPenalty, busy[i]) * (pdw[i] >= 0 && pdw[i] < 5 ? 0.25 : 1);
       }
       weights.push(wt); total += wt;
     });
@@ -383,7 +414,8 @@ export class Sim {
       const all = lv.zspawns.filter(z => { const F = lv.floors[z.f], i = navAt(F, z.x, z.y); return i >= 0 && this.nav[z.f].direct[i] < INF && !w.players.some(p => p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 6); });
       const inZone = all.filter(z => this.pointActive(z.f, z.x, z.y)), ok = inZone.length ? inZone : all;
       if (!ok.length) return null;
-      const z = pick(w, ok); x = z.x; y = z.y; f = z.f; state = 'in';
+      const rk = ok.map(s => ({ s, d: this.pathDistAt(s.f, s.x, s.y) })).filter(e => e.d >= 0).sort((a, b) => a.d - b.d).slice(0, SPAWN_NEAREST).map(e => e.s);
+      const z = pick(w, rk.length ? rk : ok); x = z.x; y = z.y; f = z.f; state = 'in';
     }
     let hp = this.zombieHp(r), speed: number;
     if (type === 'skitter') { const s = D.types.skitter as any; hp = Math.max(1, Math.floor(hp * (s.hpMult ?? 0.35))); speed = randRange(w, s.speed[0], s.speed[1]); }
@@ -1024,16 +1056,25 @@ export class Sim {
       if (z.state === 'out' && z.win >= 0 && w.winActive[z.win] && !this.winSpawnable(z.win) && lv.windows.some((_, i) => this.winSpawnable(i))) {
         z.offT = (z.offT || 0) + DT; far = z.offT >= 5;
       } else z.offT = 0;
-      const bad = z.state === 'in' ? (!this.zombieReachable(z) || (z.stuckN || 0) >= 10) : (z.win >= 0 && !w.winActive[z.win]) || far;
+      // AU failsafe (checked once a second per zombie): too far by walking path, or no closer for STALL_SECS, and out of
+      // sight of every player -> quietly moved to a window / spawn near the nearest player (same zombie: no count or score change)
+      let lost = false;
+      if (z.state === 'in' && (w.tick + z.id) % 30 === 0) {
+        const pdz = this.pathDistAt(z.f, z.x, z.y), seen = w.players.some(p => !p.out && p.f === z.f && Math.hypot(p.x - z.x, p.y - z.y) < C * 8);
+        if (pdz >= 0 && (z.pdBest === undefined || pdz < z.pdBest - 1)) { z.pdBest = pdz; z.pdT = 0; } else z.pdT = (z.pdT || 0) + 1;
+        lost = !seen && !w.inPap && pdz >= 0 && (pdz > FAR_STEPS || ((z.pdT || 0) >= STALL_SECS && pdz > 6));
+      }
+      const bad = z.state === 'in' ? (!this.zombieReachable(z) || (z.stuckN || 0) >= 10 || lost) : (z.win >= 0 && !w.winActive[z.win]) || far;
       if (!bad) continue;
       const wi = this.pickWindow(false);
       if (wi >= 0) { const win = lv.windows[wi]; z.x = win.spX; z.y = win.spY; z.f = win.f; z.state = 'out'; z.win = wi; z.tearT = 0; }
       else {
         const ok = lv.zspawns.filter(s => { const F = lv.floors[s.f], i = cellOf(F, s.x, s.y); return i >= 0 && !!this.reach[s.f]?.[i]; });
         if (!ok.length) continue;
-        const sp = pick(w, ok); z.x = sp.x; z.y = sp.y; z.f = sp.f; z.state = 'in'; z.win = -1;
+        const ranked = ok.map(s => ({ s, d: this.pathDistAt(s.f, s.x, s.y) })).filter(e => e.d >= 0).sort((a, b) => a.d - b.d).slice(0, SPAWN_NEAREST).map(e => e.s);
+        const sp = pick(w, ranked.length ? ranked : ok); z.x = sp.x; z.y = sp.y; z.f = sp.f; z.state = 'in'; z.win = -1;
       }
-      z.lastX = z.x; z.lastY = z.y; z.vx = 0; z.vy = 0; z.stuckT = 0; z.stuckN = 0; z.offT = 0;
+      z.lastX = z.x; z.lastY = z.y; z.vx = 0; z.vy = 0; z.stuckT = 0; z.stuckN = 0; z.offT = 0; z.pdBest = undefined; z.pdT = 0; z.ancX = undefined;
       this.ev({ type: 'zrespawn', a: z.id });
     }
   }

@@ -47,7 +47,7 @@ export interface Zombie {
   id: number; type: ZType; x: number; y: number; f: number; r: number; ang: number; vx: number; vy: number;
   hp: number; maxhp: number; speed: number; dmg: number; pts: number; pressure: number;
   state: ZState; win: number; tear: number; tearT: number; attackT: number; /** the instant-attack roll for this approach has been made */ atkRolled?: boolean; swipe: number; hitT: number;
-  flank: boolean; stuckT: number; stuckN?: number; gassed?: boolean; ancX?: number; ancY?: number; ancT?: number; offT?: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
+  flank: boolean; stuckT: number; /** AU: best path distance so far + seconds without getting closer */ pdBest?: number; pdT?: number; stuckN?: number; gassed?: boolean; ancX?: number; ancY?: number; ancT?: number; offT?: number; jitterT: number; jx: number; jy: number; kx: number; ky: number; lastX: number; lastY: number;
   tier: SpeedTier; hasLegs: boolean; crawling: boolean; dieT: number; variant: number; spedUp: boolean;
 }
 export interface Nade {
