@@ -28,6 +28,7 @@ export const HOWIE = {
   lunge: 24
 };
 
-/** Artur's rule (Dec 3, 9 PM): the base knife kills a full-health zombie in exactly `round` hits
- *  (round 1: one hit, round 5: five hits), so damage = health / round, rounded up. */
-export function knifeDamage(maxhp: number, round: number) { return Math.ceil(maxhp / Math.max(1, round)); }
+/** AJ (Artur, Dec 4): BO1 values from the t5 scripts / weapon files: the knife always does a flat 150
+ *  (round 1 = 1 hit, round 2 = 2, round 5 = 4, round 10 = 7 ...), the Howie Knife a flat 1000.
+ *  Zombie health (bo1SpawnHealth) is what scales, not the knife. Replaces the Dec 3 hits = round rule. */
+export function knifeDamage(_maxhp: number, _round: number, howie = false) { return howie ? HOWIE.damage : KNIFE.damage; }

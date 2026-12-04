@@ -107,7 +107,14 @@ const DROP_PICK: Record<string, string> = {
 };
 
 /** Map a sim / UI event to a unique sound ID, then play that sample (or a tiny fallback blip). */
+/* AK: reload sounds are tracked so a knife can cut them off */
+let capture: GainNode[] | null = null, reloadGains: GainNode[] = [];
+export function stopReload() { if (!ctx) return; const t = ctx.currentTime; for (const g of reloadGains) { try { g.gain.setTargetAtTime(0, t, 0.015); } catch { /* */ } } reloadGains = []; }
 export function play(name: string, arg?: string) {
+  if (name !== 'reload') { playInner(name, arg); return; }
+  capture = []; try { playInner(name, arg); } finally { reloadGains = capture || []; capture = null; }
+}
+function playInner(name: string, arg?: string) {
   initAudio();
   let id = name;
   switch (name) {
@@ -311,7 +318,7 @@ export const customCount = (slot: string) => customBufs.get(slot)?.length || 0;
 /** Random take from a slot's uploads, at most one repeat in a row. */
 function pickSlot(slot: string, n: number) { const h = slotHist.get(slot) || []; const i = pickVariant(n, h); h.push(i); if (h.length > 4) h.shift(); slotHist.set(slot, h); return i; }
 function route(src: AudioNode, gain: number, pan?: number) {
-  const g = ctx!.createGain(); g.gain.value = gain; src.connect(g);
+  const g = ctx!.createGain(); g.gain.value = gain; src.connect(g); if (capture) capture.push(g);
   if (pan != null && typeof (ctx as any).createStereoPanner === "function") { const p = ctx!.createStereoPanner(); p.pan.value = pan; g.connect(p); p.connect(master!); } else g.connect(master!);
 }
 function playSlotBuf(slot: string, vol = 1, pan?: number, loop = false): AudioBufferSourceNode | null {

@@ -18,12 +18,13 @@ function lineUp(sim: Sim, n: number, hp: number, gap = 30, start = 60) {
   return w.zombies;
 }
 
-describe('D: knife hits to kill = round', () => {
-  it('damage is health / round, rounded up', () => {
+describe('AJ: BO1 knife = flat 150 (Howie 1000); zombie health scales', () => {
+  it('damage is flat', () => {
     expect(knifeDamage(150, 1)).toBe(150);
-    expect(knifeDamage(450, 4)).toBe(113);
+    expect(knifeDamage(450, 4)).toBe(150);
+    expect(knifeDamage(450, 4, true)).toBe(1000);
   });
-  for (const round of [1, 2, 4, 7, 12]) it(`round ${round}: a full-health zombie dies on knife hit ${round}`, () => {
+  for (const [round, need] of [[1, 1], [2, 2], [4, 3], [5, 4], [10, 7], [12, 9]]) it(`round ${round}: a full-health zombie dies on knife hit ${need} (BO1)`, () => {
     const { sim, w, p } = setup(round);
     const hp = sim.zombieHp(round);
     const [z] = lineUp(sim, 1, hp, 0, 20);
@@ -33,7 +34,7 @@ describe('D: knife hits to kill = round', () => {
       if (sim.tryKnife(p)) hits++;
     }
     expect(z.hp).toBeLessThanOrEqual(0);
-    expect(hits).toBe(round);
+    expect(hits).toBe(need);
   });
 });
 

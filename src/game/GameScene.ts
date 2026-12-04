@@ -488,7 +488,7 @@ export class GameScene extends Phaser.Scene {
         case 'perk': AU.play('buy'); this.perkFx(e.s || '', e.x || 0, e.y || 0, f); break;
         case 'deny': AU.play('deny'); break;
         case 'power-up': AU.play('power-up', e.s); break;
-        case 'reload': AU.play('reload', e.s); break;
+        case 'reload': if (e.s === 'cancel') AU.stopReload(); else AU.play('reload', e.s); break;
         case 'groan': break; // idle groans are scheduled per zombie type on the client (Admin > Sound settings)
         case 'empty': if (e.p === this.me || (e.f === this.viewP.f && Math.hypot((e.x || 0) - this.viewP.x, (e.y || 0) - this.viewP.y) < 500)) AU.playGunEmpty(e.s || ''); break;
         case 'drop': AU.play('drop', e.s); break;

@@ -462,7 +462,7 @@ export class Sim {
     p.ang = clamp(cmd.aim, -3142, 3142) / 1000;
     this.updatePlayerNade(p, cmd);
     // dedicated knife lunge (phone tap-then-swipe). Does not spend a gunshot.
-    if (cmd.knife && !p.nadeArmed && p.reloadT <= 0) this.tryKnife(p, true);
+    if (cmd.knife && !p.nadeArmed) this.tryKnife(p, true);
     // weapon (cooking or aiming a live pin suppresses gunfire)
     const cooking = !!p.nadeArmed;
     const ws = p.weapons[p.cur], d = this.wdef(ws);
@@ -528,12 +528,18 @@ export class Sim {
     p.fireCd = cd; p.firedT = 0.12;
     for (const z of attackers) {
       const nx = z.x - p.x, ny = z.y - p.y, L = Math.hypot(nx, ny) || 1;
-      this.damageZombie(z, Math.max(howieDmg, knifeDamage(z.maxhp, w.round)), p.id, nx / L, ny / L, 'knife');
+      this.damageZombie(z, howieDmg || knifeDamage(z.maxhp, w.round), p.id, nx / L, ny / L, 'knife');
     }
     this.ev({ type: 'knife', x: best.cx, y: best.cy, f: p.f, p: p.id, s: howieDmg ? 'howie' : 'knife' });
     return true;
   }
+  /** AK: knifing cancels a reload (the reload restarts from scratch later, like BO1) */
   tryKnife(p: Player, lunge = false): boolean {
+    const was = p.reloadT > 0, ok = this.knifeSwing(p, lunge);
+    if (ok && was) { p.reloadT = 0; this.ev({ type: 'reload', p: p.id, s: 'cancel' } as any); }
+    return ok;
+  }
+  knifeSwing(p: Player, lunge = false): boolean {
     const w = this.world;
     const howie = !!p.howie;
     const range = howie ? (lunge ? HOWIE.lungeRange : HOWIE.range) : (lunge ? KNIFE.lungeRange : KNIFE.range);
@@ -572,7 +578,7 @@ export class Sim {
       this.collide(p, p.r, p.f, this.pSolid);
       p.ang = Math.atan2(ny, nx);
     }
-    this.damageZombie(best, howie ? Math.max(dmg, knifeDamage(best.maxhp, w.round)) : knifeDamage(best.maxhp, w.round), p.id, nx / L, ny / L, 'knife');
+    this.damageZombie(best, knifeDamage(best.maxhp, w.round, howie), p.id, nx / L, ny / L, 'knife');
     this.ev({ type: 'knife', x: best.x, y: best.y, f: p.f, p: p.id, s: howie ? 'howie' : 'knife' });
     return true;
   }
