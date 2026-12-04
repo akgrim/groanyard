@@ -89,6 +89,7 @@
             <button id="m-play" class="tvbtn">Play</button>
             <button id="m-online" class="tvbtn">Online co-op</button>
             <button id="t-editor" class="tvbtn">Map editor</button>
+            <button id="m-chat" class="tvbtn">Global chat</button>
             <button id="m-settings" class="tvbtn">Settings</button>
             <button id="m-scores" class="tvbtn">High scores</button>
             <button id="t-how" class="tvbtn">How to play</button>
@@ -130,6 +131,14 @@
           <p id="hs-note" class="fine"></p>
           <button class="tvback">Back</button>
         </div>
+        <div id="tv-chat" class="tv-panel hidden">
+          <h2>Global chat</h2>
+          <p id="chat-who" class="fine"></p>
+          <ol id="chat-log" class="chat-log" aria-live="polite"></ol>
+          <form id="chat-form" class="row chat-row" autocomplete="off"><input id="chat-input" type="text" maxlength="140" placeholder="Say something…" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" /><button id="chat-send" type="submit">Send</button></form>
+          <p id="chat-status" class="fine"></p>
+          <button class="tvback">Back</button>
+        </div>
         <div id="tv-online" class="tv-panel hidden">
           <h2>Online co-op</h2>
           <div id="on-idle">
@@ -164,6 +173,7 @@
     </div>
   </div>
 
+  <div id="online-now" class="online-now hidden" title="Players with Groanyard open right now (approximate)"><i></i><b id="online-n">1</b> online</div>
   <div id="scr-how" class="screen hidden">
     <h2>How to play</h2>
     <ul>

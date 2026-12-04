@@ -293,6 +293,7 @@ installErrorNet(() => {
 // ---------- online co-op ----------
 initAccountUI();
 initVoiceUI({ muted: () => !!save.voiceMute, setMuted: m => { save.voiceMute = m; persist(); } });
+setTimeout(() => { void import('./chat').then(c => c.initChat(currentName)); }, 1200);
 initOnline({
   name: currentName,
   startGame: (mapId, seed, net) => { const m = BUILTIN_MAPS.find(x => x.id === mapId) || BUILTIN_MAPS[0]; start(m.make(), m.id, seed, false, net); },

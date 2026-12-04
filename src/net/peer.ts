@@ -23,7 +23,7 @@ type PeerT = import('peerjs').Peer;
 let PeerCtor: typeof import('peerjs').Peer | null = null;
 async function loadPeer() { if (!PeerCtor) PeerCtor = (await import('peerjs')).Peer; return PeerCtor; }
 
-function openPeer(id?: string): Promise<PeerT> {
+export function openPeer(id?: string): Promise<PeerT> {
   return loadPeer().then(P => new Promise<PeerT>((res, rej) => {
     const peer = id ? new P(id, { config: { iceServers: ICE }, debug: 0 }) : new P({ config: { iceServers: ICE }, debug: 0 });
     const t = setTimeout(() => { peer.destroy(); rej(new Error('broker-timeout')); }, 9000);

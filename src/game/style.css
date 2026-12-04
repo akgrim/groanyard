@@ -478,3 +478,19 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .ed-expand-menu .ex-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .ed-expand-menu .ex-grid button { min-height: 40px; margin: 0; }
 .ed-expand-menu .hint { font-size: 12px; opacity: 0.8; margin: 0 0 6px; }
+
+/* M: global chat on the TV; L: players online badge */
+.tv-menu #t-how { grid-column: 1 / -1; }
+.chat-log { list-style: none; margin: 4px 0; padding: 4px 6px; width: 96%; flex: 1 1 auto; min-height: 60px; max-height: 40vh; overflow-y: auto; text-align: left; font-size: 13px; border: 1px solid rgba(140,255,170,0.25); background: rgba(0,0,0,0.25); }
+.chat-log li { margin: 1px 0; word-break: break-word; }
+.chat-log li b { color: #e4ffd8; }
+.chat-log li.me b { color: #ffd76a; }
+.chat-log li.sys { opacity: 0.6; font-style: italic; }
+.chat-row { width: 96%; display: flex; gap: 4px; }
+.chat-row input { flex: 1 1 auto; min-width: 0; font-size: 16px; }
+.online-now { position: fixed; left: 8px; bottom: 8px; z-index: 40; pointer-events: none; font: 12px 'Courier New', ui-monospace, monospace; color: #c8f5c8; background: rgba(0,10,5,0.65); border: 1px solid rgba(140,255,170,0.35); border-radius: 10px; padding: 2px 8px; }
+.online-now i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #5f5; margin-right: 5px; box-shadow: 0 0 5px #5f5; }
+.online-now.off i { background: #886; box-shadow: none; }
+.chat-row { flex-wrap: nowrap; }
+#tv-chat .tvback { margin-top: 2px; }
+@media (max-width: 520px), (max-height: 500px) { #tv-chat h2 { margin: 0; font-size: 15px; } #chat-who { display: none; } #tv-chat .chat-log { max-height: 17vh; min-height: 40px; font-size: 12px; margin: 2px 0; } #chat-status:empty { display: none; } #tv-chat button { padding: 2px 8px; min-height: 26px; } }
