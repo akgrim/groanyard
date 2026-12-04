@@ -30,10 +30,12 @@ export async function makeFloorCanvases(lv: Level, extra: (string | null)[] = []
     const x = c.getContext('2d')!;
     const src = F.bg || extra[F.idx] || null;
     const img = src ? await loadImg(src) : null;
-    if (img) { x.imageSmoothingEnabled = true; x.drawImage(img, 0, 0, c.width, c.height); }
+    const br = (lv.map.floors[F.idx] as any)?.bgRect as number[] | undefined;
+    if (img && br) { drawPlaceholder(x, lv, F.idx, s); x.imageSmoothingEnabled = true; x.drawImage(img, br[0] * C * s, br[1] * C * s, br[2] * C * s, br[3] * C * s); }
+    else if (img) { x.imageSmoothingEnabled = true; x.drawImage(img, 0, 0, c.width, c.height); }
     else drawPlaceholder(x, lv, F.idx, s);
     await stampPaint(x, lv, F.idx, s);
-    if (!img) drawWalls(x, lv, F.idx, s);
+    if (!img || br) drawWalls(x, lv, F.idx, s);
     drawStairArt(x, lv, F.idx, s);
     out.push(c);
   }

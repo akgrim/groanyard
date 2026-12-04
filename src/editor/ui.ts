@@ -506,7 +506,8 @@ export class EditorUI {
     c.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - this.cam.x * z), dpr * (H / 2 - this.cam.y * z));
     const MW = f.cols * C, MH = f.rows * C;
     const bg = this.bgImage(f.bg);
-    if (bg) c.drawImage(bg, 0, 0, MW, MH); else { c.fillStyle = '#2b2f2c'; c.fillRect(0, 0, MW, MH); }
+    c.fillStyle = '#2b2f2c'; c.fillRect(0, 0, MW, MH);
+    if (bg) { const r = f.bgRect; if (r) c.drawImage(bg, r[0] * C, r[1] * C, r[2] * C, r[3] * C); else c.drawImage(bg, 0, 0, MW, MH); }
     if (this.overlayDirty) this.buildOverlay();
     this.drawPaint(c, 0, 0, MW, MH);
     c.imageSmoothingEnabled = false;

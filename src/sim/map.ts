@@ -31,6 +31,8 @@ export interface MapFloor {
   paintSub?: Uint16Array;
   props?: MapProp[];
   traps?: MapTrap[];
+  /** where the background picture sits, in cells [x, y, w, h] (after the map was expanded); missing = the whole floor */
+  bgRect?: [number, number, number, number];
 }
 export interface GMap {
   format: 'groanyard-map'; version: 1; name: string; cellPx: number; legend: typeof DEFAULT_LEGEND; floors: MapFloor[];
@@ -41,6 +43,8 @@ export interface GMap {
   egg?: EggSettings;
   feel?: FeelSettings;
   power?: PowerSettings;
+  /** size of one expansion step (the map's first size), in cells */
+  chunk?: { cols: number; rows: number };
 }
 
 export function rle(cells: ArrayLike<number>): string {
@@ -94,6 +98,7 @@ export function parseMap(text: string | object): GMap {
     if (props.length) fl.props = props;
     const traps = parseTraps(f.traps);
     if (traps.length) (fl as any).traps = traps;
+    if (Array.isArray(f.bgRect) && f.bgRect.length === 4 && f.bgRect.every((v: any) => Number.isFinite(+v))) fl.bgRect = f.bgRect.map((v: any) => +v | 0) as any;
   });
   if (Array.isArray(j.textures)) {
     const okSrc = (s: string) => {
@@ -122,6 +127,7 @@ export function parseMap(text: string | object): GMap {
   if (j.egg) map.egg = parseEgg(j.egg);
   if (j.feel) map.feel = parseFeel(j.feel);
   if (j.power) map.power = parsePower(j.power);
+  if (j.chunk && j.chunk.cols > 0 && j.chunk.rows > 0) map.chunk = { cols: Math.min(512, j.chunk.cols | 0), rows: Math.min(512, j.chunk.rows | 0) };
   return map;
 }
 
@@ -132,12 +138,14 @@ export function serializeMap(map: GMap): string {
     if (f.logicSub && f.logicSub.length === f.cols * f.rows * 64) o.logicSub = rle(f.logicSub);
     if (f.paintSub && f.paintSub.length === f.cols * f.rows * 64 && f.paintSub.some(v => v)) o.paintSub = rle(f.paintSub);
     if (f.props && f.props.length) o.props = f.props;
+    if (f.bgRect) o.bgRect = f.bgRect;
     return o;
   });
   const out: any = { format: 'groanyard-map', version: 1, name: map.name, cellPx: map.cellPx, legend: map.legend, floors };
   if (map.textures && map.textures.length) out.textures = map.textures;
   if (map.guns && Object.keys(map.guns).length) out.guns = map.guns;
   if (map.box) out.box = map.box;
+  if (map.chunk) out.chunk = map.chunk;
   if (map.egg) out.egg = map.egg;
   if (map.feel) out.feel = map.feel;
   if (map.power) out.power = map.power;

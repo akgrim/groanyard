@@ -27,3 +27,4 @@ export * from './feels';
 export * from './headshot';
 export * from './knife';
 export * from './menuRoom';
+export * from './expand';
