@@ -15,6 +15,8 @@ import { initShared } from './sharedSounds';
 import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
 import { initUpdater, atMenu } from './updater';
+import { showSplash } from './splash';
+import { APP_VERSION, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY } from './legal';
 
 const $ = (id: string) => document.getElementById(id)!;
 interface Save { voiceMute?: boolean; bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
@@ -257,4 +259,13 @@ for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).onclick = openEditor;
 // ---------- offline (installable web app) ----------
 if (import.meta.env.PROD) initUpdater(() => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; return !!(sc && !sc.menu && !sc.over); });
 
+// ---------- Legal / About (Settings) ----------
+{
+  const body = $('legal-body'); body.textContent = '';
+  for (const t of [`Groanyard v${APP_VERSION}`, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY]) { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); }
+  $('t-legal').onclick = () => showPanel('legal');
+  $('legal-back').onclick = () => showPanel('settings');
+}
+
+showSplash();
 boot();

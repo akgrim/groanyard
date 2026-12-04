@@ -1,7 +1,7 @@
 /* Title menu: panels on the big TV. The room under the TV is a real level now (see sim/menuRoom.ts
    and GameScene's menu mode): Mace-on strapped in a chair, wiggle both controls to break free. */
-export type Panel = 'main' | 'play' | 'settings' | 'scores' | 'online' | 'account';
-const PANELS: Panel[] = ['main', 'play', 'settings', 'scores', 'online', 'account'];
+export type Panel = 'main' | 'play' | 'settings' | 'scores' | 'online' | 'account' | 'legal';
+const PANELS: Panel[] = ['main', 'play', 'settings', 'scores', 'online', 'account', 'legal'];
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 export const onPanel: Partial<Record<Panel, () => void>> = {};
