@@ -1,6 +1,6 @@
 /* Offline support. The first visit caches the game shell; every file the game loads after that
    is cached as it is fetched, so single player works with no connection. Bump VERSION to refresh. */
-const VERSION = 'groanyard-v72';
+const VERSION = 'groanyard-v73';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './assets/manifest.json', './icons/icon-192.png', './icons/icon-512.png', './img/splash_shadow_gunslinger.jpg', './img/splash_shadow_gunslinger_vertical.jpg',
   './audio/sfx/zombie_barrier_tear_01.m4a', './audio/sfx/zombie_barrier_tear_02.m4a',
   './audio/sfx/gun_fire_default_01.m4a', './audio/sfx/gun_reload_default_01.m4a', './audio/music/music_round_start_01.m4a'];
