@@ -1,6 +1,6 @@
-# Groanyard — web edition (Milestone 1)
+# Call of Booty: Z0MB135! — web edition
 
-A top-down, round-based zombie survival game for phone and computer browsers. It's the unrestricted big brother of the PocketOS Groanyard app. Solo, or online co-op for 2–4 players (free, peer-to-peer; see `NETCODE.md`). The HD art is generated and built by `tools/build_art.py` (see `ART_SPEC.md`); Artur can swap in his own.
+*Call of Booty: Z0MB135!* (repo and URL: groanyard). A top-down, round-based zombie survival game for phone and computer browsers. It's the unrestricted big brother of the PocketOS Groanyard app. Solo, or online co-op for 2–4 players (free, peer-to-peer; see `NETCODE.md`). The HD art is generated and built by `tools/build_art.py` (see `ART_SPEC.md`); Artur can swap in his own.
 
 ## Run it on this machine
 

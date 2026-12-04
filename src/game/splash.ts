@@ -10,9 +10,9 @@ export function showSplash(onDone?: () => void) {
   // automated test browsers skip it (they drive the menus directly) unless ?splash asks for it
   if (/[?&](nosplash|editor)/.test(q) || (navigator.webdriver && !/[?&]splash/.test(q))) { onDone?.(); return; }
   const el = document.createElement('div');
-  el.id = 'splash'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Groanyard');
+  el.id = 'splash'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Call of Booty: Z0MB135!');
   el.innerHTML = `<div class="sp-art"></div><div class="sp-shade"></div>
-    <div class="sp-top"><h1 class="sp-title">GROANYARD</h1><div class="sp-ver">v${esc(APP_VERSION)}</div></div>
+    <div class="sp-top"><h1 class="sp-title">Call of Booty: Z0MB135!</h1><div class="sp-ver">v${esc(APP_VERSION)}</div></div>
     <div class="sp-bottom">
       <div class="sp-tap">Tap to start</div>
       <div class="sp-credit">${esc(CREDIT)}</div>

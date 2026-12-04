@@ -350,7 +350,7 @@ if (import.meta.env.PROD) initUpdater(() => { const sc = game.scene.isActive('ga
 // ---------- Legal / About (Settings) ----------
 {
   const body = $('legal-body'); body.textContent = '';
-  for (const t of [`Groanyard v${APP_VERSION}`, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY]) { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); }
+  for (const t of [`Call of Booty: Z0MB135! v${APP_VERSION}`, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY]) { const p = document.createElement('p'); p.textContent = t; body.appendChild(p); }
   $('t-legal').onclick = () => showPanel('legal');
   $('legal-back').onclick = () => showPanel('settings');
 }
