@@ -174,4 +174,41 @@ await run('ui-editor', 390, 844, async page => {
   await page.click('#p-layout'); await sleep(300); await page.click('#le-reset'); await sleep(300); await page.click('#le-cancel'); await sleep(300);
   ok(await page.evaluate(() => !JSON.parse(localStorage.getItem('groanyard_touch_layout_v1') || '{}').portrait && !document.getElementById('touch-actions').classList.contains('custom')), 'Reset goes back to the stock layout');
 });
+for (const [name, w, h] of [['hud-portrait', 390, 844], ['hud-landscape', 844, 390], ['hud-small', 360, 640], ['hud-tall', 412, 915], ['hud-wide', 1024, 473]]) {
+  await run(name, w, h, async page => {
+    await startGame(page);
+    await page.evaluate(() => {
+      const s = window.__gy.scene;
+      s.sim.addPlayer('Guest Hellhoun80', 1); s.ensurePlayerSprites();
+      s.net = { role: 'host', code: 'QUICK2', me: 0, n: 2, names: [], host: { cmds: (c, n) => Array.from({ length: n }, (_, i) => (i ? { ...c, fire: 0 } : c)), afterStep() {}, onJoinMid: null } };
+      s.sim.world.players[0].name = 'Admin'; s.sim.world.players[0].perks = { ironhide: 1, quickhands: 1 };
+      s.sim.world.fx.twice = 20; s.sim.world.players[0].points = 3940;
+    });
+    await sleep(1500);
+    const boxes = await page.evaluate(() => {
+      const r = id => { const e = document.getElementById(id); if (!e || e.classList.contains('hidden') || !e.offsetParent && getComputedStyle(e).position !== 'fixed') return null; const b = e.getBoundingClientRect(); return b.width && b.height ? { id, l: b.left, t: b.top, r: b.right, b: b.bottom } : null; };
+      return ['h-bar', 'h-goal', 'h-fx', 'h-team'].map(r).filter(Boolean);
+    });
+    const hit = (a, b) => a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1;
+    const bad = []; for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i], boxes[j])) bad.push(boxes[i].id + '/' + boxes[j].id);
+    ok(boxes.length === 4, name + ': bar, goal, chips and team list all shown (' + boxes.map(b => b.id).join(',') + ')');
+    ok(!bad.length, name + ': nothing overlaps ' + bad.join(' '));
+    await page.screenshot({ path: 'qa/' + name + '.png' });
+  });
+}
+for (const [name, w, h] of [['tv-wide', 1024, 473], ['tv-landscape', 844, 390], ['tv-portrait', 390, 844]]) {
+  await run(name, w, h, async page => {
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('groanyard_web_save') || '{}'); s.bestRound = 9; s.bestScore = 28310; localStorage.setItem('groanyard_web_save', JSON.stringify(s)); });
+    await page.reload(); await page.waitForFunction('window.__gyReady === true'); await sleep(1200);
+    const r = await page.evaluate(() => {
+      const scr = document.getElementById('tv-screen').getBoundingClientRect(), panel = document.getElementById('tv-main');
+      const btns = [...document.querySelectorAll('#tv-main .tv-menu .tvbtn')].filter(b => !b.classList.contains('hidden')).map(b => { const q = b.getBoundingClientRect(); return { t: b.innerText.trim(), top: q.top, bot: q.bottom }; });
+      const best = document.getElementById('t-best').getBoundingClientRect();
+      return { scrBot: scr.bottom, btns, bestH: best.height, bestBot: best.bottom, firstTop: btns[0].top, scroll: panel.scrollHeight - panel.clientHeight };
+    });
+    ok(r.bestH < 22 && r.bestBot <= r.firstTop + 1, name + ': Best line on one row above the buttons (h ' + r.bestH.toFixed(0) + ')');
+    ok(r.btns.every(b => b.t.length > 0 && b.bot <= r.scrBot + 1), name + ': every menu button has a label and fits on the TV: ' + r.btns.map(b => b.t.split('\n')[0]).join('|') + ' scroll ' + r.scroll);
+    await page.screenshot({ path: 'qa/' + name + '.png' });
+  });
+}
 await browser.close(); console.log(fails.length ? 'PHONE SHOTS: FAIL' : 'PHONE SHOTS: ALL PASS'); process.exit(fails.length ? 1 : 0);

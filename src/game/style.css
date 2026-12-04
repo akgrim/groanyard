@@ -432,3 +432,14 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 @media (orientation: landscape) and (max-height: 500px) { #layout-editor .le-hint { display: none; } #layout-editor .le-bar { padding: 5px 8px; } }
 #m-continue-host small { display: block; font-size: 11px; letter-spacing: 0; text-transform: none; opacity: 0.75; margin-top: 2px; }
 #on-status .offer p { margin: 4px 0; } #on-status .offer button { display: block; width: 100%; margin: 4px 0; } #on-status .offer small { display: block; font-size: 10px; text-transform: none; letter-spacing: 0; opacity: .75; }
+:root { --sal: env(safe-area-inset-left, 0px); }
+/* title TV: the menu must fit the screen of the TV on short landscape phones (Artur, Dec 3 9 PM) */
+.tv-panel .best { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-height: 520px) {
+  .tv-panel .tag { display: none; }
+  .tv-panel h1 { font-size: clamp(16px, 4.2vh, 30px); margin: 0; }
+  .tv-panel { padding: 2% 4%; gap: 1px; }
+  .tv-menu .tvbtn { min-height: 24px; font-size: clamp(10px, 2.6vh, 13px); padding: 1px 4px; margin: 1px; }
+  .tv-menu .tvbtn small { display: none; }
+  .tv-panel .who { margin: 2px 0; font-size: 11px; }
+}

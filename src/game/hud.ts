@@ -134,13 +134,32 @@ export class Hud {
     const el = document.getElementById('h-goal');
     if (!el) return;
     if (this.cache.goalTone !== g.tone) { this.cache.goalTone = g.tone; el.className = 'tone-' + g.tone; }
-    if (this.goalTick++ % 30 === 0) { // the bar wraps to two rows on narrow phones: sit right under it
-      const bar = document.getElementById('h-bar'), top = bar ? bar.offsetTop + bar.offsetHeight + 4 : 52;
-      if (top !== this.goalTop) { this.goalTop = top; el.style.top = top + 'px'; }
-      // power / Double Points badges go just under the goal line so nothing overlaps
-      const fx = document.getElementById('h-fx');
-      if (fx) fx.style.setProperty('top', (top + el.offsetHeight + 4) + 'px', 'important');
+    if (this.goalTick++ % 10 === 0) this.layoutUnderBar();
+  }
+  /** Everything that sits under the top bar (goal line, power/perk chips, room + team list, editor BACK) is stacked
+      from the bar's real bottom edge, so nothing hides under it or overlaps on any phone size or orientation. */
+  layoutUnderBar() {
+    const bar = document.getElementById('h-bar'), goal = document.getElementById('h-goal');
+    const fx = document.getElementById('h-fx'), team = document.getElementById('h-team'), edit = document.getElementById('h-edit');
+    if (!bar || !goal) return;
+    const css = getComputedStyle(document.documentElement);
+    const safeL = parseFloat(css.getPropertyValue('--sal')) || 0;
+    const left = Math.max(8, safeL + 6), gap = 4;
+    const top0 = bar.getBoundingClientRect().bottom + gap;
+    const set = (e: HTMLElement, prop: string, v: string) => { if (e.style.getPropertyValue(prop) !== v) e.style.setProperty(prop, v, 'important'); };
+    set(goal, 'top', top0 + 'px');
+    const g = goal.getBoundingClientRect();
+    // left column: chips, then the team list; beside the goal line when there is room, else under it
+    let y = top0;
+    const colW = Math.max(fx && fx.childElementCount ? fx.getBoundingClientRect().width : 0, team && !team.classList.contains('hidden') ? team.getBoundingClientRect().width : 0);
+    if (left + colW + 8 > g.left) y = g.bottom + gap;
+    if (fx) {
+      set(fx, 'top', y + 'px'); set(fx, 'left', left + 'px'); set(fx, 'transform', 'none');
+      if (fx.childElementCount) y = fx.getBoundingClientRect().bottom + gap;
     }
+    if (team) { set(team, 'top', y + 'px'); set(team, 'left', left + 'px'); }
+    if (edit) set(edit, 'top', Math.max(top0, g.bottom + gap) + 'px');
+    const ban = document.getElementById('h-banner'); if (ban) set(ban, 'top', Math.max(g.bottom + 10, innerHeight * 0.16) + 'px'); // round banner never covers the goal line
   }
   update(sim: Sim, pr: Prompt | null, input: Input, me = 0, room = '') {
     this.tickPops();
