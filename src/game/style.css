@@ -346,3 +346,14 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .sa-file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sa-foot { display: flex; gap: 8px; align-items: center; padding-top: 6px; } #sa-msg { font-size: 12px; color: #9be26a; } #sa-msg.err { color: #ff8a7a; }
 .sa-src b { color: #ffe27a; font-weight: 600; }
+
+/* ---------- landscape phones: action buttons in one flat row along the bottom (Dec 3, Artur) ---------- */
+@media (orientation: landscape) and (max-height: 600px), (orientation: landscape) and (pointer: coarse) {
+  #touch-actions { flex-direction: row; align-items: flex-end; gap: 6px; bottom: max(6px, env(safe-area-inset-bottom)); transform: translateX(-50%); }
+  #touch-actions .t-tri, #touch-actions .t-arc { display: contents; }
+  #touch-actions .tbtn { position: relative; left: auto; right: auto; top: auto; margin: 0; }
+  #touch-actions .tbtn.prim, #touch-actions .t-use { width: 58px !important; height: 58px !important; font-size: 13px !important; }
+  #touch-actions .t-use { width: 64px !important; height: 64px !important; font-size: 15px !important; }
+  #touch-actions .tbtn.sec { width: 52px; height: 40px; border-radius: 20px; font-size: 10px; }
+  #t-swap { order: 1; } #t-sprint { order: 2; } #t-reload { order: 3; } #t-use { order: 4; } #t-nade { order: 5; } #t-clay { order: 6; } #t-auto { order: 7; } #t-walkie { order: 8; }
+}

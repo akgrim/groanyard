@@ -14,6 +14,7 @@ import * as AU from './audio';
 import { initShared } from './sharedSounds';
 import { EditorUI } from '../editor/ui';
 import { EditorModel } from '../editor/model';
+import { initUpdater, atMenu } from './updater';
 
 const $ = (id: string) => document.getElementById(id)!;
 interface Save { voiceMute?: boolean; bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
@@ -36,7 +37,7 @@ class BootScene extends Phaser.Scene {
 
 function show(id: string | null, panel: Parameters<typeof showPanel>[0] = 'main') {
   for (const s of ['scr-title', 'scr-how', 'scr-pause', 'scr-over']) $(s).classList.toggle('hidden', s !== id);
-  if (id === 'scr-title') { showPanel(panel); startMenuRoom(); }
+  if (id === 'scr-title') { atMenu(); showPanel(panel); startMenuRoom(); }
 }
 /** The title screen's room is a real level (sim/menuRoom.ts) running in the game scene. */
 let menuToken = 0;
@@ -254,6 +255,6 @@ for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).onclick = openEditor;
 
 
 // ---------- offline (installable web app) ----------
-if ('serviceWorker' in navigator && import.meta.env.PROD) addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* offline mode is optional */ }));
+if (import.meta.env.PROD) initUpdater(() => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; return !!(sc && !sc.menu && !sc.over); });
 
 boot();
