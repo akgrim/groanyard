@@ -83,9 +83,9 @@ export function parseMap(text: string | object): GMap {
       bg: typeof f.bg === 'string' && f.bg.indexOf('data:image/') === 0 ? f.bg : (typeof f.bg === 'string' && /^[\w./-]+\.(png|jpe?g|webp)$/i.test(f.bg) ? f.bg : null),
       bgStyle: f.bgStyle || null,
       cells: f.cells instanceof Uint8Array ? f.cells : unrle(f.cells, cols * rows),
-      windows: (f.windows || []).map((w: any) => ({ cells: cellList(w.cells), dir: isDir(w.dir) ? w.dir : 'n' })),
-      doors: (f.doors || []).map((d: any, k: number) => ({ cells: cellList(d.cells), cost: Math.max(0, d.cost | 0), name: String(d.name || 'Door ' + (k + 1)).slice(0, 30), ...(d.power ? { power: true } : {}) })),
-      stairs: (f.stairs || []).map((s: any) => ({ x: s.x | 0, y: s.y | 0, w: Math.max(1, s.w | 0), h: Math.max(1, s.h | 0), dir: isDir(s.dir) ? s.dir : 'n', to: s.to | 0, ...(s.manual ? { manual: true } : {}) })),
+      windows: (f.windows || []).map((w: any) => ({ cells: cellList(w.cells), dir: isDir(w.dir) ? w.dir : 'n', ...shapeFlags(w) })),
+      doors: (f.doors || []).map((d: any, k: number) => ({ cells: cellList(d.cells), cost: Math.max(0, d.cost | 0), name: String(d.name || 'Door ' + (k + 1)).slice(0, 30), ...(d.power ? { power: true } : {}), ...shapeFlags(d) })),
+      stairs: (f.stairs || []).map((s: any) => ({ x: s.x | 0, y: s.y | 0, w: Math.max(1, s.w | 0), h: Math.max(1, s.h | 0), dir: isDir(s.dir) ? s.dir : 'n', to: s.to | 0, ...(s.manual ? { manual: true } : {}), ...shapeFlags(s) })),
       objects: (f.objects || []).filter((o: any) => o && typeof o.t === 'string').map((o: any) => ({ ...o, x: o.x | 0, y: o.y | 0 })),
       logicSub: f.logicSub instanceof Uint8Array ? f.logicSub : (typeof f.logicSub === 'string' ? unrle(f.logicSub, cols * rows * 64) : undefined),
       paintSub: f.paintSub instanceof Uint16Array ? f.paintSub : (typeof f.paintSub === 'string' ? unrle16(f.paintSub, cols * rows * 64) : undefined)
@@ -220,3 +220,5 @@ export function objBox(o: MapObject, cell = 40) {
   return { x: (o.x + 0.5) * cell + (Number(o.dx) || 0), y: (o.y + 0.5) * cell + (Number(o.dy) || 0), w: bw * cell * sw, h: cell * sh, bw: bw * cell, bh: cell,
     rot: o.ang != null ? Number(o.ang) * Math.PI / 180 : (o.turn || 0) * Math.PI / 4 };
 }
+/** AS: the per-item editor toggles (only stored when turned off) */
+function shapeFlags(o: any) { const r: any = {}; for (const k of ['keep', 'snapRot', 'snapGrid']) if (o && o[k] === false) r[k] = false; return r; }

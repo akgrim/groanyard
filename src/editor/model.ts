@@ -8,7 +8,7 @@ import { expandMap, ExpandDir } from '../sim/expand';
 import { EggSettings, defaultEgg, parseEgg } from '../sim/egg';
 import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
 import { PowerSettings, defaultPower, parsePower, PowerConsequence } from '../sim/power';
-import { TRAP_COST } from '../sim/traps';
+import { TRAP_COST, trapCells, parseTrap } from '../sim/traps';
 import { STARTER_TEXTURES } from '../sim/starter';
 import { SUB, subLen, fillCellSub, resizeSub, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
 
@@ -303,10 +303,51 @@ export class EditorModel {
     const m = (v: number) => Math.round(Math.max(OBJ_MIN_MUL, Math.min(OBJ_MAX_MUL, v)) * 1000) / 1000;
     o.sw = m(W / b.bw); o.sh = m(H / b.bh); if (o.sw === 1) delete o.sw; if (o.sh === 1) delete o.sh;
   }
+  /** AS: cell-span items (windows, doors, stairs, traps): their rectangle in cells */
+  cellRect(kind: string, i: number): { x: number; y: number; w: number; h: number } | null {
+    const f = this.floor();
+    if (kind === 'stairs') { const s = f.stairs[i]; return s ? { x: s.x, y: s.y, w: s.w, h: s.h } : null; }
+    if (kind === 'obj') { const o: any = f.objects[i]; if (!o || o.t !== 'trap') return null; const c = trapCells(parseTrap(o)!); return rectOf(c); }
+    const it = kind === 'window' ? f.windows[i] : kind === 'door' ? f.doors[i] : null; return it && it.cells.length ? rectOf(it.cells) : null;
+  }
+  /** AS: give a cell-span item a new rectangle (and facing): repaints windows / doors / stairs, sets a trap's start + Span */
+  setCellRect(kind: string, i: number, r: { x: number; y: number; w: number; h: number }, dir?: Dir) {
+    const f = this.floor(), cl = (r2: typeof r) => { const x = Math.max(0, Math.min(f.cols - 1, r2.x)), y = Math.max(0, Math.min(f.rows - 1, r2.y)); return { x, y, w: Math.max(1, Math.min(f.cols - x, r2.w)), h: Math.max(1, Math.min(f.rows - y, r2.h)) }; };
+    r = cl(r);
+    if (kind === 'obj') {
+      const o: any = f.objects[i]; if (!o || o.t !== 'trap') return; const d: Dir = dir || o.dir || 'e', horiz = d === 'e' || d === 'w';
+      if (o.kind !== 'turret') o.span = Math.max(1, Math.min(8, horiz ? r.w : r.h));
+      const n = o.kind === 'turret' ? 1 : o.span; o.dir = d;
+      o.x = d === 'w' ? r.x + n - 1 : r.x; o.y = d === 'n' ? r.y + n - 1 : r.y; if (!horiz) o.x = r.x; else o.y = r.y; return;
+    }
+    const code = kind === 'window' ? CODE.window : kind === 'door' ? CODE.door : CODE.stairs, cells: [number, number][] = [];
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) cells.push([x, y]);
+    const old = this.cellRect(kind, i); if (old) for (let y = old.y; y < old.y + old.h; y++) for (let x = old.x; x < old.x + old.w; x++) if (f.cells[y * f.cols + x] === code) f.cells[y * f.cols + x] = kind === 'stairs' ? CODE.walk : CODE.wall;
+    for (const [x, y] of cells) f.cells[y * f.cols + x] = code;
+    if (kind === 'stairs') { const s = f.stairs[i]; Object.assign(s, r); if (dir) s.dir = dir; }
+    else { const it: any = kind === 'window' ? f.windows[i] : f.doors[i]; it.cells = cells; if (dir && kind === 'window') it.dir = dir; }
+  }
+  /** AS: corner drag on a cell-span item; (ax, ay) the fixed opposite corner (world); always whole cells */
+  resizeCells(kind: string, i: number, ax: number, ay: number, px: number, py: number) {
+    const r0 = this.cellRect(kind, i); if (!r0) return; const it: any = this.cellItem(kind, i);
+    const gx = Math.round(ax / C), gy = Math.round(ay / C); let ex = Math.round(px / C), ey = Math.round(py / C);
+    if (ex === gx) ex = gx + (px >= ax ? 1 : -1); if (ey === gy) ey = gy + (py >= ay ? 1 : -1);
+    let w = Math.abs(ex - gx), h = Math.abs(ey - gy);
+    if (it && it.keep !== false) { const k = Math.max(w / r0.w, h / r0.h); w = Math.max(1, Math.round(r0.w * k)); h = Math.max(1, Math.round(r0.h * k)); }
+    this.setCellRect(kind, i, { x: ex < gx ? gx - w : gx, y: ey < gy ? gy - h : gy, w, h });
+  }
+  cellItem(kind: string, i: number): any { const f = this.floor(); return kind === 'stairs' ? f.stairs[i] : kind === 'window' ? f.windows[i] : kind === 'door' ? f.doors[i] : f.objects[i]; }
+  /** AS: turn a cell-span item by quarter turns about its centre (facing turns with it) */
+  turnCells(kind: string, i: number, q: number) {
+    const r = this.cellRect(kind, i), it = this.cellItem(kind, i); if (!r || !it || !(q = ((q % 4) + 4) % 4)) return;
+    const odd = q % 2 === 1, w = odd ? r.h : r.w, h = odd ? r.w : r.h, cx = r.x + r.w / 2, cy = r.y + r.h / 2, ring: Dir[] = ['n', 'e', 's', 'w'];
+    const dir = it.dir ? ring[(ring.indexOf(it.dir) + q) % 4] : undefined;
+    this.setCellRect(kind, i, { x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w, h }, dir);
+  }
   /** AS: rotation handle: set the angle (radians) of a prop or object */
   rotateTo(kind: 'prop' | 'obj', i: number, a: number) {
     const f = this.floor();
-    if (kind === 'obj') { const o = f.objects[i]; if (!o) return; let d = Math.round(a * 180 / Math.PI * 10) / 10; d = ((d % 360) + 360) % 360; o.ang = d; delete o.turn; return; }
+    if (kind === 'obj') { const o = f.objects[i]; if (!o) return; if (o.t === 'trap') return; let d = Math.round(a * 180 / Math.PI * 10) / 10; d = ((d % 360) + 360) % 360; o.ang = d; delete o.turn; return; }
     const p = (f.props || [])[i]; const d = PROP_DEFS[p?.kind]; if (!p || !d) return;
     if (d.faced) { const r90 = Math.round(a / (Math.PI / 2)) * (Math.PI / 2), face = faceFromRot(r90); p.face = face; delete p.diag; let t = a - FACE_ANG[face]; while (t > Math.PI) t -= 2 * Math.PI; while (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) < 1e-4) delete p.tilt; else p.tilt = t; }
     else { p.rot = a; delete p.tilt; }
@@ -343,6 +384,12 @@ export class EditorModel {
         if (nx !== p.x || ny !== p.y) { p.x = nx; p.y = ny; moved = true; }
       } else {
         const o = f.objects[s.i]; if (!o) continue;
+        if (o.snapGrid === false && WALL_ONLY.has(o.t)) { // AS: wall buys: cell next to a wall, plus a free offset along it
+          const wx = (s.x + 0.5) * C + (s.dx || 0) + dx, wy = (s.y + 0.5) * C + (s.dy || 0) + dy, sp = this.wallSpot(Math.floor(wx / C), Math.floor(wy / C)); if (!sp) continue;
+          const lim = (v: number) => Math.round(Math.max(-C / 2, Math.min(C / 2, v)) * 10) / 10, ox = lim(wx - (sp.x + 0.5) * C), oy = lim(wy - (sp.y + 0.5) * C);
+          if (sp.x !== o.x || sp.y !== o.y || ox !== (o.dx || 0) || oy !== (o.dy || 0)) { o.x = sp.x; o.y = sp.y; if (ox) o.dx = ox; else delete o.dx; if (oy) o.dy = oy; else delete o.dy; moved = true; }
+          continue;
+        }
         if (o.snapGrid === false && !WALL_ONLY.has(o.t)) { // AS: off-grid objects move freely (centre = cell centre + offset)
           const wx = Math.max(0, Math.min(f.cols * C - 1, (s.x + 0.5) * C + (s.dx || 0) + dx)), wy = Math.max(0, Math.min(f.rows * C - 1, (s.y + 0.5) * C + (s.dy || 0) + dy));
           if (this.setObjCentre(o, wx, wy)) moved = true; continue;
@@ -658,3 +705,5 @@ export class EditorModel {
   }
 }
 
+
+function rectOf(c: [number, number][]) { const xs = c.map(v => v[0]), ys = c.map(v => v[1]), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x + 1, h: Math.max(...ys) - y + 1 }; }

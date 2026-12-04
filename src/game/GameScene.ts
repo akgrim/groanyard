@@ -675,8 +675,9 @@ export class GameScene extends Phaser.Scene {
     for (const e of this.eggImgs) { e.im.destroy(); e.glow.destroy(); }
     this.eggImgs = [];
     for (const e of this.level.eggs) {
-      const glow = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.3).setDisplaySize(34, 34).setAlpha(0.35).setTint(0xc8ff80);
-      const im = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.4).setDisplaySize(18, 18);
+      const em = (e as any).m || 1, ea = (e as any).ang || 0; // AS: sized + turned
+      const glow = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.3).setDisplaySize(34 * em, 34 * em).setAlpha(0.35).setTint(0xc8ff80).setRotation(ea);
+      const im = this.add.image(e.x, e.y, 'egg_meteor').setDepth(2.4).setDisplaySize(18 * em, 18 * em).setRotation(ea);
       this.eggImgs.push({ im, glow, id: e.id, f: e.f });
     }
   }

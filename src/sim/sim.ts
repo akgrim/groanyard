@@ -1410,7 +1410,7 @@ export class Sim {
       if (z.hp <= 0 || z.f !== f || z.type === 'skitter' || z.type === 'brute') continue;
       if (Math.hypot(z.x - x, z.y - y) > TELE_NUKE_RANGE) continue;
       if (pit) {
-        z.f = pit.f; z.x = pit.x + (rand(w) - 0.5) * 80; z.y = pit.y + (rand(w) - 0.5) * 80;
+        { const u = (rand(w) - 0.5) * 80 * ((pit as any).m || 1), v = (rand(w) - 0.5) * 80 * ((pit as any).m || 1), a = (pit as any).ang || 0; z.f = pit.f; z.x = pit.x + u * Math.cos(a) - v * Math.sin(a); z.y = pit.y + u * Math.sin(a) + v * Math.cos(a); } // AS: pit area follows size + angle
         z.state = 'in'; z.win = -1;
       } else this.killZombie(z, null, 'tele');
     }
@@ -1488,7 +1488,7 @@ export class Sim {
         if (pl.out) continue;
         if (lv.papSpot && pl.f === lv.papSpot.f) {
           this.dropUnfinishedGun(pl);
-          pl.f = lv.sideSpot.f; pl.x = lv.sideSpot.x; pl.y = lv.sideSpot.y;
+          pl.f = lv.sideSpot.f; pl.x = lv.sideSpot.x; pl.y = lv.sideSpot.y; if (lv.sideSpot.ang != null) pl.ang = lv.sideSpot.ang - Math.PI / 2; // AS: arrive facing the spot's turn
         }
       }
       w.inPap = false;

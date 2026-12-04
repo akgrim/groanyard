@@ -27,7 +27,7 @@ export interface Stair { id: number; f: number; to: number; x: number; y: number
 /** AC: the mystery box is a long 1x2 crate (world units); it blocks bodies, turned with its station `turn` */
 export const CRATE_W = 76, CRATE_H = 36;
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'howie';
-export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; /** AS: size multipliers, free angle (radians; overrides turn), */ sw?: number; sh?: number; ang?: number; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
+export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; /** AS: size multipliers, free angle (radians; overrides turn), off-grid offset */ sw?: number; sh?: number; ang?: number; off?: [number, number]; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
@@ -89,10 +89,10 @@ export function buildLevel(map: GMap): Level {
     }
     for (const tr of parseTraps((f as any).traps)) lv.traps.push({ ...tr, f: fi });
     for (const o of f.objects) {
-      const X = (o.x + 0.5) * C + (Number(o.dx) || 0), Y = (o.y + 0.5) * C + (Number(o.dy) || 0), om = objMul(o), M = Math.max(om.sw, om.sh), sm = M !== 1 ? { m: M } : {};
+      const X = (o.x + 0.5) * C + (Number(o.dx) || 0), Y = (o.y + 0.5) * C + (Number(o.dy) || 0), om = objMul(o), M = Math.max(om.sw, om.sh), A = o.ang != null ? Number(o.ang) * Math.PI / 180 : (o.turn || 0) * Math.PI / 4, sm = { ...(M !== 1 ? { m: M } : {}), ...(A ? { ang: A } : {}) };
       if (o.t === 'pspawn') { if (!pspawn) pspawn = { f: fi, x: X, y: Y }; continue; }
       if (o.t === 'zspawn') { lv.zspawns.push({ f: fi, x: X, y: Y }); continue; }
-      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power, ...(o.turn ? { turn: o.turn & 7 } : {}), ...(M !== 1 ? { sw: om.sw, sh: om.sh } : {}), ...(o.ang != null ? { ang: Number(o.ang) * Math.PI / 180 } : {}) };
+      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power, ...(o.turn ? { turn: o.turn & 7 } : {}), ...(M !== 1 ? { sw: om.sw, sh: om.sh } : {}), ...(o.ang != null ? { ang: Number(o.ang) * Math.PI / 180 } : {}), ...(o.dx || o.dy ? { off: [Number(o.dx) || 0, Number(o.dy) || 0] as [number, number] } : {}) };
       if (o.t === 'gun') { const w = o.weapon || ''; if (!guns[w]) continue; st.ref = w; st.cost = o.cost != null ? o.cost | 0 : guns[w].cost || 1000; st.ammo = o.ammo != null ? o.ammo | 0 : Math.ceil(st.cost / 2); }
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
@@ -100,7 +100,7 @@ export function buildLevel(map: GMap): Level {
       else if (o.t === 'nade' || o.t === 'sticky') { st.kind = 'nade'; st.cost = o.cost != null ? o.cost | 0 : 500; st.ref = 'nades'; }
       else if (o.t === 'clay') { st.kind = 'clay'; st.cost = o.cost != null ? o.cost | 0 : 1000; st.ref = 'clay'; }
       else if (o.t === 'howie') { st.kind = 'howie'; st.cost = o.cost != null ? o.cost | 0 : 3000; st.ref = 'howie'; }
-      else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi }); continue; }
+      else if (o.t === 'egg') { lv.eggs.push({ id: lv.eggs.length, x: X, y: Y, f: fi, ...sm }); continue; }
       else if (o.t === 'feel') { lv.feels.push({ id: lv.feels.length, x: X, y: Y, f: fi }); continue; }
       else if (o.t === 'pit') { lv.pit = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }; continue; }
       else if (o.t === 'side') { lv.sideSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y, ...sm }; continue; }
@@ -209,5 +209,6 @@ export function mountWallBuys(lv: Level) {
     taken.add(st.f + ':' + x + ',' + y);
     st.cx = x; st.cy = y; st.wall = d;
     st.x = (x + 0.5 + dx * 0.36) * C; st.y = (y + 0.5 + dy * 0.36) * C;
+    if (st.off) { const lim = (v: number) => Math.max(-C / 2, Math.min(C / 2, v)); if (dx) st.y += lim(st.off[1]); else st.x += lim(st.off[0]); } // AS: free offset along the wall
   }
 }

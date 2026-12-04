@@ -374,8 +374,10 @@ export class EditorUI {
     }
   }
   /** AS: the selection box of one prop or object (world centre, size, angle) */
-  selBox(q: { kind: string; i: number }): { x: number; y: number; w: number; h: number; rot: number } | null {
+  selBox(q: { kind: string; i: number }): { x: number; y: number; w: number; h: number; rot: number; cell?: boolean } | null {
     const f = this.model.floor();
+    const cr = (q.kind === 'window' || q.kind === 'door' || q.kind === 'stairs' || (q.kind === 'obj' && f.objects[q.i]?.t === 'trap')) ? this.model.cellRect(q.kind, q.i) : null;
+    if (cr) { const l = this.selLayer(q as any); if (l && this.lock[l]) return null; return { x: (cr.x + cr.w / 2) * C, y: (cr.y + cr.h / 2) * C, w: cr.w * C, h: cr.h * C, rot: 0, cell: true }; }
     if (q.kind === 'prop') { if (this.lock.props) return null; const p = (f.props || [])[q.i]; if (!p) return null; const { w, h, rot } = propSize(p); return { x: p.x, y: p.y, w, h, rot }; }
     if (q.kind === 'obj') { const o = f.objects[q.i]; if (!o) return null; const l = objLayer(o.t); if (this.lock[l]) return null; return objBox(o, C); }
     return null;
@@ -388,7 +390,7 @@ export class EditorUI {
   selSection() {
     const m = this.model, it = m.selItem();
     if (!it || !m.sel || m.sel.kind === 'prop') return;
-    const d = el('details', { class: 'sec', open: 'open' }, [el('summary', { text: 'Selected: ' + this.selName() }), ...(m.sel.kind === 'obj' ? [this.shapeToggles(it)] : []), ...this.propSheet(it)]);
+    const d = el('details', { class: 'sec', open: 'open' }, [el('summary', { text: 'Selected: ' + this.selName() }), this.shapeToggles(it), ...this.propSheet(it)]);
     this.side.appendChild(d);
   }
   renderPalette() {
@@ -653,12 +655,12 @@ export class EditorUI {
       if (sb) {
         const { x: rx, y: ry, w, h, rot } = sb, cs = Math.cos(rot), sn = Math.sin(rot), tol = 12 / this.cam.z;
         const ry0 = -(h / 2 + 3 + 22 / this.cam.z), RX = rx - ry0 * sn, RY = ry + ry0 * cs;
-        if (Math.hypot(world0.x - RX, world0.y - RY) <= tol) { this.stroke = { rotate: true, kind: g1[0].kind, i: g1[0].i, cx: rx, cy: ry, pushed: false }; return; }
+        if (Math.hypot(world0.x - RX, world0.y - RY) <= tol) { this.stroke = { rotate: true, kind: g1[0].kind, i: g1[0].i, cx: rx, cy: ry, pushed: false, cell: !!sb.cell, q: 0 }; return; }
         for (const [hx, hy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
           const lx = hx * (w / 2 + 3), ly = hy * (h / 2 + 3), X = rx + lx * cs - ly * sn, Y = ry + lx * sn + ly * cs;
           if (Math.hypot(world0.x - X, world0.y - Y) <= tol) {
             const ax = -hx * w / 2, ay = -hy * h / 2;
-            this.stroke = { resize: true, kind: g1[0].kind, i: g1[0].i, hx, hy, rot, ax: rx + ax * cs - ay * sn, ay: ry + ax * sn + ay * cs, pushed: false };
+            this.stroke = { resize: true, cell: !!sb.cell, kind: g1[0].kind, i: g1[0].i, hx, hy, rot, ax: rx + ax * cs - ay * sn, ay: ry + ax * sn + ay * cs, pushed: false };
             return;
           }
         }
@@ -729,14 +731,16 @@ export class EditorUI {
     else if (s.resize) {
       const w = this.toWorld(p.x, p.y);
       if (!s.pushed) { m.push(); s.pushed = true; }
-      if (s.kind === 'obj') m.resizeObj(s.i, s.ax, s.ay, s.hx, s.hy, s.rot, w.x, w.y, this.shiftDown);
+      if (s.cell) m.resizeCells(s.kind, s.i, s.ax, s.ay, w.x, w.y);
+      else if (s.kind === 'obj') m.resizeObj(s.i, s.ax, s.ay, s.hx, s.hy, s.rot, w.x, w.y, this.shiftDown);
       else m.resizeProp(s.i, s.ax, s.ay, s.hx, s.hy, s.rot, w.x, w.y, this.shiftDown);
       s.changed = true; this.overlayDirty = true; this.needsDraw = true;
     }
     else if (s.rotate) { // AS: rotation handle; 15° steps unless the item's Snap rotation is off (or Shift)
-      const w = this.toWorld(p.x, p.y), it: any = s.kind === 'obj' ? m.floor().objects[s.i] : (m.floor().props || [])[s.i]; if (!it) return;
+      const w = this.toWorld(p.x, p.y), it: any = s.cell ? m.cellItem(s.kind, s.i) : s.kind === 'obj' ? m.floor().objects[s.i] : (m.floor().props || [])[s.i]; if (!it) return;
       if (!s.pushed) { m.push(); s.pushed = true; }
       let a = Math.atan2(w.y - s.cy, w.x - s.cx) + Math.PI / 2;
+      if (s.cell) { const q = Math.round(a / (Math.PI / 2)); if (q !== s.q) { m.turnCells(s.kind, s.i, q - s.q); s.q = q; s.changed = true; this.overlayDirty = true; this.needsDraw = true; } return; } // painted cells: 90° turns
       if (it.snapRot !== false && !this.shiftDown) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
       m.rotateTo(s.kind, s.i, a); s.changed = true; this.overlayDirty = true; this.needsDraw = true;
     }
@@ -941,8 +945,9 @@ export class EditorUI {
     for (const q of m.group()) {
       const it = q.kind === 'prop' ? (f.props || [])[q.i] : q.kind === 'obj' ? f.objects[q.i] : q.kind === 'window' ? f.windows[q.i] : q.kind === 'door' ? f.doors[q.i] : f.stairs[q.i];
       if (!it) continue;
-      if (q.kind === 'prop' || q.kind === 'obj') {
-        const b = this.selBox(q)!; box(0, 0, b.w + 6, b.h + 6, b.rot, b.x, b.y);
+      const sbq = this.selBox(q);
+      if (sbq) {
+        const b = sbq; box(0, 0, b.w + 6, b.h + 6, b.rot, b.x, b.y);
         if (m.group().length === 1) { // AS: rotation handle above the box
           c.save(); c.translate(b.x, b.y); c.rotate(b.rot); const ty = -(b.h / 2 + 3 + 22 / z);
           c.strokeStyle = '#4fd1ff'; c.lineWidth = 1.5 / z; c.beginPath(); c.moveTo(0, -(b.h / 2 + 3)); c.lineTo(0, ty); c.stroke();

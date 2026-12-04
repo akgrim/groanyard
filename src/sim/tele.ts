@@ -20,7 +20,7 @@ export const EEROOM_DROP_CHANCE = 0.30;
 export const TELE_LINK_HOLD = 0.8;
 export const TELE_RADIUS = 52;
 
-export interface TeleSpot { f: number; x: number; y: number; cx: number; cy: number; /** AS: size multiplier */ m?: number }
+export interface TeleSpot { f: number; x: number; y: number; cx: number; cy: number; /** AS: size multiplier, angle (radians) */ m?: number; ang?: number }
 
 export type TelePhase = 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown';
 

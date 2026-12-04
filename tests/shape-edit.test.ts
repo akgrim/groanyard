@@ -38,3 +38,25 @@ it('AS: the game follows size + angle (box collision, reach); AT: invisiwall let
   const i = F.grid.findIndex(v => v === CODE.walk); F.grid[i] = CODE.invis;
   expect(sim.lightBlock(0, i % F.cols, Math.floor(i / F.cols))).toBe(false);
 });
+it('AS: doors / stairs / traps resize + turn by cells; toggles saved', () => {
+  const m = new EditorModel(newMap(20, 14)), f = m.floor();
+  f.doors.push({ cells: [[5, 5], [6, 5]], cost: 750, name: 'D' }); f.cells[5 * f.cols + 5] = CODE.door; f.cells[5 * f.cols + 6] = CODE.door;
+  (f.doors[0] as any).keep = false;
+  m.resizeCells('door', 0, 5 * C, 5 * C, 9 * C + 3, 6 * C - 2);
+  expect(m.cellRect('door', 0)).toEqual({ x: 5, y: 5, w: 4, h: 1 });
+  m.turnCells('door', 0, 1); expect(m.cellRect('door', 0)).toMatchObject({ w: 1, h: 4 });
+  f.objects.push({ t: 'trap', x: 2, y: 2, dir: 'e', span: 3 } as any);
+  m.resizeCells('obj', 0, 2 * C, 2 * C, 7 * C, 3 * C); expect((f.objects[0] as any).span).toBe(5);
+  m.turnCells('obj', 0, 1); expect((f.objects[0] as any).dir).toBe('s');
+  const back = parseMap(JSON.parse(JSON.stringify(serializeMap(m.map)))).floors[0];
+  expect((back.doors[0] as any).keep).toBe(false);
+});
+it('AS: wall-buy offset along the wall; egg turned', () => {
+  const map = houseMap(), F0 = map.floors[0], gun = F0.objects.find(o => o.t === 'gun');
+  const egg = { t: 'egg', x: 3, y: 3, ang: 45 } as any; F0.objects.push(egg);
+  const a = buildLevel(houseMap()).stations.find(s => s.kind === 'gun');
+  if (gun) { gun.dx = 10; gun.dy = 10; }
+  const lv = buildLevel(map), b = lv.stations.find(s => s.kind === 'gun');
+  if (a && b) expect(Math.abs(b.x - a.x) + Math.abs(b.y - a.y)).toBeCloseTo(10);
+  expect((lv.eggs[lv.eggs.length - 1] as any).ang).toBeCloseTo(Math.PI / 4);
+});
