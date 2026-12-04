@@ -373,7 +373,7 @@ export class EditorModel {
     if (!this.playerSpawn()) out.push('No player start yet: the game will use the middle of the first floor.');
     const anyWin = this.map.floors.some(f => f.windows.length), anyZ = this.map.floors.some(f => f.objects.some(o => o.t === 'zspawn') || f.cells.some(v => v === CODE.zspawn));
     if (!anyWin && !anyZ) out.push('No windows or zombie spawns: zombies will have nowhere to come from.');
-    this.map.floors.forEach((f, i) => f.stairs.forEach(s => { if (s.to === i || s.to < 0 || s.to >= this.map.floors.length) out.push(`Stairs on "${f.name}" lead nowhere. Pick a floor in their settings.`); }));
+    this.map.floors.forEach((f, i) => f.stairs.forEach(s => { if (s.to < 0 || s.to >= this.map.floors.length) out.push(`Stairs on "${f.name}" lead nowhere. Pick a floor in their settings.`); }));
     return out;
   }
 

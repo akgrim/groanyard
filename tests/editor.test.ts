@@ -188,7 +188,7 @@ describe('editor: stairs and floors', () => {
     expect(m.map.floors[0].stairs.map(s => s.to)).toEqual([1]);
   });
   it('warns about stairs that lead nowhere and maps with no zombie entry', () => {
-    const m = new EditorModel(newMap(10, 10)); m.placeStairs(1, 1, 1, 2, 'n', 1); m.map.floors[0].stairs[0].to = 0;
+    const m = new EditorModel(newMap(10, 10)); m.placeStairs(1, 1, 1, 2, 'n', 1); m.map.floors[0].stairs[0].to = 99; // same floor is allowed now (X); an unknown floor still warns
     const w = m.warnings().join(' ');
     expect(w).toMatch(/player start/); expect(w).toMatch(/zombies will have nowhere/); expect(w).toMatch(/lead nowhere/);
   });

@@ -439,8 +439,8 @@ export class EditorUI {
     }
     if (s.kind === 'stairs') {
       out.push(this.field('Walk this way to go up', dirs(it.dir, d => set('dir', d))));
-      const floors = m.map.floors.map((f, i) => [i, `${i + 1}. ${f.name}`] as [number, string]).filter(o => o[0] !== m.fi);
-      out.push(this.field('Leads to', floors.length ? sel(floors, it.to, v => set('to', +v)) : el('span', { text: 'Add a floor first' })));
+      const floors = m.map.floors.map((f, i) => [i, i === m.fi ? 'Same room (stairs start here)' : `${i + 1}. ${f.name}`] as [number, string]);
+      out.push(this.field('Destination', sel(floors, it.to, v => set('to', +v))));
       out.push(el('p', { class: 'hint', text: `${it.w} × ${it.h} cells. The same spot on the other floor becomes the landing.` }));
     }
     if (s.kind === 'obj') {
@@ -764,13 +764,13 @@ export class EditorUI {
     if (this.vis.walls) f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label(d.power ? '⚡ power' : ('$' + d.cost), cx, cy - 7, 12, d.power ? '#9fd0e8' : undefined); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
     // stairs (this floor's, and landings of stairs from other floors)
     if (this.vis.walls) m.map.floors.forEach((g, gi) => g.stairs.forEach(s => {
-      const mine = gi === m.fi, landing = s.to === m.fi; if (!mine && !landing) return;
+      const mine = gi === m.fi, landing = s.to === m.fi && gi !== m.fi; if (!mine && !landing) return;
       const x = s.x * C, y = s.y * C, w = s.w * C, h = s.h * C, v = DIRV[s.dir];
       c.setLineDash(mine ? [] : [6, 5]); c.strokeStyle = '#ffe27a'; c.lineWidth = 3 / z; c.strokeRect(x, y, w, h); c.setLineDash([]);
       const cx = x + w / 2, cy = y + h / 2, len = (v[0] ? w : h) * 0.4;
       arrow(cx - v[0] * len, cy - v[1] * len, cx + v[0] * len, cy + v[1] * len, '#ffe27a', 3);
       c.strokeStyle = '#ff9a3c'; c.lineWidth = 2; c.beginPath(); if (v[0]) { c.moveTo(cx, y); c.lineTo(cx, y + h); } else { c.moveTo(x, cy); c.lineTo(x + w, cy); } c.stroke();
-      label(mine ? `to ${s.to + 1}. ${m.map.floors[s.to]?.name ?? '?'}` : `from ${gi + 1}. ${g.name}`, cx, y - 9, 11, '#ffe27a');
+      label(mine ? (s.to === gi ? 'same room' : `to ${s.to + 1}. ${m.map.floors[s.to]?.name ?? '?'}`) : `from ${gi + 1}. ${g.name}`, cx, y - 9, 11, '#ffe27a');
     }));
     // teleporter → link pad lines (W)
     if (this.vis.machines) f.objects.forEach((o, i) => {

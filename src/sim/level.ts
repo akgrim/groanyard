@@ -75,10 +75,10 @@ export function buildLevel(map: GMap): Level {
       lv.doors.push({ id, f: fi, cells, cx: sx / cells.length * C, cy: sy / cells.length * C, cost: d.cost, name: d.name, power: !!d.power });
     }
     for (const s of f.stairs) {
-      const to = s.to | 0; if (to < 0 || to >= map.floors.length || to === fi) continue;
+      const to = s.to | 0; if (to < 0 || to >= map.floors.length) continue; // to === fi: same room (X), walking across keeps you there
       const id = lv.stairs.length;
       lv.stairs.push({ id, f: fi, to, x: s.x, y: s.y, w: Math.max(1, s.w), h: Math.max(1, s.h), dir: s.dir });
-      for (const g of [fi, to]) {
+      for (const g of to === fi ? [fi] : [fi, to]) {
         const G = lv.floors[g];
         for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) if (x >= 0 && y >= 0 && x < G.cols && y < G.rows) { G.stairOf[y * G.cols + x] = id; G.grid[y * G.cols + x] = CODE.stairs; }
       }
