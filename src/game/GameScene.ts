@@ -25,6 +25,7 @@ import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
 import { writeWorld } from '../net/snapshot';
 import type { Seat } from '../net/session';
+import { remotePos } from '../net/session';
 import { EMPTY_CMD } from '../sim/types';
 import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
@@ -322,18 +323,18 @@ export class GameScene extends Phaser.Scene {
     }
     while (c.evQueue.length) this.handleEvents(c.evQueue.shift()!);
     const ip = c.interp(performance.now()); if (!ip) return;
-    const L = (a: number, b: number) => a + (b - a) * ip.t;
+    // everyone else ~100 ms in the past, blended between snapshots (extrapolated briefly when one is late)
     for (const z of w.zombies) {
-      const A = ip.a['Z' + z.id], B = ip.b['Z' + z.id];
-      if (A && B) { z.x = L(A[1], B[1]); z.y = L(A[2], B[2]); } else if (A) { z.x = A[1]; z.y = A[2]; }
+      const q = remotePos(ip.a['Z' + z.id], ip.b['Z' + z.id], ip.t, 1, 2); if (q) { z.x = q.x; z.y = q.y; }
       this.prev.delete(z.id);
     }
     for (const pl of w.players) {
       if (pl.id === this.me) continue;
-      const A = ip.a['p' + pl.id], B = ip.b['p' + pl.id];
-      if (A && B) { pl.x = L(A[0], B[0]); pl.y = L(A[1], B[1]); }
+      const q = remotePos(ip.a['p' + pl.id], ip.b['p' + pl.id], ip.t, 0, 1); if (q) { pl.x = q.x; pl.y = q.y; }
       this.prev.delete(-1 - pl.id);
     }
+    // thrown grenades fly smoothly too (bullets are sent once and flown locally)
+    for (const n of w.nades) { const q = remotePos(ip.a['N' + n.id], ip.b['N' + n.id], Math.min(ip.t, 1), 0, 1); if (q) { n.x = q.x; n.y = q.y; } }
   }
   /** Title-screen room: strapped → wiggle both controls → free to walk → USE at the chair to sit. */
   menuStep(cmd: ReturnType<Input['sample']>) {

@@ -12,6 +12,18 @@ Free to run: no server of ours, no paid relay.
 - Snapshots: 15 per second. The world is flattened into small keyed arrays (positions to 0.1 px for players, 1 px for zombies; angles rounded). Each snapshot is a **delta** against the newest snapshot that client has acknowledged: only changed keys, and for arrays only the changed slots. If a baseline is lost the host just sends a full one. Bullets are sent once (start point + velocity) and clients fly them locally.
 - Events (shots, hits, buys, doors, banners, game over) go on the reliable channel.
 - Your own movement is **predicted** right away and re-checked against each snapshot (unacknowledged inputs are replayed; small corrections are blended in). Everyone else is **interpolated** about 100 ms in the past, so they move smoothly.
+- **Smoothing (Dec 3, 9 PM).** Snapshots are placed on the timeline by the host's tick (not by when they arrived), with a slowly averaged clock offset, so network jitter no longer turns into motion jitter. Remote players, zombies and thrown grenades are drawn 100 ms behind, blended between the two snapshots around that time. If the newer snapshot is late, things keep moving on their last velocity for up to 100 ms, then hold. Teleport-sized jumps (respawn, window entry, stairs) are never blended. Bullets are sent once and flown locally. Your own player is predicted and corrections glide in over ~70 ms. Snapshots are deltas with quantized numbers (0.1 px players, 1 px zombies, angles to 0.05 rad). The send rate is 15/s, with a per-client token bucket capped at 16 KB/s (1 s burst) that skips a snapshot only in a flood; the next delta catches up.
+- **Measured (tests/net-smooth.test.ts).** One host and one client, 40 s of play, 60 ms one-way plus 0–120 ms random jitter (out-of-order arrivals) and 10 % loss on the fast channel, client drawing at 60 fps:
+
+  | | before (arrival-time buffer) | after |
+  |---|---|---|
+  | frame-to-frame jerk of remote things (mean / 95th pct, px) | 0.16 / 1.00 | 0.04 / 0.21 |
+  | frames where a moving remote thing froze | 8.8 % | 1.3 % |
+  | drawn vs true position (mean / 95th pct, px) | 0.84 / 2.98 | 0.51 / 1.38 |
+  | own-player correction per snapshot (mean / 95th pct, px) | 0.26 / 0.14 | 0.26 / 0.14 (unchanged; prediction was already exact) |
+  | bandwidth host → client | 3.3 KB/s | 3.3 KB/s (no snapshots skipped) |
+
+  About 6 % of frames were drawn with extrapolation (late packets). Real phones on real mobile networks weren't tested here (the build box blocks WebRTC UDP).
 - In co-op you only see your own point popups, damage flashes and shop sounds. Teammates have name tags and a green ring; the HUD lists each player's points or DOWN/OUT. Downed players can be revived by holding Use. If you bleed out the camera follows a teammate.
 - Pausing online only covers your screen; the game keeps going. If the host leaves, everyone gets "The host closed the room." If a client leaves, their player is removed and the game goes on.
 

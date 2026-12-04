@@ -16,6 +16,11 @@ export const NET_VERSION = 5;  // 5: characters (crew) in start + snapshots; 4: 
 export const MAX_PLAYERS = 4;
 export const SNAP_EVERY = 2;      // ticks per snapshot (30 Hz sim -> 15 Hz snapshots)
 export const INTERP_MS = 100;
+/** When snapshots are late, keep remote things moving on their last velocity for at most this long, then hold. */
+export const EXTRAP_MS = 100;
+/** Send-rate cap per client (bytes/s, token bucket). Normal play is 1.5-7.5 KB/s, so this only bites in floods. */
+export const MAX_BPS = 16000;
+const TICK_MS = 1000 / 30;
 
 export interface Link {
   id: string;
@@ -23,7 +28,7 @@ export interface Link {
   sendFast(msg: any): void;
   close(): void;
 }
-export interface Seat { seat: number; /** player index in the sim, -1 until placed */ pi: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean }
+export interface Seat { seat: number; /** player index in the sim, -1 until placed */ pi: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean; tokens?: number }
 /** A saved player nobody controls right now (online Save and Quit): a joiner can take it over. */
 export interface OfferSlot { k: number; name: string; points: number; weapons: string[]; round: number }
 export interface MidStart { mapId: string; seed: number; n: number; names: string[]; crews: number[] }
@@ -34,7 +39,7 @@ const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'clay', 'knife'];
 export class NetHost {
   seats: (Seat | null)[] = [null, null, null, null];
   started = false; snapSeq = 0; evBuf: SimEvent[] = []; cache = newCache();
-  bytesOut = 0; bytesStart = Date.now();
+  bytesOut = 0; bytesStart = Date.now(); skipped = 0;
   onLobby: (l: LobbyInfo) => void = () => {};
   onPeerLeft: (seat: number, name: string) => void = () => {};
   /** Drop-in: someone said hello while the game runs. Without a handler late joiners are turned away. */
@@ -136,13 +141,17 @@ export class NetHost {
     const evs = this.evBuf.length ? this.evBuf.splice(0) : null;
     for (const seatIdx of order) {
       const s = this.seats[seatIdx]!; if (!s.link || s.left || s.pi <= 0) continue;
+      // send-rate cap: a token bucket refilled at MAX_BPS (one snapshot every SNAP_EVERY ticks). Over budget = skip this
+      // snapshot; the next one is a delta against what the client acknowledged, so nothing is lost but freshness.
+      s.tokens = Math.min(MAX_BPS, (s.tokens ?? MAX_BPS) + MAX_BPS * SNAP_EVERY / 30); // up to 1 s of burst
+      if (s.tokens < 0) { this.skipped++; continue; }
       const base = s.acked >= 0 ? s.hist.get(s.acked) || null : null;
       const d = diff(base, flat, seq, base ? s.acked : -1);
       s.hist.set(seq, flat);
       for (const k of s.hist.keys()) if (k < seq - 40) s.hist.delete(k);
       const msg = { t: 'snap', d };
       s.link.sendFast(msg);
-      const n = bytes(msg); s.sent += n; this.bytesOut += n;
+      const n = bytes(msg); s.sent += n; this.bytesOut += n; s.tokens -= n;
       if (evs) { const em = { t: 'ev', s: seq, e: evs }; s.link.sendRel(em); const m = bytes(em); s.sent += m; this.bytesOut += m; }
     }
   }
@@ -158,7 +167,12 @@ export class NetClient {
   seat = -1; me = 0; code = '';
   inSeq = 0; pending: { s: number; c: Cmd }[] = [];
   hist = new Map<number, Flat>(); lastSnap = -1;
-  buf: { at: number; f: Flat }[] = []; fresh: Flat | null = null;
+  buf: { at: number; st: number; f: Flat }[] = []; fresh: Flat | null = null;
+  /** Smoothing (Dec 3, item K): time snapshots by the host's tick, not by when they arrived, so network jitter
+   *  doesn't become motion jitter; extrapolate briefly when late. false = the old arrival-time buffer (for measuring). */
+  smooth = true;
+  /** local clock minus host clock (ms), averaged; render time = now - off - INTERP_MS in host time */
+  off = NaN; lateFrames = 0; extrapFrames = 0;
   evQueue: SimEvent[][] = [];
   bytesIn = 0; t0 = Date.now();
   onWelcome: (seat: number, code: string) => void = () => {};
@@ -191,7 +205,10 @@ export class NetClient {
         const f = applyDelta(base || null, d);
         this.hist.set(d.s, f); this.lastSnap = d.s;
         for (const k of this.hist.keys()) if (k < d.s - 40) this.hist.delete(k);
-        this.buf.push({ at: now, f }); while (this.buf.length > 12) this.buf.shift();
+        const st = (Array.isArray(f.g) ? f.g[0] : d.s * 2) * TICK_MS, o = now - st;
+        // average the clock offset (slowly, so jitter averages out); re-sync at once after a big jump (start, tab sleep)
+        this.off = !Number.isFinite(this.off) || Math.abs(o - this.off) > 600 ? o : this.off + (o - this.off) * 0.05;
+        this.buf.push({ at: now, st, f }); while (this.buf.length > 20) this.buf.shift();
         this.fresh = f;
         break;
       }
@@ -213,6 +230,20 @@ export class NetClient {
   /** Two snapshots that bracket the render time, and the blend between them. */
   interp(now: number): { a: Flat; b: Flat; t: number } | null {
     if (!this.buf.length) return null;
+    if (this.smooth && Number.isFinite(this.off)) {
+      const rt = now - this.off - INTERP_MS, n = this.buf.length;
+      for (let i = n - 1; i > 0; i--) {
+        const A = this.buf[i - 1], B = this.buf[i];
+        if (A.st <= rt) {
+          const span = Math.max(1, B.st - A.st);
+          if (rt <= B.st) return { a: A.f, b: B.f, t: (rt - A.st) / span };
+          // late: the newest snapshot is older than the render time. Extrapolate a little, then hold.
+          this.lateFrames++; if (rt - B.st <= EXTRAP_MS) this.extrapFrames++;
+          return { a: A.f, b: B.f, t: 1 + Math.min(rt - B.st, EXTRAP_MS) / span };
+        }
+      }
+      const f = this.buf[0].f; return { a: f, b: f, t: 0 };
+    }
     const rt = now - INTERP_MS;
     for (let i = this.buf.length - 1; i > 0; i--) {
       const A = this.buf[i - 1], B = this.buf[i];
@@ -235,3 +266,16 @@ export function makeRoomCode(rand: () => number = Math.random): string {
   let s = ''; for (let i = 0; i < 5; i++) s += CODE_CHARS[Math.floor(rand() * CODE_CHARS.length)]; return s;
 }
 export function normCode(s: string) { return s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); }
+
+/** Remote position between two snapshot entries (index ix/iy into the entry arrays). t in 0..1 blends, t > 1
+ *  extrapolates on the last velocity. A teleport-sized jump (respawn, window entry, floor change) is never blended. */
+export function remotePos(A: any[] | undefined, B: any[] | undefined, t: number, ix: number, iy: number): { x: number; y: number } | null {
+  if (A && B) {
+    const ax = A[ix], ay = A[iy], bx = B[ix], by = B[iy];
+    if (Math.hypot(bx - ax, by - ay) > 150) return t < 0.5 ? { x: ax, y: ay } : { x: bx, y: by };
+    return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t };
+  }
+  if (B && t >= 0.5) return { x: B[ix], y: B[iy] };
+  if (A) return { x: A[ix], y: A[iy] };
+  return null;
+}
