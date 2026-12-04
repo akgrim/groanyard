@@ -48,6 +48,8 @@ export interface Prompt { kind: string; ref: number; cost: number; text: string;
 
 /** Dry-fire clicks per trigger pull before the gun goes quiet (Artur, Dec 3 9 PM). */
 export const EMPTY_CLICKS = 3;
+/** AL: second grenade tap within this many ticks (~0.35 s) = quick throw */
+export const QUICK_NADE_TICKS = 11;
 export class Sim {
   level: Level; world: World; nav: NavFloor[];
   private navEvery: number;
@@ -1533,8 +1535,11 @@ export class Sim {
   updatePlayerNade(p: Player, cmd: Cmd) {
     if (cmd.clay && p.clayOwned && p.claymores > 0) this.placeClaymore(p);
     if (cmd.nade && !p.nadeArmed && p.nades > 0) {
-      p.nadeArmed = true; p.nadeKind = 'sticky'; p.cookT = 0;
+      p.nadeArmed = true; p.nadeKind = 'sticky'; p.cookT = 0; (p as any).armTick = this.world.tick;
       this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id });
+    } else if (cmd.nade && p.nadeArmed && p.cookT <= 0 && !cmd.aiming && this.world.tick - ((p as any).armTick ?? -99) <= QUICK_NADE_TICKS) {
+      // AL: a fast double-tap = quick throw where you're facing (default power); a single / slow tap stays the aimed throw
+      this.throwNade(p, { ...cmd, aim: cmd.aim, power: 70 });
     } else if (cmd.nade && p.nadeArmed && p.cookT <= 0 && !cmd.aiming) {
       p.nadeArmed = false; p.cookT = 0;
       this.ev({ type: 'nade', s: 'cancel', p: p.id });

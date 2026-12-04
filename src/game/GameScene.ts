@@ -159,6 +159,10 @@ export class GameScene extends Phaser.Scene {
     this.input2 = new Input(document.getElementById('game')!, document.getElementById('touch')!);
     this.hud = new Hud();
     this.input2.autoShoot = d.settings.autoShoot;
+    this.input2.autoUsable = () => { const me = this.sim.world.players[this.me]; if (!me || me.out || me.downed) return false; const pr = this.sim.prompt(me); return !!pr && (pr.kind === 'window' || pr.kind === 'revive'); };
+    this.input2.needsReload = () => { const me = this.sim.world.players[this.me]; if (!me || me.out || me.downed || me.reloadT > 0) return null; const ws = me.weapons[me.cur]; if (!ws || ws.res <= 0 || ws.upT > 0) return null; const d = this.sim.wdef(ws); return ws.mag <= 0 ? 'empty' : ws.mag < d.mag ? 'partial' : null; };
+    this.input2.canSwitch = () => { const me = this.sim.world.players[this.me]; if (!me || me.out || me.downed || me.weapons.length < 2) return false; const ws = me.weapons[me.cur]; return !!ws && ws.mag <= 0 && ws.res <= 0 && me.weapons.some((o, i) => i !== me.cur && (o.mag > 0 || o.res > 0)); };
+    this.input2.onAutoFlag = (n, on) => { this.menuNote = ''; this.hud.toast?.(`${n}: ${on ? 'ON' : 'OFF'}`); };
     this.input2.repairing = () => { const me = this.sim.world.players[this.me]; if (!me || me.out || me.downed) return false; const pr = this.sim.prompt(me); return !!pr && pr.kind === 'window'; };
     this.hud.show(this.input2.usingTouch);
     document.getElementById('touch')!.classList.toggle('menu-mode', this.menu);

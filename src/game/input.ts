@@ -27,7 +27,17 @@ export class Input {
   repairing: () => boolean = () => false;
   takeAutoToggle() { const v = this.autoToggle; this.autoToggle = false; return v; }
   private dbl(d: DoubleTap, t = performance.now()) { if (d.tap(t)) this.autoToggle = true; }
-  private useTap(t?: number) { if (this.repairing()) this.dbl(this.dtUse, t); else this.dtUse.reset(); }
+  /** AL (Artur, Dec 4): double-tap USE = auto-use (windows + revives only), double-tap R = auto-reload,
+   *  double-tap SWAP = auto-switch when the gun runs dry. AUTO (auto-shoot) stays on its button / right stick. */
+  autoUse = false; autoReload = false; autoSwitch = false;
+  private dtSwap = new DoubleTap();
+  onAutoFlag: (name: string, on: boolean) => void = () => {};
+  autoUsable: () => boolean = () => false;
+  needsReload: () => 'empty' | 'partial' | null = () => null;
+  canSwitch: () => boolean = () => false;
+  private idleT = 0;
+  private flag(d: DoubleTap, k: 'autoUse' | 'autoReload' | 'autoSwitch', label: string, t = performance.now()) { if (d.tap(t)) { this[k] = !this[k]; this.onAutoFlag(label, this[k]); } }
+  private useTap(t?: number) { this.flag(this.dtUse, 'autoUse', 'Auto-use (windows + revive)', t); }
   autoR = AUTO_R_STILL;
   pauseRequested = false;
   sprintOn = false;
@@ -62,8 +72,8 @@ export class Input {
       const k = e.key.toLowerCase();
       if (k === 'escape' || k === 'p') { this.pauseRequested = true; return; }
       if (!this.keys.has(k)) {
-        if (k === 'r') { this.latch.reload = true; this.dbl(this.dtR, e.timeStamp || performance.now()); }
-        if (k === 'q' || k === 'tab') this.latch.swap = true;
+        if (k === 'r') { this.latch.reload = true; this.flag(this.dtR, 'autoReload', 'Auto-reload', e.timeStamp || performance.now()); }
+        if (k === 'q' || k === 'tab') { this.latch.swap = true; this.flag(this.dtSwap, 'autoSwitch', 'Auto-switch on empty', e.timeStamp || performance.now()); }
         if (k === 'e' || k === 'f') { this.latch.use = true; this.useTap(e.timeStamp || performance.now()); }
         if (k === 'g') this.latch.nade = true;
         if (k === 'c') this.latch.clay = true;
@@ -120,8 +130,8 @@ export class Input {
     this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; this.useTap(); }, () => { this.touchUse = false; });
     // AM: the buy / use prompt itself is a button (tap = USE, hold = hold USE, e.g. boarding a window)
     this.hold('h-prompt', () => { this.touchUse = true; this.latch.use = true; this.useTap(); }, () => { this.touchUse = false; });
-    this.hold('t-reload', () => { this.latch.reload = true; this.dbl(this.dtR); });
-    this.hold('t-swap', () => { this.latch.swap = true; });
+    this.hold('t-reload', () => { this.latch.reload = true; this.flag(this.dtR, 'autoReload', 'Auto-reload'); });
+    this.hold('t-swap', () => { this.latch.swap = true; this.flag(this.dtSwap, 'autoSwitch', 'Auto-switch on empty'); });
     this.hold('t-nade', () => { this.latch.nade = true; });
     this.hold('t-clay', () => { this.latch.clay = true; });
     this.hold('t-sprint', () => { this.sprintOn = !this.sprintOn; this.syncSprintBtn(); });
@@ -240,8 +250,8 @@ export class Input {
       if (btn(7)) fire = true;
       if (btn(0)) use = true;
       if (pressed(0)) { this.latch.use = true; this.useTap(); }
-      if (pressed(2)) { this.latch.reload = true; this.dbl(this.dtR); }
-      if (pressed(3)) this.latch.swap = true;
+      if (pressed(2)) { this.latch.reload = true; this.flag(this.dtR, 'autoReload', 'Auto-reload'); }
+      if (pressed(3)) { this.latch.swap = true; this.flag(this.dtSwap, 'autoSwitch', 'Auto-switch on empty'); }
       if (pressed(5)) this.latch.nade = true;
       if (pressed(4) || pressed(13)) this.latch.clay = true;
       if (pressed(1) || pressed(11)) this.latch.knife = true;
@@ -265,6 +275,11 @@ export class Input {
       const l = Math.hypot(a.x - a.ox, a.y - a.oy);
       power = Math.max(30, Math.min(100, (l / R) * 100));
     }
+    // AL: the auto flags
+    this.idleT = fire ? 0 : this.idleT + 1 / 30;
+    if (this.autoUse && !use && this.autoUsable()) use = true;
+    if (this.autoReload && !this.latch.reload) { const nr = this.needsReload(); if (nr === 'empty' || (nr === 'partial' && this.idleT > 1.2)) this.latch.reload = true; }
+    if (this.autoSwitch && !this.latch.swap && this.canSwitch()) this.latch.swap = true;
     const cmd = makeCmd(mx, my, aim, fire && !armed && !this.latch.knife, use || this.latch.use, this.latch.reload, this.latch.swap, this.latch.nade, cookAim, power, this.latch.clay, this.latch.knife, this.sprintOn);
     this.latch = { reload: false, swap: false, use: false, nade: false, clay: false, knife: false };
     this.knifeAim = null;
