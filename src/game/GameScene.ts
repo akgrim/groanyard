@@ -742,32 +742,32 @@ export class GameScene extends Phaser.Scene {
     for (const win of lv.windows) {
       if (win.f !== pf) continue;
       const b = w.boards[win.id], horiz = win.dir[1] !== 0;
-      // permanent frame: a waist-high sill with jambs, so a window with no boards still reads as "zombies climb in here, you can't walk out"
-      for (const [cx, cy] of win.cells) {
-        const x0 = cx * C, y0 = cy * C;
-        if (horiz) {
-          g.fillStyle(0x2a2118, 1).fillRect(x0, y0 + C / 2 - 7, C, 14);
-          g.fillStyle(0x6b5640, 1).fillRect(x0, y0 + C / 2 - 6, C, 4); g.fillStyle(0x3d3024, 1).fillRect(x0, y0 + C / 2 - 2, C, 7);
-          g.fillStyle(0x8a7458, 1).fillRect(x0, y0 + C / 2 - 7, C, 1.5);
-          g.fillStyle(0x1b1510, 1).fillRect(x0, y0 + C / 2 - 10, 5, 20).fillRect(x0 + C - 5, y0 + C / 2 - 10, 5, 20);
-        } else {
-          g.fillStyle(0x2a2118, 1).fillRect(x0 + C / 2 - 7, y0, 14, C);
-          g.fillStyle(0x6b5640, 1).fillRect(x0 + C / 2 - 6, y0, 4, C); g.fillStyle(0x3d3024, 1).fillRect(x0 + C / 2 - 2, y0, 7, C);
-          g.fillStyle(0x8a7458, 1).fillRect(x0 + C / 2 - 7, y0, 1.5, C);
-          g.fillStyle(0x1b1510, 1).fillRect(x0 + C / 2 - 10, y0, 20, 5).fillRect(x0 + C / 2 - 10, y0 + C - 5, 20, 5);
-        }
-        if (b <= 0) {
-          // broken: jagged glass teeth on the sill and splintered board stubs at the jambs
-          g.fillStyle(0xbfe3ee, 0.55);
-          for (let k = 0; k < 4; k++) { const t = 6 + k * 8; if (horiz) g.fillTriangle(x0 + t, y0 + C / 2 - 6, x0 + t + 5, y0 + C / 2 - 6, x0 + t + 2, y0 + C / 2 - 12 - (k % 2) * 3); else g.fillTriangle(x0 + C / 2 - 6, y0 + t, x0 + C / 2 - 6, y0 + t + 5, x0 + C / 2 - 12 - (k % 2) * 3, y0 + t + 2); }
-          g.fillStyle(0x9a7044, 1);
-          if (horiz) { g.fillRect(x0 + 2, y0 + C / 2 - 14, 4, 6); g.fillRect(x0 + C - 6, y0 + C / 2 + 8, 4, 6); } else { g.fillRect(x0 + C / 2 - 14, y0 + 2, 6, 4); g.fillRect(x0 + C / 2 + 8, y0 + C - 6, 6, 4); }
-        }
+      // AB: side-by-side window cells are one window: one stretched frame (jambs only at the ends) and continuous boards
+      const xs = win.cells.map(c => c[0]), ys = win.cells.map(c => c[1]);
+      const X0 = Math.min(...xs) * C, Y0 = Math.min(...ys) * C, L = horiz ? (Math.max(...xs) + 1) * C - X0 : (Math.max(...ys) + 1) * C - Y0;
+      if (horiz) {
+        const yc = Y0 + C / 2;
+        g.fillStyle(0x2a2118, 1).fillRect(X0, yc - 7, L, 14);
+        g.fillStyle(0x6b5640, 1).fillRect(X0, yc - 6, L, 4); g.fillStyle(0x3d3024, 1).fillRect(X0, yc - 2, L, 7);
+        g.fillStyle(0x8a7458, 1).fillRect(X0, yc - 7, L, 1.5);
+        g.fillStyle(0x1b1510, 1).fillRect(X0, yc - 10, 5, 20).fillRect(X0 + L - 5, yc - 10, 5, 20);
+      } else {
+        const xc = X0 + C / 2;
+        g.fillStyle(0x2a2118, 1).fillRect(xc - 7, Y0, 14, L);
+        g.fillStyle(0x6b5640, 1).fillRect(xc - 6, Y0, 4, L); g.fillStyle(0x3d3024, 1).fillRect(xc - 2, Y0, 7, L);
+        g.fillStyle(0x8a7458, 1).fillRect(xc - 7, Y0, 1.5, L);
+        g.fillStyle(0x1b1510, 1).fillRect(xc - 10, Y0, 20, 5).fillRect(xc - 10, Y0 + L - 5, 20, 5);
       }
-      for (const [cx, cy] of win.cells) for (let i = 0; i < b; i++) {
+      if (b <= 0) for (const [cx, cy] of win.cells) {
+        const x0 = cx * C, y0 = cy * C;
+        g.fillStyle(0xbfe3ee, 0.55);
+        for (let k = 0; k < 4; k++) { const t = 6 + k * 8; if (horiz) g.fillTriangle(x0 + t, y0 + C / 2 - 6, x0 + t + 5, y0 + C / 2 - 6, x0 + t + 2, y0 + C / 2 - 12 - (k % 2) * 3); else g.fillTriangle(x0 + C / 2 - 6, y0 + t, x0 + C / 2 - 6, y0 + t + 5, x0 + C / 2 - 12 - (k % 2) * 3, y0 + t + 2); }
+      }
+      if (b <= 0) { g.fillStyle(0x9a7044, 1); if (horiz) { g.fillRect(X0 + 2, Y0 + C / 2 - 14, 4, 6); g.fillRect(X0 + L - 6, Y0 + C / 2 + 8, 4, 6); } else { g.fillRect(X0 + C / 2 - 14, Y0 + 2, 6, 4); g.fillRect(X0 + C / 2 + 8, Y0 + L - 6, 6, 4); } }
+      for (let i = 0; i < b; i++) {
         const o = (i - 2.5) * 6;
-        g.fillStyle(0x9a7044, 1).lineStyle(1, 0x3a2a18, 1);
-        if (horiz) { g.fillRect(cx * C + 2, cy * C + C / 2 + o - 2, C - 4, 4); } else { g.fillRect(cx * C + C / 2 + o - 2, cy * C + 2, 4, C - 4); }
+        g.fillStyle(0x9a7044, 1);
+        if (horiz) g.fillRect(X0 + 2, Y0 + C / 2 + o - 2, L - 4, 4); else g.fillRect(X0 + C / 2 + o - 2, Y0 + 2, 4, L - 4);
       }
     }
     // decals

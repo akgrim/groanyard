@@ -749,7 +749,9 @@ export class Sim {
     this.offerTele(p, offer);
     for (const win of lv.windows) {
       if (win.f !== p.f || w.boards[win.id] >= BOARDS || !w.winActive[win.id]) continue;
-      const d = Math.hypot(win.inX - p.x, win.inY - p.y);
+      // AB: a merged (wide) window can be rebuilt from anywhere along its inside edge
+      const h = win.half || 0, hz = win.dir[1] !== 0, t = Math.max(-h, Math.min(h, hz ? p.x - win.inX : p.y - win.inY));
+      const d = Math.hypot(win.inX + (hz ? t : 0) - p.x, win.inY + (hz ? 0 : t) - p.y);
       offer(d, 56, { kind: 'window', ref: win.id, cost: 0, text: 'Hold to rebuild the window', can: true, hold: true });
     }
     for (const o of w.players) {

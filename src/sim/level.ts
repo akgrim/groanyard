@@ -20,7 +20,7 @@ export interface Floor {
   logic: Uint8Array; navCols: number; navRows: number; navCell: number; navWalk: Uint8Array; navDoorOf: Int16Array;
   paint?: Uint16Array;
 }
-export interface Win { id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
+export interface Win { /** AB: half the distance between the end cells along the wall (0 = single cell) */ half?: number; id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'howie';
@@ -66,7 +66,8 @@ export function buildLevel(map: GMap): Level {
       // spawn point: a little way outside, kept on the map
       let spX = cx + dir[0] * C * 2.5, spY = cy + dir[1] * C * 2.5;
       spX = Math.max(C * 0.5, Math.min(f.cols * C - C * 0.5, spX)); spY = Math.max(C * 0.5, Math.min(f.rows * C - C * 0.5, spY));
-      lv.windows.push({ id, f: fi, cells, cx, cy, dir, dirName: w.dir, inX: cx - dir[0] * C, inY: cy - dir[1] * C, outX: cx + dir[0] * C, outY: cy + dir[1] * C, spX, spY });
+      const hz = dir[1] !== 0, along = cells.map(c => hz ? c[0] : c[1]), half = (Math.max(...along) - Math.min(...along)) * C / 2;
+      lv.windows.push({ half, id, f: fi, cells, cx, cy, dir, dirName: w.dir, inX: cx - dir[0] * C, inY: cy - dir[1] * C, outX: cx + dir[0] * C, outY: cy + dir[1] * C, spX, spY });
     }
     for (const d of f.doors) {
       const cells = d.cells.filter(inb); if (!cells.length) continue;
