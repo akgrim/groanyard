@@ -502,3 +502,5 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .chat-dock input, .chat-dock button { font-family: inherit; background: rgba(10,30,20,0.7); color: #c8f5c8; border: 1px solid rgba(140,255,170,0.5); }
 .chat-dock #chat-dock-status { margin: 0; font-size: 11px; }
 .chat-dock #chat-dock-status:empty { display: none; }
+/* AG: keep the dock below the title room and clear of the USE cluster (bottom-right) */
+.chat-dock { height: 21vh; bottom: 34px; right: 150px; }
