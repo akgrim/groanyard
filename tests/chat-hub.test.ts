@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cleanChat, isBad, maskProfanity, RateBucket, CHAT_MAX } from '../src/net/chatfilter';
-import { HubCore, HUB_HISTORY, HUB_MAX, HUB_TIMEOUT_MS } from '../src/net/hubcore';
+import { HubCore, trimLog, HUB_HISTORY, HUB_MAX, HUB_TIMEOUT_MS } from '../src/net/hubcore';
 
 describe('chat filter (M)', () => {
   it('trims, collapses, strips control chars, caps length', () => {
@@ -41,7 +41,12 @@ describe('chat + online hub (M, L)', () => {
     expect(full).toBeGreaterThan(0);
     expect(hub.count()).toBe(HUB_MAX);
     for (let i = 0; i < 40; i++) hub.members.get('x' + i) && hub.handle('x' + i, { t: 'say', x: 'm' + i });
-    expect(hub.hist.length).toBe(HUB_HISTORY);
+    expect(hub.hist.length).toBe(Math.min(HUB_HISTORY, 42));
+    const big = Array.from({ length: 150 }, (_, i) => ({ n: 'A', x: 'm' + i, at: i }));
+    expect(trimLog(big.slice()).length).toBe(100);
+    expect(trimLog(big.slice())[99].x).toBe('m149');
+    const fat = Array.from({ length: 90 }, (_, i) => ({ n: 'A', x: 'x'.repeat(20000), at: i }));
+    expect(JSON.stringify(trimLog(fat)).length).toBeLessThanOrEqual(1 << 20);
   });
   it('hub enforces the rate limit and rejects junk', () => {
     const { hub } = mk(); const a: any[] = [];

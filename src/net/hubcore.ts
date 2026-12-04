@@ -7,7 +7,8 @@
 import { cleanChat, RateBucket } from './chatfilter';
 import { cleanName } from './session';
 
-export const HUB_HISTORY = 30, HUB_MAX = 60, HUB_TIMEOUT_MS = 45000, HUB_PING_MS = 15000;
+/** M3: last 100 messages or 1 MB of JSON, whichever is smaller */
+export const HUB_HISTORY = 100, HUB_BYTES = 1 << 20, HUB_MAX = 60, HUB_TIMEOUT_MS = 45000, HUB_PING_MS = 15000;
 export interface ChatMsg { n: string; x: string; at: number }
 interface Member { name: string; send: (m: any) => void; seen: number; bucket: RateBucket }
 
@@ -38,7 +39,7 @@ export class HubCore {
   private post(name: string, text: unknown) {
     const x = cleanChat(text); if (!x) return;
     const msg: ChatMsg = { n: name, x, at: this.now() };
-    this.hist.push(msg); while (this.hist.length > HUB_HISTORY) this.hist.shift();
+    this.hist.push(msg); trimLog(this.hist);
     this.send({ t: 'msg', m: msg });
   }
   private send(m: any) { for (const v of this.members.values()) v.send(m); this.onLocal(m); }
@@ -46,3 +47,6 @@ export class HubCore {
   /** Drop members that went silent (their tab froze or the network died without a close). */
   sweep() { const t = this.now(); let gone = false; for (const [id, m] of this.members) if (t - m.seen > HUB_TIMEOUT_MS) { this.members.delete(id); gone = true; } if (gone) this.broadcastCount(); }
 }
+
+/** Drop oldest until <= HUB_HISTORY messages and <= HUB_BYTES of JSON. */
+export function trimLog(h: ChatMsg[]) { while (h.length > HUB_HISTORY) h.shift(); let b = JSON.stringify(h).length; while (h.length && b > HUB_BYTES) b -= JSON.stringify(h.shift()).length + 1; return h; }

@@ -4,7 +4,7 @@ Both run on one **$0 hub**, with no server of our own, no account and no paid se
 
 How it works
 - The first open Groanyard tab claims the well-known PeerJS id `groanyard-v1-HUB` on the free public PeerJS broker and becomes the **hub**. Every other tab connects to it directly over WebRTC (free public STUN, same as co-op).
-- The hub relays chat to everyone and keeps the **last 30 messages** in memory, which new tabs get on connect.
+- The hub relays chat to everyone and keeps the **last 100 messages or 1 MB** (whichever is smaller); each device also saves that log locally and a new relay starts from it, which new tabs get on connect.
 - The hub counts the tabs connected to it. That number is the **N online** badge, shown on the title, menus, lobby, pause and game-over screens and hidden during gameplay.
 - When the hub tab closes, the remaining tabs re-elect: each retries after 1 to 4 s and the first to claim the id becomes the new hub.
 

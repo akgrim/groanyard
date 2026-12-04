@@ -494,3 +494,11 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .chat-row { flex-wrap: nowrap; }
 #tv-chat .tvback { margin-top: 2px; }
 @media (max-width: 520px), (max-height: 500px) { #tv-chat h2 { margin: 0; font-size: 15px; } #chat-who { display: none; } #tv-chat .chat-log { max-height: 17vh; min-height: 40px; font-size: 12px; margin: 2px 0; } #chat-status:empty { display: none; } #tv-chat button { padding: 2px 8px; min-height: 26px; } }
+
+/* M2: portrait title screen: chat docked in the empty area under the title room */
+.chat-dock { position: fixed; left: 8px; right: 8px; bottom: 30px; height: 27vh; z-index: 30; display: flex; flex-direction: column; gap: 4px; padding: 6px; font-family: 'Courier New', ui-monospace, monospace; color: #c8f5c8; text-shadow: 0 0 5px rgba(120,255,160,0.4); background: radial-gradient(ellipse at 50% 40%, rgba(16,36,26,0.94), rgba(3,6,5,0.97)); border: 1px solid rgba(140,255,170,0.35); border-radius: 8px; }
+.chat-dock .chat-log { width: auto; max-height: none; flex: 1 1 auto; margin: 0; }
+.chat-dock .chat-row { width: auto; }
+.chat-dock input, .chat-dock button { font-family: inherit; background: rgba(10,30,20,0.7); color: #c8f5c8; border: 1px solid rgba(140,255,170,0.5); }
+.chat-dock #chat-dock-status { margin: 0; font-size: 11px; }
+.chat-dock #chat-dock-status:empty { display: none; }

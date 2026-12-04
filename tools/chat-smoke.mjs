@@ -49,6 +49,11 @@ try {
   ok('M: rate limit kicks in', /slow down/i.test(await B.$eval('#chat-status', e => e.textContent)), await B.$eval('#chat-status', e => e.textContent));
   await A.type('#chat-input', 'hi phone'); await A.keyboard.press('Enter'); await sleep(500);
   ok('M: hub tab can chat too', (await B.$$eval('#chat-log li', ls => ls.map(l => l.textContent))).some(t => t.includes('hi phone')));
+  const dockVis = pg => pg.evaluate(() => !document.getElementById('chat-dock').classList.contains('hidden'));
+  ok('M2: chat docked under the room on the tall phone', await dockVis(B)); ok('M2: no dock in landscape', !(await dockVis(A)));
+  ok('M2: dock shows the log', (await B.$$eval('#chat-dock .chat-log li', ls => ls.map(l => l.textContent))).some(t => t.includes('hi phone')));
+  await B.reload({ waitUntil: 'load' }); await B.waitForFunction('window.__gyReady === true', { timeout: 20000 }); await sleep(1500);
+  ok('M3: log survives a reload', (await B.$$eval('#chat-dock .chat-log li', ls => ls.map(l => l.textContent))).some(t => t.includes('hi phone')));
   await B.screenshot({ path: 'qa/m-chat-phone.png' }); await A.screenshot({ path: 'qa/m-chat-desktop.png' });
   await A.close(); await sleep(2500);
   ok('hub moves to the next tab when the hub closes', (await role(B)) === 'hub', await role(B));

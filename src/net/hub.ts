@@ -1,7 +1,7 @@
 /* Transport for the global chat / players-online hub (see hubcore.ts for the design and limits).
    Real players: PeerJS on the free broker (id groanyard-v1-HUB). Tests (?net=local): tabs elect a hub with
    a Web Lock and talk over a BroadcastChannel, through the same HubCore. */
-import { HubCore, ChatMsg, HUB_PING_MS } from './hubcore';
+import { HubCore, ChatMsg, HUB_PING_MS, trimLog } from './hubcore';
 import { cleanChat, RateBucket } from './chatfilter';
 import { PREFIX, IS_LOCAL_NET, openPeer } from './peer';
 
@@ -14,6 +14,8 @@ export class Hub {
   private bucket = new RateBucket();
   private stopped = false; private retry = 0; private timers: any[] = []; private cleanup: (() => void)[] = [];
   role: 'hub' | 'member' | 'connecting' | 'off' = 'off';
+  /** M3: the device's saved log; a tab that becomes the relay starts from it so history survives relay hand-offs */
+  seed: () => ChatMsg[] = () => [];
   constructor(public name: () => string, public ev: HubEvents) {}
   private set(r: Hub['role']) { this.role = r; this.ev.state(r); }
   private local(m: any) {
@@ -36,7 +38,8 @@ export class Hub {
   private again() { this.teardown(); if (this.stopped) return; this.set('connecting'); const ms = Math.min(60000, 1000 + Math.random() * 3000 + this.retry++ * 2000); this.timers.push(setTimeout(() => this.start(), ms)); }
   private becomeHub(): HubCore {
     const core = this.core = new HubCore(this.name(), m => this.local(m)); this.retry = 0;
-    this.set('hub'); this.timers.push(setInterval(() => core.sweep(), 10000)); this.local({ t: 'hist', m: [] }); core.broadcastCount();
+    core.hist = trimLog(this.seed().slice());
+    this.set('hub'); this.timers.push(setInterval(() => core.sweep(), 10000)); this.local({ t: 'hist', m: core.hist }); core.broadcastCount();
     return core;
   }
   private asMember(send: (m: any) => void) {
