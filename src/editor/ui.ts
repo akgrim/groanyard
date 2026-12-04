@@ -535,7 +535,7 @@ export class EditorUI {
     const leg = legendOf(this.model.map), c = document.createElement('canvas'); c.width = 960; c.height = 640;
     const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, 960, 640);
     x.fillStyle = '#000'; x.font = 'bold 26px sans-serif'; x.fillText('Groanyard collision picture colours', 24, 40); x.font = '18px sans-serif';
-    const rows: [string, string][] = [['wall', 'Wall (blocks everyone and bullets)'], ['window', 'Window (zombies tear boards and climb in)'], ['door', 'Buyable door (costs points to open)'], ['stairs', 'Stairs (go to another floor)'], ['zspawn', 'Zombie spawn zone (outside)'], ['pspawn', 'Player start'], ['walk', 'Black, white or any other colour = walkable']];
+    const rows: [string, string][] = [['wall', 'Wall (blocks everyone and bullets)'], ['invis', 'Invisiwall (blocks like a wall, never drawn in game)'], ['window', 'Window (zombies tear boards and climb in)'], ['door', 'Buyable door (costs points to open)'], ['stairs', 'Stairs (go to another floor)'], ['zspawn', 'Zombie spawn zone (outside)'], ['pspawn', 'Player start'], ['walk', 'Black, white or any other colour = walkable']];
     rows.forEach(([k, t], i) => { x.fillStyle = k === 'walk' ? '#fff' : (leg as any)[k]; x.fillRect(24, 62 + i * 40, 32, 32); x.strokeStyle = '#000'; x.strokeRect(24, 62 + i * 40, 32, 32); x.fillStyle = '#000'; x.fillText((k === 'walk' ? '' : String((leg as any)[k]).toUpperCase() + '  ') + t, 70, 84 + i * 40); });
     const plan = ['MMMMMMMMMMMMMMMMMMMM', 'MRRRRRRGRRRRRRGRRRRM', 'MR.................RM', 'MG.......C........RM', 'MR.................GM', 'MRRRRRBBRRRRRR.YY.RM', 'MR............R.YY.RM', 'MR............R....RM', 'MRRRRRRGRRRRRRRRGRRRM', 'MMMMMMMMMMMMMMMMMMMMM'];
     const map: Record<string, string> = { R: leg.wall, G: leg.window, B: leg.door, Y: leg.stairs, M: leg.zspawn, C: leg.pspawn, '.': '#ffffff' };
@@ -778,7 +778,7 @@ export class EditorUI {
     const m = this.model, f = m.floor(), leg = legendOf(m.map), o = this.overlay;
     o.width = f.cols; o.height = f.rows; const x = o.getContext('2d')!, im = x.createImageData(f.cols, f.rows);
     const rgb: Record<number, [number, number, number]> = {}; CLASSES.forEach(k => { rgb[CODE[k]] = hexRgb((leg as any)[k]); });
-    for (let i = 0; i < f.cells.length; i++) { const q = rgb[f.cells[i]]; if (!q) continue; im.data[i * 4] = q[0]; im.data[i * 4 + 1] = q[1]; im.data[i * 4 + 2] = q[2]; im.data[i * 4 + 3] = 255; }
+    for (let i = 0; i < f.cells.length; i++) { const q = rgb[f.cells[i]]; if (!q) continue; im.data[i * 4] = q[0]; im.data[i * 4 + 1] = q[1]; im.data[i * 4 + 2] = q[2]; im.data[i * 4 + 3] = f.cells[i] === CODE.invis ? 90 : 255; } // AA: Invisiwall = pale translucent mask
     x.putImageData(im, 0, 0); this.overlayDirty = false;
   }
   draw() {

@@ -12,10 +12,10 @@ import { TRAP_COST } from '../sim/traps';
 import { STARTER_TEXTURES } from '../sim/starter';
 import { SUB, subLen, fillCellSub, resizeSub, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
 
-export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn';
-export const PAINT_CODES: PaintCode[] = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
-export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn'] as const;
-export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn' };
+export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn' | 'invis';
+export const PAINT_CODES: PaintCode[] = ['wall', 'invis', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
+export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'invis'] as const;
+export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn', invis: 'Invisiwall' };
 export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn' | 'egg' | 'feel' | 'trap' | 'pad' | 'tel' | 'nade' | 'clay' | 'howie' | 'pit' | 'side';
 export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['power', 'Power switch'], ['crate', 'Mystery Box spot'], ['bench', 'Pack-a-Lunch'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start'], ['egg', 'Easter egg (Meteor-wright)'], ['feel', 'Film Feel (reel)'], ['trap', 'Electric trap'], ['pad', 'Teleporter pad (lobby)'], ['tel', 'Stage teleporter'], ['nade', 'Cling-tex (lethal grenade) wall-buy'], ['clay', 'Claymore wall-buy'], ['howie', 'Howie Knife wall-buy'], ['pit', 'PaP zombie pit'], ['side', 'Teleporter side room']];
 export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs' | 'prop'; i: number } | null;

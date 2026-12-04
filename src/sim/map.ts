@@ -12,8 +12,8 @@ import { PowerSettings, parsePower } from './power';
 import { MapTrap, parseTraps } from './traps';
 import { subLen, expandCells, subUniform, repairLogic } from './subgrid';
 
-export const CODE = { walk: 0, wall: 1, window: 2, door: 3, stairs: 4, zspawn: 5, pspawn: 6 } as const;
-export const DEFAULT_LEGEND = { wall: '#ff0000', window: '#00ff00', door: '#0000ff', stairs: '#ffff00', zspawn: '#ff00ff', pspawn: '#00ffff', tol: 90 };
+export const CODE = { walk: 0, wall: 1, window: 2, door: 3, stairs: 4, zspawn: 5, pspawn: 6, invis: 7 } as const;
+export const DEFAULT_LEGEND = { wall: '#ff0000', window: '#00ff00', door: '#0000ff', stairs: '#ffff00', zspawn: '#ff00ff', pspawn: '#00ffff', invis: '#ff8c8c', tol: 90 };
 export type Dir = 'n' | 's' | 'e' | 'w';
 export const DIRV: Record<Dir, [number, number]> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
 

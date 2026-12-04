@@ -46,7 +46,7 @@ function drawPlaceholder(x: CanvasRenderingContext2D, lv: Level, fi: number, s: 
   const F = lv.floors[fi], k = C * s, n = F.cols * F.rows;
   // outside = open cells connected to the map edge
   const outside = new Uint8Array(n), st: number[] = [];
-  const open = (i: number) => F.grid[i] === CODE.walk || F.grid[i] === CODE.zspawn;
+  const open = (i: number) => F.grid[i] === CODE.walk || F.grid[i] === CODE.zspawn || F.grid[i] === CODE.invis;
   for (let cx = 0; cx < F.cols; cx++) for (const cy of [0, F.rows - 1]) { const i = cy * F.cols + cx; if (open(i) && !outside[i]) { outside[i] = 1; st.push(i); } }
   for (let cy = 0; cy < F.rows; cy++) for (const cx of [0, F.cols - 1]) { const i = cy * F.cols + cx; if (open(i) && !outside[i]) { outside[i] = 1; st.push(i); } }
   while (st.length) { const i = st.pop()!, cx = i % F.cols, cy = (i - cx) / F.cols; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= F.cols || ny >= F.rows) continue; const j = ny * F.cols + nx; if (!outside[j] && open(j)) { outside[j] = 1; st.push(j); } } }
@@ -145,7 +145,7 @@ const BLOCKING = (v: number) => v === CODE.wall;
  *  walkable cells, never crossing a window. Upper-floor zombie ledges outside windows stay outside. */
 export function insideMask(lv: Level, fi: number): Uint8Array {
   const F = lv.floors[fi], n = F.cols * F.rows, m = new Uint8Array(n), st: number[] = [];
-  const pass = (v: number) => v === CODE.walk || v === CODE.door || v === CODE.stairs || v === CODE.zspawn;
+  const pass = (v: number) => v === CODE.walk || v === CODE.invis || v === CODE.door || v === CODE.stairs || v === CODE.zspawn;
   const seed = (cx: number, cy: number) => { const i = cy * F.cols + cx; if (cx >= 0 && cy >= 0 && cx < F.cols && cy < F.rows && !m[i] && pass(F.grid[i])) { m[i] = 1; st.push(i); } };
   for (const sd of lv.stairs) if (sd.f === fi || sd.to === fi) for (let y = sd.y; y < sd.y + sd.h; y++) for (let x = sd.x; x < sd.x + sd.w; x++) seed(x, y);
   for (const o of lv.map.floors[fi]?.objects || []) if (o.t === 'pspawn' || o.t === 'bench' || o.t === 'side' || o.t === 'pit') seed(o.x, o.y);

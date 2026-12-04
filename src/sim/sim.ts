@@ -89,7 +89,7 @@ export class Sim {
   }
   bulletStop(F: Floor, i: number): boolean {
     if (i < 0) return true; const k = F.grid[i];
-    return k === CODE.wall || (k === CODE.door && !this.world.doorsOpen[F.doorOf[i]]);
+    return k === CODE.wall || k === CODE.invis || (k === CODE.door && !this.world.doorsOpen[F.doorOf[i]]);
   }
   /** Light is blocked by walls and closed doors (windows let light through). */
   lightBlock(f: number, cx: number, cy: number): boolean { const F = this.level.floors[f]; return this.bulletStop(F, cellAt(F, cx, cy)); }

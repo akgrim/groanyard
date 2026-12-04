@@ -53,7 +53,7 @@ export function expandCells(cells: ArrayLike<number>, cols: number, rows: number
 /** Collapse 8×8 back to one cell: any solid/special sub-cell wins over walk (priority wall > door > window > stairs > spawn). */
 export function collapseCells(sub: SubGrid, cols: number, rows: number): Uint8Array {
   const cells = new Uint8Array(cols * rows);
-  const rank = (v: number) => v === CODE.wall ? 6 : v === CODE.door ? 5 : v === CODE.window ? 4 : v === CODE.stairs ? 3 : v === CODE.pspawn ? 2 : v === CODE.zspawn ? 1 : 0;
+  const rank = (v: number) => v === CODE.wall ? 7 : v === CODE.invis ? 6 : v === CODE.door ? 5 : v === CODE.window ? 4 : v === CODE.stairs ? 3 : v === CODE.pspawn ? 2 : v === CODE.zspawn ? 1 : 0;
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
     const base = (cy * cols + cx) * SUB_N; let best = 0, br = -1;
     for (let k = 0; k < SUB_N; k++) { const r = rank(sub[base + k]); if (r > br) { br = r; best = sub[base + k]; } }

@@ -105,7 +105,7 @@ export function polysFromGrid(F: GridFloor, kind: 'body' | 'bullet', cellSize = 
     if (i < 0) return { on: true, door: -1 };
     const k = grid[i];
     if (kind === 'bullet') {
-      if (k === CODE.wall) return { on: true, door: -1 };
+      if (k === CODE.wall || k === CODE.invis) return { on: true, door: -1 };
       if (k === CODE.door) return { on: true, door: doorOf[i] };
       return { on: false, door: -1 };
     }
