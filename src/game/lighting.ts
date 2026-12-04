@@ -39,3 +39,31 @@ export class Lighting {
     c.globalCompositeOperation = 'source-over';
   }
 }
+
+/** How lit a world point is (0 dark .. 1 fully lit), using the same lights, falloff and wall shadows as the
+ *  darkness layer, but cheap enough to run per zombie per frame on a phone: a short grid walk per light. */
+export function lightAt(x: number, y: number, lights: Light[], blocks: (cx: number, cy: number) => boolean, cell: number): number {
+  let dark = 1;
+  for (const L of lights) {
+    const dx = x - L.x, dy = y - L.y, d = Math.hypot(dx, dy);
+    if (d >= L.r || L.power <= 0) continue;
+    if (L.a0 !== undefined && L.a1 !== undefined && d > 1) {
+      let a = Math.atan2(dy, dx); const mid = (L.a0 + L.a1) / 2, half = (L.a1 - L.a0) / 2;
+      a = Math.atan2(Math.sin(a - mid), Math.cos(a - mid)); if (Math.abs(a) > half) continue;
+    }
+    // line of sight: a wall cell between the light and the point blocks it (the point's own cell does not count)
+    const steps = Math.ceil(d / (cell * 0.5)); let open = true;
+    const tcx = Math.floor(x / cell), tcy = Math.floor(y / cell);
+    for (let i = 1; i < steps; i++) { const px = L.x + dx * i / steps, py = L.y + dy * i / steps, cx = Math.floor(px / cell), cy = Math.floor(py / cell); if ((cx !== tcx || cy !== tcy) && blocks(cx, cy)) { open = false; break; } }
+    if (!open) continue;
+    const t = d / L.r, f = L.power * (t < 0.55 ? 1 - 0.25 * (t / 0.55) : 0.75 * (1 - (t - 0.55) / 0.45));
+    dark *= 1 - Math.max(0, Math.min(1, f));
+  }
+  return 1 - dark;
+}
+/** Sprite tint for a zombie at this light level: pitch-black silhouette in the dark, fading to normal in light. */
+export function silhouetteTint(lit: number): number | null {
+  if (lit >= 0.45) return null;               // lit: normal colours
+  if (lit <= 0.12) return 0x000000;           // dark: pure silhouette
+  const v = Math.round(255 * (lit - 0.12) / 0.33); return (v << 16) | (v << 8) | v;
+}

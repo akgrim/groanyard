@@ -7,7 +7,7 @@ import Phaser from 'phaser';
 import { CELL as C, DT, Sim, Level, Zombie, Player, World, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS, newPlayer } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
-import { Lighting, Light } from './lighting';
+import { Lighting, Light, lightAt, silhouetteTint } from './lighting';
 import * as AU from './audio';
 import { Hud } from './hud';
 import { installPowerIcons } from './powerIcons';
@@ -60,6 +60,7 @@ export class GameScene extends Phaser.Scene {
   eggImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
   feelImgs: { im: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image; id: number; f: number }[] = [];
   gore = true;
+  lastLights: Light[] = [];
   lighting = new Lighting(); lightImg!: Phaser.GameObjects.Image; lightKey = 'lightmap';
   camX = 0; camY = 0; shake = 0; paused = false; over = false; viewFloor = 0;
   zoomMode: ZoomMode = 'in';
@@ -788,7 +789,12 @@ export class GameScene extends Phaser.Scene {
       sp.setVisible(show).setPosition(q.x, q.y).setRotation(z.ang);
       const action = z.dieT > 0 ? 'death' : z.hitT > 0 ? 'hit' : z.swipe > 0 ? 'attack' : z.state === 'tear' ? 'tear' : (z.tier === 'run' || z.tier === 'sprint') ? 'run' : 'walk';
       if (show && (live.has(z.id) || z.dieT > 0)) this.animate(sp, key, action, z);
-      if (z.hitT > 0) { if (this.gore) sp.setTint(0xff3a3a); else sp.setTintFill(0xffffff); } else sp.clearTint();
+      if (z.hitT > 0) { if (this.gore) sp.setTint(0xff3a3a); else sp.setTintFill(0xffffff); }
+      else if (show && !this.menu && this.lastLights.length) {
+        // zombies standing in darkness are pitch-black silhouettes; they get their colours back as light reaches them
+        const tint = silhouetteTint(lightAt(q.x, q.y, this.lastLights, (cx, cy) => this.sim.lightBlock(pf, cx, cy), C));
+        if (tint === null) sp.clearTint(); else if (tint === 0) sp.setTintFill(0x000000); else sp.setTint(tint);
+      } else sp.clearTint();
     }
     for (const [id, sp] of this.zSprites) if (!seen.has(id)) { sp.destroy(); this.zSprites.delete(id); this.prev.delete(id); }
     // players
@@ -1050,8 +1056,9 @@ export class GameScene extends Phaser.Scene {
     const blocks = (cx: number, cy: number) => this.sim.lightBlock(pf, cx, cy);
     const pp = this.lerpPos(-1 - p.id, p.x, p.y);
     const lights: Light[] = [
-      { x: pp.x, y: pp.y, r: w.power ? 440 : 340, power: 0.95, rays: this.lighting.scale >= 0.5 ? 180 : 100 },
-      { x: pp.x, y: pp.y, r: 640, a0: p.ang - 0.46, a1: p.ang + 0.46, power: p.downed ? 0.3 : 1, rays: 70 }
+      // before the power is on the rooms are dark: the player's own glow is small and the flashlight does the work
+      { x: pp.x, y: pp.y, r: w.power ? 440 : 180, power: w.power ? 0.95 : 0.8, rays: this.lighting.scale >= 0.5 ? 180 : 100 },
+      { x: pp.x, y: pp.y, r: w.power ? 640 : 520, a0: p.ang - 0.46, a1: p.ang + 0.46, power: p.downed ? 0.3 : 1, rays: 70 }
     ];
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const fl = this.flashes[i]; fl.life -= dt; if (fl.life <= 0) { this.flashes.splice(i, 1); continue; }
@@ -1061,9 +1068,10 @@ export class GameScene extends Phaser.Scene {
     // room lamps: the nearest floor lamps on this floor light their corner of the room (brighter once the power is on)
     if (!this.menu) {
       const lamps = (this.level.props[pf] || []).filter(q => q.kind === 'lamp' || q.kind === 'chandelier').map(q => ({ q, d: Math.hypot(q.x - pp.x, q.y - pp.y) })).filter(o => o.d < 900).sort((a, b) => a.d - b.d).slice(0, 3);
-      for (const { q } of lamps) if (lights.length < 10) lights.push({ x: q.x, y: q.y, r: w.power ? 300 : 200, power: w.power ? 0.75 : 0.45, rays: 64 });
+      for (const { q } of lamps) if (lights.length < 10) lights.push({ x: q.x, y: q.y, r: w.power ? 300 : 120, power: w.power ? 0.75 : 0.3, rays: 64 });
     }
-    const darkness = this.menu ? 0.5 : w.special ? 0.82 : w.power ? 0.55 : 0.7, tint = w.special ? '30,8,40' : '4,7,12';
+    this.lastLights = lights;
+    const darkness = this.menu ? 0.5 : w.special ? 0.86 : w.power ? 0.55 : 0.9, tint = w.special ? '30,8,40' : '4,7,12';
     this.lighting.draw({ x: cam.worldView.x, y: cam.worldView.y, zoom: cam.zoom, w: this.scale.width, h: this.scale.height }, darkness, tint, lights, blocks, C);
     (this.textures.get(this.lightKey) as Phaser.Textures.CanvasTexture).refresh();
   }

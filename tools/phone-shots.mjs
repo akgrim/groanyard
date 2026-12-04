@@ -176,6 +176,33 @@ for (const [nm, w, h] of [['loading-portrait', 390, 844], ['loading-landscape', 
   ok(await page.evaluate(() => document.getElementById('loading').classList.contains('hidden')), nm + ': loading screen hides once the game is drawn');
   ok(await page.evaluate(() => !!window.__gy?.scene?.sim), nm + ': game is running underneath');
 });
+for (const [nm, w, h] of [['dark-portrait', 390, 844], ['dark-landscape', 844, 390]]) await run(nm, w, h, async page => {
+  // G: dark rooms before the power is on, zombies in the dark are black silhouettes
+  await startGame(page);
+  await page.evaluate(() => { const w = window.__gy.scene.sim.world; if (w.roundState === 'break') w.breakT = Math.min(w.breakT, 0.1); });
+  await page.waitForFunction(() => window.__gy.scene.sim.world.zombies.length >= 4, null, { timeout: 30000 }).catch(() => {});
+  const r = await page.evaluate(() => window.__gy.scene.sim.world.zombies.length);
+  ok(r >= 4, nm + ': zombies on the map (' + r + ')');
+  const park = () => page.evaluate(() => { const sc = window.__gy.scene, w = sc.sim.world, p = w.players[0], spots = [[110, 0], [-160, -50], [-180, 70], [20, 260]];
+    w.zombies.slice(0, 4).forEach((z, i) => { z.x = p.x + spots[i][0]; z.y = p.y + spots[i][1]; z.f = p.f; z.speed = 0; z.state = 'chase'; z.dmg = 0; z.hitT = 0; });
+    p.ang = 0; });
+  await page.evaluate(() => { window.__parkT = setInterval(() => { const sc = window.__gy.scene, w = sc.sim.world, p = w.players[0], spots = [[110, 0], [-160, -50], [-180, 70], [20, 260]];
+    w.zombies.slice(0, 4).forEach((z, i) => { z.x = p.x + spots[i][0]; z.y = p.y + spots[i][1]; z.f = p.f; z.vx = 0; z.vy = 0; z.hitT = 0; z.swipe = 0; }); p.ang = 0; p.hp = 100; }, 16); });
+  await park(); await sleep(900);
+  const tints = () => page.evaluate(() => { const sc = window.__gy.scene, w = sc.sim.world; return w.zombies.slice(0, 4).map(z => { const sp = sc.zSprites.get(z.id); return sp ? (sp.tintFill ? 'black' : sp.isTinted ? 'dim' : 'lit') : '-'; }); });
+  const off = await tints();
+  await page.screenshot({ path: 'qa/' + nm + '-power-off.png' });
+  ok(off.filter((t, i) => i > 0 && i < 3).every(t => t === 'black'), nm + ': power off, zombies in the dark are black silhouettes ' + off.join(','));
+  ok(off[0] === 'lit' || off[0] === 'dim', nm + ': the zombie in the flashlight keeps its colours (' + off[0] + ')');
+  await page.evaluate(() => { window.__gy.scene.sim.world.power = true; }); await sleep(900);
+  const on = await tints();
+  await page.screenshot({ path: 'qa/' + nm + '-power-on.png' });
+  const nb = a => a.filter(t => t === 'black').length, nl = a => a.filter(t => t === 'lit').length;
+  ok(nb(on) <= nb(off) && nl(on) > nl(off), nm + ': power on lights the room up (silhouettes ' + nb(off) + ' -> ' + nb(on) + ', lit ' + nl(off) + ' -> ' + nl(on) + ': ' + on.join(',') + ')');
+  const fps = await page.evaluate(async () => { let n = 0; const t0 = performance.now(); await new Promise(r => { const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else r(); }; requestAnimationFrame(f); }); return n; });
+  console.log('     ' + nm + ' fps (headless software GL) ' + fps);
+  await page.evaluate(() => clearInterval(window.__parkT));
+});
 await run('ui-editor', 390, 844, async page => {
   await page.evaluate(() => { localStorage.removeItem('groanyard_touch_layout_v1'); document.getElementById('m-settings').click(); }); await sleep(300);
   await page.click('#t-layout'); await sleep(500);
