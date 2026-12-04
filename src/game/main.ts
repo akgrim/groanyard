@@ -224,6 +224,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
     const tok = menuToken;
     autoOnline({ mapId, seed: init.seed }).then(ok => { if (ok && tok !== menuToken) leaveOnline(); });
   }
+  sc.onToggleAuto = () => { toggleAuto(); sc.hud.toast('AUTO ' + (save.autoShoot ? 'on' : 'off')); };
   sc.onGameOver = r => {
     if (onlineGame) { onlineOver(); setTimeout(() => leaveOnline(), 4000); } else if (isOnline()) leaveOnline();
     save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();

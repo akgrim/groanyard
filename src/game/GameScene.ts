@@ -65,6 +65,8 @@ export class GameScene extends Phaser.Scene {
   camX = 0; camY = 0; shake = 0; paused = false; over = false; viewFloor = 0;
   zoomMode: ZoomMode = 'in';
   debug = /[?&]debug/.test(location.search); lastHash = ''; fps = 0;
+  /** Double-tap AUTO toggle (main flips the saved setting and every AUTO button). */
+  onToggleAuto: () => void = () => {};
   onGameOver: (w: { round: number; score: number; kills: number }) => void = () => {};
   onPause: () => void = () => {};
   uig!: Phaser.GameObjects.Graphics; reloadTxt!: Phaser.GameObjects.Text; reloadMax = 0; lastReloadT = 0;
@@ -153,6 +155,7 @@ export class GameScene extends Phaser.Scene {
     this.input2 = new Input(document.getElementById('game')!, document.getElementById('touch')!);
     this.hud = new Hud();
     this.input2.autoShoot = d.settings.autoShoot;
+    this.input2.repairing = () => { const me = this.sim.world.players[this.me]; if (!me || me.out || me.downed) return false; const pr = this.sim.prompt(me); return !!pr && pr.kind === 'window'; };
     this.hud.show(this.input2.usingTouch);
     document.getElementById('touch')!.classList.toggle('menu-mode', this.menu);
     document.getElementById('t-walkie')!.classList.toggle('hidden', !this.net); // push-to-talk only in online games
@@ -265,6 +268,7 @@ export class GameScene extends Phaser.Scene {
     const P = this.perf; P.frames.push(deltaMs); if (P.frames.length > 900) P.frames.shift();
     this.fps = this.fps * 0.95 + (1000 / Math.max(1, deltaMs)) * 0.05;
     this.input2.pollPadPause();
+    if (!this.menu && this.input2.takeAutoToggle()) this.onToggleAuto();
     if (this.input2.pauseRequested) { this.input2.pauseRequested = false; if (!this.over && !this.menu) this.setPaused(!this.paused); }
     // online games never pause the world: the pause menu just covers your screen
     if ((!this.paused || this.net) && !this.over) {

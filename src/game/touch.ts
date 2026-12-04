@@ -27,6 +27,8 @@ export class TouchSticks {
   zones: { move: Rect; aim: Rect } | null = null;
   knife: number | null = null;      // latched knife angle until consumed
   private quickTapAt = -1e9;
+  /** Called on every quick tap on the aim side (the input layer turns two of them into an AUTO toggle). */
+  onQuickTap: (t: number) => void = () => {};
   private swipe: null | { id: number; ox: number; oy: number; t: number } = null;
   /** Taps on the right half (no swipe) can be counted by the game, e.g. for the menu. */
   taps = 0;
@@ -62,7 +64,7 @@ export class TouchSticks {
     if (s === 'aim') {
       const st = this.aim!;
       st.x = x; st.y = y;
-      if (t - st.t0 <= QUICK_TAP_MS && Math.hypot(st.x - st.ox, st.y - st.oy) < QUICK_TAP_PX) { this.quickTapAt = t; this.taps++; }
+      if (t - st.t0 <= QUICK_TAP_MS && Math.hypot(st.x - st.ox, st.y - st.oy) < QUICK_TAP_PX) { this.quickTapAt = t; this.taps++; this.onQuickTap(t); }
     }
     this.release(id);
   }

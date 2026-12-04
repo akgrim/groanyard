@@ -222,6 +222,14 @@ export class Hud {
     $('h-banner').classList.remove('hidden');
     clearTimeout(this.bannerT); this.bannerT = setTimeout(() => $('h-banner').classList.add('hidden'), 2600);
   }
+  /** Small, quick message that doesn't cover the fight (e.g. "AUTO on"). */
+  toast(text: string) {
+    let el = document.getElementById('h-toast');
+    if (!el) { el = document.createElement('div'); el.id = 'h-toast'; document.body.appendChild(el); }
+    el.textContent = text; el.classList.remove('hidden'); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(this.toastT); this.toastT = setTimeout(() => el!.classList.add('hidden'), 1300);
+  }
+  toastT: any = 0;
   debug(s: string) { $('h-debug').classList.remove('hidden'); this.set('h-debug', s); }
 }
 function esc(s: string) { return s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!)); }

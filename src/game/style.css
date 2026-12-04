@@ -455,3 +455,7 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 #loading .ld-bar i { display: block; height: 100%; width: 10%; background: linear-gradient(90deg, #b88a2a, #ffd76a); transition: width .25s ease; }
 #loading .ld-tip { margin-top: 18px; font-size: 13px; opacity: .7; line-height: 1.4; }
 @media (max-height: 420px) { #loading .ld-spin { width: 34px; height: 34px; margin-bottom: 8px; } #loading .ld-title { font-size: 20px; } #loading .ld-tip { margin-top: 10px; } }
+#h-toast { position: fixed; left: 50%; bottom: calc(34% + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; pointer-events: none; padding: 6px 14px; border-radius: 16px; background: rgba(10, 12, 8, .82); border: 1px solid #9be26a; color: #d8ffc0; font-weight: 800; letter-spacing: 2px; font-size: 14px; }
+#h-toast.hidden { display: none; }
+#h-toast.show { animation: toastIn .18s ease-out; }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }

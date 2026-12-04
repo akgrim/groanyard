@@ -2,6 +2,7 @@
    Button presses are latched until the next tick reads them, so a quick tap is never lost.
    Analog sticks are floating: they spawn exactly where the finger lands (left half = move,
    right half = aim). Knife on the right half is TAP, then TAP-SWIPE (see below). */
+import { DoubleTap } from './doubleTap';
 import { shapeStick } from '../sim/move';
 import { Cmd, World, makeCmd, autoShoot as pickAuto, autoRadius, AUTO_R_STILL, LosFn } from '../sim';
 
@@ -20,6 +21,13 @@ export class Input {
   lastAim = -Math.PI / 2;
   usingTouch: boolean; usingPad = false;
   autoShoot = true;
+  /** Double-tap R / reload, USE while rebuilding a window, or the right stick (pad click or a double tap on the aim side) toggles AUTO. */
+  private autoToggle = false; private dtR = new DoubleTap(); private dtUse = new DoubleTap(); private dtStick = new DoubleTap();
+  /** Set by the game: true while the USE prompt is "Hold to rebuild the window". */
+  repairing: () => boolean = () => false;
+  takeAutoToggle() { const v = this.autoToggle; this.autoToggle = false; return v; }
+  private dbl(d: DoubleTap, t = performance.now()) { if (d.tap(t)) this.autoToggle = true; }
+  private useTap(t?: number) { if (this.repairing()) this.dbl(this.dtUse, t); else this.dtUse.reset(); }
   autoR = AUTO_R_STILL;
   pauseRequested = false;
   sprintOn = false;
@@ -46,15 +54,17 @@ export class Input {
     const opt = { signal: this.ac.signal, passive: false } as AddEventListenerOptions;
     this.usingTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     this.touch.canKnife = () => !this.nadeIsArmed();
+    // two quick taps on the aim side (no swipe, so not the knife gesture) = double-tap the right thumbstick
+    this.touch.onQuickTap = t => this.dbl(this.dtStick, t);
     addEventListener('keydown', e => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return; // typing a name or room code is not playing
       const k = e.key.toLowerCase();
       if (k === 'escape' || k === 'p') { this.pauseRequested = true; return; }
       if (!this.keys.has(k)) {
-        if (k === 'r') this.latch.reload = true;
+        if (k === 'r') { this.latch.reload = true; this.dbl(this.dtR, e.timeStamp || performance.now()); }
         if (k === 'q' || k === 'tab') this.latch.swap = true;
-        if (k === 'e' || k === 'f') this.latch.use = true;
+        if (k === 'e' || k === 'f') { this.latch.use = true; this.useTap(e.timeStamp || performance.now()); }
         if (k === 'g') this.latch.nade = true;
         if (k === 'c') this.latch.clay = true;
         if (k === 'shift') this.sprintOn = !this.sprintOn;
@@ -107,8 +117,8 @@ export class Input {
     addEventListener('pointercancel', cancel, { signal: this.ac.signal, capture: true });
     touchLayer.addEventListener('lostpointercapture', e => { if (this.touch.slotOf(e.pointerId)) { this.stats.lost++; this.touch.cancel(e.pointerId); } }, sig);
 
-    this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; }, () => { this.touchUse = false; });
-    this.hold('t-reload', () => { this.latch.reload = true; });
+    this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; this.useTap(); }, () => { this.touchUse = false; });
+    this.hold('t-reload', () => { this.latch.reload = true; this.dbl(this.dtR); });
     this.hold('t-swap', () => { this.latch.swap = true; });
     this.hold('t-nade', () => { this.latch.nade = true; });
     this.hold('t-clay', () => { this.latch.clay = true; });
@@ -227,12 +237,13 @@ export class Input {
       // LB or D-pad down EXP, B or right-stick click knife, left-stick click sprint, Start/Back pause
       if (btn(7)) fire = true;
       if (btn(0)) use = true;
-      if (pressed(0)) this.latch.use = true;
-      if (pressed(2)) this.latch.reload = true;
+      if (pressed(0)) { this.latch.use = true; this.useTap(); }
+      if (pressed(2)) { this.latch.reload = true; this.dbl(this.dtR); }
       if (pressed(3)) this.latch.swap = true;
       if (pressed(5)) this.latch.nade = true;
       if (pressed(4) || pressed(13)) this.latch.clay = true;
       if (pressed(1) || pressed(11)) this.latch.knife = true;
+      if (pressed(11)) this.dbl(this.dtStick); // double-click the right stick: AUTO on/off
       if (pressed(10)) this.sprintOn = !this.sprintOn; // left stick click
       this.padPrev = gp.buttons.map(b => b.pressed);
       break;

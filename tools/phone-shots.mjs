@@ -203,6 +203,34 @@ for (const [nm, w, h] of [['dark-portrait', 390, 844], ['dark-landscape', 844, 3
   console.log('     ' + nm + ' fps (headless software GL) ' + fps);
   await page.evaluate(() => clearInterval(window.__parkT));
 });
+await run('autotap', 844, 390, async page => {
+  // I: double-tap R, the reload button, USE while rebuilding, or the aim side / right stick toggles AUTO
+  await startGame(page);
+  const auto = () => page.evaluate(() => window.__gy.scene.input2.autoShoot);
+  const a0 = await auto();
+  await page.keyboard.press('r'); await sleep(90); await page.keyboard.press('r'); await sleep(200);
+  ok(await auto() === !a0, 'double R toggles AUTO (' + a0 + ' -> ' + !a0 + ')');
+  ok(await page.evaluate(() => { const t = document.getElementById('h-toast'); return !!t && !t.classList.contains('hidden') && /AUTO/.test(t.textContent); }), 'a small "AUTO on/off" toast shows');
+  await page.screenshot({ path: 'qa/autotap-toast.png' });
+  await page.keyboard.press('r'); await sleep(700); await page.keyboard.press('r'); await sleep(200);
+  ok(await auto() === !a0, 'slow R presses do not toggle');
+  const cdp = await page.context().newCDPSession(page);
+  const tap = async (x, y) => { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 7 }] }); await sleep(40); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+  const rb = await page.evaluate(() => { const r = document.getElementById('t-reload').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  await tap(rb.x, rb.y); await sleep(100); await tap(rb.x, rb.y); await sleep(200);
+  ok(await auto() === a0, 'double-tap the R button toggles AUTO back');
+  await tap(700, 160); await sleep(100); await tap(702, 162); await sleep(200);
+  ok(await auto() === !a0, 'double-tap on the aim side (right thumbstick) toggles AUTO');
+  // USE: away from a window it never toggles; at a window (rebuild prompt) it does
+  await page.keyboard.press('e'); await sleep(90); await page.keyboard.press('e'); await sleep(200);
+  ok(await auto() === !a0, 'double USE away from a window does nothing to AUTO');
+  await page.evaluate(() => { const sc = window.__gy.scene, w = sc.sim.world, p = w.players[0], win = sc.sim.level.windows.find(q => q.f === p.f) || sc.sim.level.windows[0]; p.f = win.f; p.x = win.inX; p.y = win.inY; w.boards[win.id] = 2; });
+  await sleep(300);
+  const kind = await page.evaluate(() => { const sc = window.__gy.scene, p = sc.sim.world.players[0], pr = sc.sim.prompt(p); return pr && pr.kind; });
+  await page.keyboard.press('e'); await sleep(90); await page.keyboard.press('e'); await sleep(200);
+  ok(await auto() === a0, 'double USE while rebuilding a window toggles AUTO (prompt ' + kind + ')');
+  ok(await page.evaluate(() => document.getElementById('t-auto').classList.contains('down')) === a0, 'AUTO button matches the setting');
+});
 await run('ui-editor', 390, 844, async page => {
   await page.evaluate(() => { localStorage.removeItem('groanyard_touch_layout_v1'); document.getElementById('m-settings').click(); }); await sleep(300);
   await page.click('#t-layout'); await sleep(500);
