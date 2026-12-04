@@ -18,7 +18,7 @@ import { initUpdater, atMenu } from './updater';
 import { showSplash } from './splash';
 import { openLayoutEditor } from './layoutEditor';
 import { applyLayout } from './touchLayout';
-import { putSave, getSave, clearSave, describeSave, SavedGame } from './suspend';
+import { putSave, getSave, clearSave, describeSave, takeSlot, SavedGame } from './suspend';
 import { snapshotWorld } from '../sim/saveState';
 import type { World } from '../sim/types';
 import { showLoading, loadingStep, hideLoading } from './loading';
@@ -77,7 +77,7 @@ function syncContinue() {
 function saveAndQuit() {
   const sc = game.scene.getScene('game') as GameScene | null;
   if (!sc || sc.menu || sc.over || !lastStart) return;
-  if (onlineGame) { hostSaveAndQuit(); return; }
+  if (onlineGame) { if (sc.net?.role === 'client') { sc.net.client?.requestSave(); $('p-savequit').textContent = 'Saving for everyone…'; } else hostSaveAndQuit(); return; }
   const w = snapshotWorld(sc.sim);
   const builtin = BUILTIN_MAPS.some(m => m.id === lastStart!.mapId);
   const ok = putSave({ format: 1, kind: 'solo', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, map: builtin ? undefined : lastStart.map, seed: w.seed, round: w.round, world: w });
@@ -95,9 +95,11 @@ function hostSaveAndQuit() {
   const sc = game.scene.getScene('game') as GameScene | null;
   if (!sc || sc.menu || sc.over || !lastStart || sc.net?.role !== 'host') return;
   const w = snapshotWorld(sc.sim);
-  const ok = putSave({ format: 1, kind: 'host', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, seed: w.seed, round: w.round, world: w,
-    roster: w.players.map(p => ({ name: p.name, crew: p.crew ?? 0 })) });
-  try { sc.net.host?.endAll('The host saved the game. They can host it again later from Continue.'); } catch { /* */ }
+  const sv: SavedGame = { format: 1, kind: 'host', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, seed: w.seed, round: w.round, world: w,
+    roster: w.players.map(p => ({ name: p.name, crew: p.crew ?? 0 })), mine: 0 };
+  const ok = putSave(sv);
+  // AR: every player gets their own copy, so any of them can host it again from Continue
+  try { sc.net.host?.endAll('Game saved for everyone. Anyone in it can host it again from Continue.', seat => seat.pi >= 0 ? { ...sv, mine: seat.pi } : null); } catch { /* */ }
   setTimeout(() => leaveOnline(), 300); onlineGame = false;
   AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title');
   if (!ok) { $('t-err').textContent = 'Could not save on this device (storage full or private mode).'; }
@@ -107,6 +109,7 @@ function continueHost() {
   const m = BUILTIN_MAPS.find(x => x.id === s.mapId)?.make();
   if (!m) { clearSave('host'); syncContinue(); return fail('That saved map is no longer in the game.'); }
   clearSave('host');
+  takeSlot(s.world, s.mine || 0);
   // everyone but the host is absent until someone drops in and takes them over (or joins fresh)
   s.world.players.forEach((p, i) => { if (i > 0) { p.gone = true; p.out = true; p.downed = false; } });
   start(m, s.mapId, s.seed, false, undefined, s.world, true);
@@ -210,7 +213,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   onlineGame = !!net; gameStartAt = Date.now(); gamePlayers = net ? net.n : 1;
   $('o-again').classList.toggle('hidden', onlineGame);
   $('p-savequit').classList.toggle('hidden', fromEditor || (!!net && net.role !== 'host'));
-  $('p-savequit').textContent = net?.role === 'host' ? 'Save and Quit (ends the online game)' : 'Save and Quit';
+  $('p-savequit').textContent = net ? 'Save and Quit (saves for everyone, ends the game)' : 'Save and Quit';
   const pr = $('p-room'); pr.classList.toggle('hidden', !net); pr.textContent = net ? `ROOM ${net.code} · online games keep running while paused` : '';
   const init: GameInit = { net, resume, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
   AU.stopEggSong();
@@ -297,6 +300,11 @@ setTimeout(() => { void import('./chat').then(c => c.initChat(currentName)); }, 
 initOnline({
   name: currentName,
   startGame: (mapId, seed, net) => { const m = BUILTIN_MAPS.find(x => x.id === mapId) || BUILTIN_MAPS[0]; start(m.make(), m.id, seed, false, net); },
+  gotSave: raw => {
+    const s = raw as SavedGame;
+    if (s && s.format === 1 && s.kind === 'host' && s.world && Array.isArray(s.world.players)) { putSave(s); syncContinue(); }
+  },
+  saveReq: () => { if (onlineGame) hostSaveAndQuit(); },
   ended: why => {
     onlineGame = false; AU.stopEggSong();
     if (game.scene.isActive('game')) game.scene.stop('game');

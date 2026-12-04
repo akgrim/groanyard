@@ -10,6 +10,8 @@ export interface SavedGame {
   world: World;
   /** online saves: who sat in each player slot when the host saved */
   roster?: { name: string; crew: number }[];
+  /** AR: which player slot was mine when this online save was made (each player gets their own copy) */
+  mine?: number;
 }
 const KEY = (k: SaveKind) => 'groanyard_save_' + k;
 
@@ -22,6 +24,12 @@ export function getSave(kind: SaveKind): SavedGame | null {
     const s = JSON.parse(raw) as SavedGame;
     return s && s.format === 1 && s.world && Array.isArray(s.world.players) ? s : null;
   } catch { return null; }
+}
+/** AR: resuming someone else's copy: I host it, so my saved player moves into slot 0 (ids stay put) */
+export function takeSlot(w: World, mine: number) {
+  if (!(mine > 0) || !w.players[mine]) return;
+  const a = w.players[0] as any, b = w.players[mine] as any, ida = a.id, idb = b.id;
+  w.players[0] = b; w.players[mine] = a; b.id = ida; a.id = idb;
 }
 export function clearSave(kind: SaveKind) { try { localStorage.removeItem(KEY(kind)); } catch { /* private mode */ } }
 export function describeSave(s: SavedGame, mapName: string) {

@@ -13,6 +13,10 @@ export interface OnlineHooks {
   startGame(mapId: string, seed: number, net: NetInit): void;
   /** The session ended while a game was running (host left, connection lost). */
   ended(why: string): void;
+  /** AR: the host saved the online game and sent us our copy */
+  gotSave(save: unknown): void;
+  /** AR: a player asked the host to Save and Quit */
+  saveReq(): void;
   peerLeft(seat: number, name: string): void;
   /** A solo game's background room got its first joiner: turn the running game into the host. */
   promote(net: NetInit): void;
@@ -67,12 +71,13 @@ function attach(hd: Handle) {
     const host = hd.h.host;
     host.onLobby = l => { renderLobby(l, 0, true); voice?.relayToNew(); };
     host.onPeerLeft = (seat, name) => hooks.peerLeft(seat, name);
+    host.onSaveReq = () => hooks.saveReq();
     renderLobby(host.lobby(), 0, true);
   } else {
     const c = hd.c.client;
     c.onLobby = l => renderLobby(l, c.seat, false);
     c.onStart = s => { inGame = true; hooks.startGame(s.mapId, s.seed, { role: 'client', client: c, n: s.n, me: s.me, names: s.names, code: c.code, crews: s.crews }); };
-    c.onEnd = why => { const was = inGame; leave(); if (was) hooks.ended(why); else status(why, true); };
+    c.onEnd = (why, sv) => { if (sv) hooks.gotSave(sv); const was = inGame; leave(); if (was) hooks.ended(why); else status(why, true); };
     c.onOffer = slots => renderOffer(c, slots);
     renderLobby({ code: c.code, mapId: 'keno', players: [], started: false }, c.seat, false);
     status(c.mid ? 'Joining a game in progress…' : 'Joined. Waiting for the player list…');

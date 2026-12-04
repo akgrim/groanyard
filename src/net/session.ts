@@ -38,6 +38,7 @@ export interface LobbyInfo { code: string; mapId: string; players: { seat: numbe
 
 const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'clay', 'knife'];
 
+const SAVE_CHUNK = 60000;
 export class NetHost {
   seats: (Seat | null)[] = [null, null, null, null];
   started = false; snapSeq = 0; evBuf: SimEvent[] = []; cache = newCache();
@@ -98,6 +99,7 @@ export class NetHost {
       seat.queue.sort((a, b) => a.s - b.s);
       while (seat.queue.length > 4) seat.queue.shift(); // keep latency bounded if a client runs fast
     } else if (msg.t === 'bye') this.drop(link);
+    else if (msg.t === 'saveq') this.onSaveReq();
   }
   drop(link: Link) {
     const i = this.seats.findIndex(s => s?.link === link); if (i <= 0) return;
@@ -177,7 +179,17 @@ export class NetHost {
     const secs = Math.max(1, (Date.now() - this.bytesStart) / 1000), n = Math.max(1, this.order().length - 1);
     return this.bytesOut / secs / n;
   }
-  endAll(why: string) { for (const s of this.seats) s?.link?.sendRel({ t: 'end', why }); }
+  /** AR: `saveFor` gives each seat its own copy of the save (sent in 60 KB chunks: JSON data channels cap message size) */
+  endAll(why: string, saveFor?: (seat: Seat) => unknown) {
+    for (const s of this.seats) {
+      if (!s?.link) continue;
+      const sv = saveFor && !s.left ? saveFor(s) : null;
+      if (sv) { const str = JSON.stringify(sv), n = Math.ceil(str.length / SAVE_CHUNK); for (let i = 0; i < n; i++) s.link.sendRel({ t: 'sv', i, n, d: str.slice(i * SAVE_CHUNK, (i + 1) * SAVE_CHUNK) }); }
+      s.link.sendRel({ t: 'end', why });
+    }
+  }
+  /** AR: a client pressed Save and Quit: the host saves the game for everyone */
+  onSaveReq: () => void = () => {};
 }
 
 export class NetClient {
@@ -203,7 +215,10 @@ export class NetClient {
   /** O: everyone in the title-room lobby (from the host), and our own position for them */
   lobbyPeers: LobbyPos[] = []; inLobby = false;
   sendLobbyPos(x: number, y: number, a: number) { this.link.sendFast({ t: 'lp', x: Math.round(x), y: Math.round(y), a: Math.round(a * 100) / 100 }); }
-  onEnd: (why: string) => void = () => {};
+  onEnd: (why: string, save?: unknown) => void = () => {};
+  private svParts: string[] = [];
+  /** AR: ask the host to Save and Quit for everyone */
+  requestSave() { this.link.sendRel({ t: 'saveq' }); }
   constructor(public link: Link, public name: string) {}
   hello() { this.link.sendRel({ t: 'hello', v: NET_VERSION, name: this.name }); }
   handle(msg: any, now = performance.now()) {
@@ -216,7 +231,8 @@ export class NetClient {
       case 'lobby': this.onLobby(msg.l); break;
       case 'lps': if (Array.isArray(msg.p)) this.lobbyPeers = msg.p; break;
       case 'start': this.inLobby = false; this.lobbyPeers = []; this.me = msg.me; this.hist.clear(); this.lastSnap = -1; this.buf = []; this.onStart(msg); break;
-      case 'end': this.onEnd(msg.why); break;
+      case 'sv': if (typeof msg.d === 'string' && msg.i >= 0 && msg.i < 400) { this.svParts[msg.i] = msg.d; } break;
+      case 'end': { let sv: unknown; try { if (this.svParts.length) sv = JSON.parse(this.svParts.join('')); } catch { /* partial */ } this.svParts = []; this.onEnd(msg.why, sv); break; }
       case 'ev': this.evQueue.push(msg.e); break;
       case 'snap': {
         const d: Delta = msg.d;
