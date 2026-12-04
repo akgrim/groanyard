@@ -7,6 +7,7 @@ import { CollisionSet, buildCollision } from './collide';
 import { expandCells, fineLogic, SUB } from './subgrid';
 import { mergeGuns } from './weapons';
 import { BoxSettings, parseBox } from './box';
+import { rotatedRectPoly } from './collide';
 import { MapProp, propPolys, stampPropsOnNav, autoFace } from './props';
 import { EggSettings, parseEgg } from './egg';
 import { FeelSettings, parseFeel } from './feels';
@@ -23,6 +24,8 @@ export interface Floor {
 export interface Win { /** AB: half the distance between the end cells along the wall (0 = single cell) */ half?: number; id: number; f: number; cells: [number, number][]; cx: number; cy: number; dir: [number, number]; dirName: Dir; inX: number; inY: number; outX: number; outY: number; spX: number; spY: number }
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
+/** AC: the mystery box is a long 1x2 crate (world units); it blocks bodies, turned with its station `turn` */
+export const CRATE_W = 76, CRATE_H = 36;
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'howie';
 export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
 export interface Level {
@@ -158,7 +161,7 @@ export function buildLevel(map: GMap): Level {
     const col = buildCollision([fine], C / SUB)[0];
     const props = map.floors[F.idx]?.props || [];
     autoFace(props, (x, y) => { const cx = Math.floor(x / C), cy = Math.floor(y / C); if (cx < 0 || cy < 0 || cx >= F.cols || cy >= F.rows) return true; const k = F.grid[cy * F.cols + cx]; return k === CODE.wall || k === CODE.window || k === CODE.door; });
-    col.body = col.body.concat(propPolys(props, 'body'));
+    col.body = col.body.concat(propPolys(props, 'body'), lv.stations.filter(s => s.kind === 'crate' && s.f === F.idx).map(s => rotatedRectPoly(s.x, s.y, CRATE_W, CRATE_H, (s.turn || 0) * Math.PI / 4)));
     col.bullet = col.bullet.concat(propPolys(props, 'bullet'));
     const stairsOn = (wx: number, wy: number) => {
       const cx = Math.floor(wx / C), cy = Math.floor(wy / C);

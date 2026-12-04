@@ -842,7 +842,7 @@ export class EditorUI {
       const [col, ch] = OBJ_LOOK[o.t] || ['#888', '•'], x = o.x * C, y = o.y * C, ly = y + C + 6 + (o.x % 2) * 12;
       const a = this.art(this.artKey(o.t === 'trap' && o.kind === 'turret' ? 'turret' : o.t, o));
       if (a) {
-        const sz = o.t === 'bench' ? C * 1.3 : C, k = Math.min(sz / a.sw, sz / a.sh);
+        const sz = o.t === 'bench' ? C * 1.3 : C, k = o.t === 'crate' ? Math.min(2 * C / a.sw, C / a.sh) : Math.min(sz / a.sw, sz / a.sh); // AC: 1x2 box
         c.save(); c.translate(x + C / 2, y + C / 2); c.rotate((o.turn || 0) * Math.PI / 4);
         if (o.t === 'pit') c.globalAlpha = 0.6;
         c.drawImage(a.im, a.sx, a.sy, a.sw, a.sh, -a.sw * k / 2, -a.sh * k / 2, a.sw * k, a.sh * k); c.restore();

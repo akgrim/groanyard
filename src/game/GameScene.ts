@@ -28,6 +28,7 @@ import type { Seat } from '../net/session';
 import { remotePos } from '../net/session';
 import { EMPTY_CMD } from '../sim/types';
 import { lobbyNet } from './online';
+import { CRATE_W, CRATE_H } from '../sim/level';
 import { lobbySpot, MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number; shape?: 'puff' | 'star' | 'chip'; grow?: number; rise?: number }
@@ -118,7 +119,7 @@ export class GameScene extends Phaser.Scene {
       const sz = s.kind === 'gun' || s.kind === 'howie' || s.kind === 'perk' || s.kind === 'bench' || s.kind === 'crate' ? 40 : 34;
       const perkTex: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
       const tex = s.kind === 'perk' && perkTex[s.ref] && this.textures.exists(perkTex[s.ref]) ? perkTex[s.ref] : 'station_' + s.kind;
-      const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : sz, s.kind === 'bench' ? 52 : sz);
+      const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_W + 4 : sz, s.kind === 'bench' ? 52 : s.kind === 'crate' ? CRATE_H + 4 : sz); // AC: the box is a long 1x2 crate
       if (s.turn && !(s.kind === 'gun' && s.wall)) obj.setRotation(s.turn * Math.PI / 4);
       if (s.kind === 'gun' && s.wall) {
         // mounted on the wall face: a chalk-outlined plaque along the wall, gun lying flat along it
