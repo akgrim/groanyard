@@ -57,6 +57,46 @@ try {
   check('Y: a tap right after a pinch is ignored', y.tapAfterPinch === 0);
   check('Y: a second finger mid-stroke reverts what it painted (no undo entry)', y.painted > 0 && y.afterCancel === 0 && y.cancelUndo === 0);
   check('Y: a normal single tap still paints', y.singleTap === 1);
+  // Z: Select tool moves props and objects (mouse, touch, marquee, Ctrl+D, Delete, locked layer)
+  const z = await page.evaluate(async () => {
+    const ed = window.__ed, m = ed.model, cv = document.getElementById('ed-canvas');
+    const wait = ms => new Promise(res => setTimeout(res, ms));
+    m.placeProp('couch', 12 * 40, 15 * 40, true); const pi = m.props().length - 1;
+    m.placeObject('perk', 16, 15); const oi = m.floor().objects.length - 1; m.sel = null; m.multi = [];
+    ed.setPs('select'); ed.fit(); await wait(50);
+    const r = cv.getBoundingClientRect(), scr = (wx, wy) => { const q = ed.cellToScreen(wx / 40 - 0.5, wy / 40 - 0.5); return { x: r.left + q.x, y: r.top + q.y }; };
+    const pe = (type, id, q, kind, shift = false) => cv.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: kind, isPrimary: true, clientX: q.x, clientY: q.y, bubbles: true, cancelable: true, button: 0, shiftKey: shift }));
+    const out = {}, u0 = m.undoStack.length, walls0 = m.counts().wall;
+    // mouse drag the couch 2 cells right
+    let a = scr(12 * 40, 15 * 40), b = scr(14 * 40 + 3, 15 * 40);
+    pe('pointerdown', 1, a, 'mouse'); for (let k = 1; k <= 5; k++) pe('pointermove', 1, { x: a.x + (b.x - a.x) * k / 5, y: a.y }, 'mouse'); pe('pointerup', 1, b, 'mouse');
+    out.mouseX = m.props()[pi].x; out.mouseUndo = m.undoStack.length - u0;
+    // one finger drags the perk machine 2 cells down (no painting)
+    a = scr(16.5 * 40, 15.5 * 40); b = scr(16.5 * 40, 17.5 * 40);
+    pe('pointerdown', 2, a, 'touch'); await wait(100); for (let k = 1; k <= 5; k++) { pe('pointermove', 2, { x: a.x, y: a.y + (b.y - a.y) * k / 5 }, 'touch'); await wait(10); } pe('pointerup', 2, b, 'touch');
+    out.touchY = m.floor().objects[oi].y; out.walls = m.counts().wall - walls0;
+    await wait(300);
+    // marquee around both, Ctrl+D, then Delete
+    a = scr(10 * 40, 13 * 40); b = scr(19 * 40, 19 * 40);
+    pe('pointerdown', 3, a, 'mouse'); pe('pointermove', 3, b, 'mouse'); pe('pointerup', 3, b, 'mouse');
+    out.marquee = m.group().length;
+    const nP = m.props().length, nO = m.floor().objects.length;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    out.dup = [m.props().length - nP, m.floor().objects.length - nO];
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    out.del = [m.props().length - nP, m.floor().objects.length - nO];
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    out.undoDel = [m.props().length - nP, m.floor().objects.length - nO];
+    // a locked Props layer: tapping the couch selects nothing
+    ed.lock.props = true; m.sel = null; m.multi = [];
+    const cp = m.props()[pi]; a = scr(cp.x, cp.y); pe('pointerdown', 4, a, 'mouse'); pe('pointerup', 4, a, 'mouse');
+    out.lockedSel = !!(m.sel && m.sel.kind === 'prop'); ed.lock.props = false;
+    return out;
+  });
+  check('Z: mouse drag moves a prop with the Select tool (one undo step)', z.mouseX === 14 * 40 + 5 && z.mouseUndo === 1, JSON.stringify(z));
+  check('Z: one finger drags a machine, nothing painted', z.touchY === 17 && z.walls === 0);
+  check('Z: marquee selects both, Ctrl+D duplicates, Delete removes, undo brings back', z.marquee === 2 && z.dup[0] === 1 && z.dup[1] === 1 && z.del[0] === 0 && z.del[1] === 0 && z.undoDel[0] === 1 && z.undoDel[1] === 1);
+  check('Z: locked layer items cannot be selected', z.lockedSel === false);
   // W: pick a teleporter, add two link pads by tapping, lines drawn, TEST sees both pads
   await page.evaluate(() => { const ed = window.__ed, m = ed.model; m.placeObject('tel', 40, 8); ed.sideTab = 'prop'; m.changed(false); ed.refresh(); ed.fit(); });
   await page.click('#ed-link-pads');

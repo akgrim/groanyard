@@ -19,6 +19,10 @@ export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall
 export type ObjType = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'zspawn' | 'pspawn' | 'egg' | 'feel' | 'trap' | 'pad' | 'tel' | 'nade' | 'clay' | 'howie' | 'pit' | 'side';
 export const OBJ_TYPES: [ObjType, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['power', 'Power switch'], ['crate', 'Mystery Box spot'], ['bench', 'Pack-a-Lunch'], ['zspawn', 'Zombie spawn point'], ['pspawn', 'Player start'], ['egg', 'Easter egg (Meteor-wright)'], ['feel', 'Film Feel (reel)'], ['trap', 'Electric trap'], ['pad', 'Teleporter pad (lobby)'], ['tel', 'Stage teleporter'], ['nade', 'Cling-tex (lethal grenade) wall-buy'], ['clay', 'Claymore wall-buy'], ['howie', 'Howie Knife wall-buy'], ['pit', 'PaP zombie pit'], ['side', 'Teleporter side room']];
 export type Sel = { kind: 'obj' | 'window' | 'door' | 'stairs' | 'prop'; i: number } | null;
+export type Pick = { kind: 'obj' | 'prop'; i: number };
+/** wall-buys hang on walls; moving them keeps them there (Z) */
+export const WALL_ONLY = new Set(['gun', 'nade', 'clay', 'howie']);
+export type GroupPos = { kind: 'obj' | 'prop'; i: number; x: number; y: number };
 export interface ImageDataLike { width: number; height: number; data: ArrayLike<number> }
 export interface DoorExtra extends MapDoor { links?: string[] }
 
@@ -77,6 +81,8 @@ const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), lo
 
 export class EditorModel {
   map: GMap; fi = 0; sel: Sel = null;
+  /** Z: multi-selection (objects and props); sel stays the primary item for the property sheet */
+  multi: Pick[] = [];
   undoStack: Snap[] = []; redoStack: Snap[] = [];
   /** the collision picture each floor was read from, kept so a legend change can re-read it */
   colSrc: (ImageDataLike | null)[] = [];
@@ -89,7 +95,7 @@ export class EditorModel {
 
   // ---------- undo / redo ----------
   private snap(): Snap { return { fi: this.fi, cellPx: this.map.cellPx, legend: { ...this.map.legend }, name: this.map.name, floors: this.map.floors.map(copyFloor), textures: JSON.parse(JSON.stringify(this.map.textures || [])), guns: JSON.parse(JSON.stringify(this.map.guns || {})), box: this.map.box ? { ...this.map.box, weights: { ...this.map.box.weights } } : undefined, egg: this.map.egg ? { ...this.map.egg } : undefined, feel: this.map.feel ? { ...this.map.feel } : undefined, power: this.map.power ? { ...this.map.power } : undefined }; }
-  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.map.textures = s.textures ? JSON.parse(JSON.stringify(s.textures)) : []; this.map.guns = s.guns ? JSON.parse(JSON.stringify(s.guns)) : {}; this.map.box = s.box ? { ...s.box, weights: { ...s.box.weights } } : defaultBox(); this.map.egg = s.egg ? { ...s.egg } : defaultEgg(); this.map.feel = s.feel ? { ...s.feel } : defaultFeel(); this.map.power = s.power ? { ...s.power } : defaultPower(); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
+  private restore(s: Snap) { this.map.cellPx = s.cellPx; this.map.legend = s.legend; this.map.name = s.name; this.map.floors = s.floors.map(copyFloor); this.map.textures = s.textures ? JSON.parse(JSON.stringify(s.textures)) : []; this.map.guns = s.guns ? JSON.parse(JSON.stringify(s.guns)) : {}; this.map.box = s.box ? { ...s.box, weights: { ...s.box.weights } } : defaultBox(); this.map.egg = s.egg ? { ...s.egg } : defaultEgg(); this.map.feel = s.feel ? { ...s.feel } : defaultFeel(); this.map.power = s.power ? { ...s.power } : defaultPower(); this.fi = Math.min(s.fi, this.map.floors.length - 1); this.sel = null; this.multi = []; while (this.colSrc.length < this.map.floors.length) this.colSrc.push(null); this.colSrc.length = this.map.floors.length; }
   push() { this.undoStack.push(this.snap()); if (this.undoStack.length > 80) this.undoStack.shift(); this.redoStack.length = 0; }
   undo() { const s = this.undoStack.pop(); if (!s) return false; this.redoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
   redo() { const s = this.redoStack.pop(); if (!s) return false; this.undoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
@@ -248,6 +254,96 @@ export class EditorModel {
     for (const [x, y] of cells) f.cells[(y + dy) * f.cols + x + dx] = code;
     if (s.kind === 'stairs') { it.x += dx; it.y += dy; } else it.cells = cells.map(([x, y]) => [x + dx, y + dy]);
     return true;
+  }
+  // ---------- Z: group selection, move, nudge, delete, duplicate ----------
+  /** the items a move/delete/duplicate acts on: the multi-selection when it holds the primary, else the primary alone */
+  group(): NonNullable<Sel>[] {
+    const s = this.sel; if (!s) return [];
+    if ((s.kind === 'obj' || s.kind === 'prop') && this.multi.some(q => q.kind === s.kind && q.i === s.i)) return this.multi.slice();
+    return [s];
+  }
+  isSelected(kind: string, i: number) { return this.group().some(q => q.kind === kind && q.i === i); }
+  /** Shift-click: add or remove an object/prop from the selection */
+  toggleSel(q: Pick) {
+    const g = this.group().filter(x => x.kind === 'obj' || x.kind === 'prop') as Pick[];
+    const k = g.findIndex(x => x.kind === q.kind && x.i === q.i);
+    if (k >= 0) g.splice(k, 1); else g.push(q);
+    this.multi = g; this.sel = g.length ? g[g.length - 1] : null;
+  }
+  setGroup(list: Pick[]) { this.multi = list.slice(); this.sel = list.length ? list[list.length - 1] : null; }
+  /** where each grouped object/prop starts a drag */
+  groupStart(): GroupPos[] {
+    const f = this.floor(), out: GroupPos[] = [];
+    for (const q of this.group()) {
+      if (q.kind === 'obj') { const o = f.objects[q.i]; if (o) out.push({ kind: 'obj', i: q.i, x: o.x, y: o.y }); }
+      else if (q.kind === 'prop') { const p = (f.props || [])[q.i]; if (p) out.push({ kind: 'prop', i: q.i, x: p.x, y: p.y }); }
+    }
+    return out;
+  }
+  /** Move the group by (dx, dy) world units from its start. Objects step whole cells; props snap to 1/8 cell unless free;
+   *  wall-only items only land on cells next to a wall (else they stay where they were). Returns true if anything moved. */
+  dragGroup(start: GroupPos[], dx: number, dy: number, free = false): boolean {
+    const f = this.floor(), g = C / 8; let moved = false;
+    const cdx = Math.round(dx / C), cdy = Math.round(dy / C);
+    for (const s of start) {
+      if (s.kind === 'prop') {
+        const p = (f.props || [])[s.i]; if (!p) continue;
+        let nx = s.x + dx, ny = s.y + dy; if (!free) { nx = Math.round(nx / g) * g; ny = Math.round(ny / g) * g; }
+        nx = Math.max(0, Math.min(f.cols * C, nx)); ny = Math.max(0, Math.min(f.rows * C, ny));
+        if (nx !== p.x || ny !== p.y) { p.x = nx; p.y = ny; moved = true; }
+      } else {
+        const o = f.objects[s.i]; if (!o) continue;
+        let nx = Math.max(0, Math.min(f.cols - 1, s.x + cdx)), ny = Math.max(0, Math.min(f.rows - 1, s.y + cdy));
+        if (WALL_ONLY.has(o.t)) { const w = this.wallSpot(nx, ny); if (!w) continue; nx = w.x; ny = w.y; }
+        if (nx !== o.x || ny !== o.y) { o.x = nx; o.y = ny; moved = true; }
+      }
+    }
+    return moved;
+  }
+  /** arrow keys: objects one cell, props one 1/8 cell (big = a whole cell); windows/doors/stairs as before */
+  nudge(dx: number, dy: number, big = false): boolean {
+    const g = this.group(); if (!g.length) return false;
+    if (g.length === 1 && g[0].kind !== 'obj' && g[0].kind !== 'prop') return this.moveSel(dx, dy);
+    const start = this.groupStart(), hasObj = start.some(s => s.kind === 'obj');
+    const step = hasObj || big ? C : C / 8;
+    return this.dragGroup(start, dx * step, dy * step, false);
+  }
+  deleteGroup(): boolean {
+    const g = this.group(); if (!g.length) return false;
+    if (g.length === 1) { const r = this.deleteSel(); this.multi = []; return r; }
+    const f = this.floor();
+    const objs = g.filter(q => q.kind === 'obj').map(q => q.i).sort((a, b) => b - a), props = g.filter(q => q.kind === 'prop').map(q => q.i).sort((a, b) => b - a);
+    for (const i of objs) f.objects.splice(i, 1);
+    for (const i of props) (f.props || []).splice(i, 1);
+    this.sel = null; this.multi = []; return true;
+  }
+  /** Ctrl+D: copy the selected objects/props one step over and select the copies */
+  duplicateGroup(): number {
+    const f = this.floor(), out: Pick[] = [];
+    for (const q of this.group()) {
+      if (q.kind === 'prop') { const p = (f.props || [])[q.i]; if (!p) continue; f.props!.push({ ...JSON.parse(JSON.stringify(p)), x: Math.min(f.cols * C, p.x + C / 2), y: Math.min(f.rows * C, p.y + C / 2) }); out.push({ kind: 'prop', i: f.props!.length - 1 }); }
+      else if (q.kind === 'obj') {
+        const o = f.objects[q.i]; if (!o || o.t === 'pspawn') continue;
+        let spot: { x: number; y: number } | null = null;
+        for (const [ax, ay] of [[1, 0], [0, 1], [-1, 0], [0, -1], [2, 0], [0, 2], [1, 1]]) {
+          let x = o.x + ax, y = o.y + ay; if (x < 0 || y < 0 || x >= f.cols || y >= f.rows) continue;
+          if (WALL_ONLY.has(o.t)) { const w = this.wallSpot(x, y); if (!w) continue; x = w.x; y = w.y; }
+          if (f.objects.some(b => b.x === x && b.y === y)) continue;
+          spot = { x, y }; break;
+        }
+        if (!spot) continue;
+        f.objects.push({ ...JSON.parse(JSON.stringify(o)), x: spot.x, y: spot.y }); out.push({ kind: 'obj', i: f.objects.length - 1 });
+      }
+    }
+    if (out.length) this.setGroup(out);
+    return out.length;
+  }
+  /** marquee: objects whose cell centre and props whose centre fall in the world rectangle */
+  inRect(x0: number, y0: number, x1: number, y1: number, okObj: (t: string) => boolean = () => true, okProp = true): Pick[] {
+    const f = this.floor(), ax = Math.min(x0, x1), bx = Math.max(x0, x1), ay = Math.min(y0, y1), by = Math.max(y0, y1), out: Pick[] = [];
+    f.objects.forEach((o, i) => { const cx = (o.x + 0.5) * C, cy = (o.y + 0.5) * C; if (cx >= ax && cx <= bx && cy >= ay && cy <= by && okObj(o.t)) out.push({ kind: 'obj', i }); });
+    if (okProp) (f.props || []).forEach((p, i) => { if (p.x >= ax && p.x <= bx && p.y >= ay && p.y <= by) out.push({ kind: 'prop', i }); });
+    return out;
   }
   deleteSel(): boolean {
     const f = this.floor(), s = this.sel, it = this.selItem(); if (!s || !it) return false;

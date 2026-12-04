@@ -59,7 +59,7 @@ export class EditorUI {
   ps: PsTool = 'select'; active: LayerId = 'walls';
   vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
   lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
-  drawer = false; stampTurn = 0; pending: { id: number; p: { x: number; y: number }; btn: number; t: any } | null = null; gesture = false; pinchEnd = 0; strokeUndo = 0; linkTel: { tf: number; ti: number } | null = null; handles: HTMLElement[] = []; showHandles = true;
+  drawer = false; stampTurn = 0; shiftDown = false; pending: { id: number; p: { x: number; y: number }; btn: number; t: any } | null = null; gesture = false; pinchEnd = 0; strokeUndo = 0; linkTel: { tf: number; ti: number } | null = null; handles: HTMLElement[] = []; showHandles = true;
   mf: { images: Record<string, string | null>; sprites: Record<string, { file: string | null; frameWidth: number; frameHeight: number }> } | null = null;
   artCache = new Map<string, ReturnType<typeof renderPropArt>>();
 
@@ -353,8 +353,8 @@ export class EditorUI {
       if (this.active !== 'walls') add(chip('↺', false, () => this.turn(-1), 'Turn 45° back (Shift+R)'), el('span', { class: 'opt-cur', text: this.stampTurn * 45 + '°' }), chip('↻', false, () => this.turn(1), 'Turn 45° (R)'));
       if (this.active === 'props') add(chip('Snap', this.propSnap, () => { this.propSnap = !this.propSnap; this.refresh(); }, 'Snap to the 1/8 grid'));
     } else if (this.tool === 'select') {
-      if (m.sel) add(chip('↺ 45°', false, () => this.turn(-1), 'Shift+R'), chip('↻ 45°', false, () => this.turn(1), 'R'), chip('Delete', false, () => { m.push(); m.deleteSel(); m.changed(true); }));
-      else add(el('span', { class: 'opt-cur', text: 'Tap something to select it; drag to move it.' }));
+      if (m.sel) add(chip('↺ 45°', false, () => this.turn(-1), 'Shift+R'), chip('↻ 45°', false, () => this.turn(1), 'R'), chip('Duplicate', false, () => { m.push(); if (m.duplicateGroup()) m.changed(false); else m.undoStack.pop(); }, 'Ctrl+D'), chip('Delete', false, () => { m.push(); m.deleteGroup(); m.changed(true); }), m.group().length > 1 ? el('span', { class: 'opt-cur', text: m.group().length + ' selected' }) : null);
+      else add(el('span', { class: 'opt-cur', text: 'Tap to select, drag to move (Shift = free). Drag empty space to box-select; Shift-click adds.' }));
     } else add(el('span', { class: 'opt-cur', text: 'Drag to scroll. Pinch, two fingers or the wheel to zoom.' }));
     add(el('span', { class: 'sep' }), chip('−', false, () => { const { W, H } = this.view(); this.zoomAt(W / 2, H / 2, 1 / 1.25); }, 'Zoom out'), chip('Fit', false, () => this.fit()), chip('+', false, () => { const { W, H } = this.view(); this.zoomAt(W / 2, H / 2, 1.25); }, 'Zoom in'));
     this.statusEl = el('span', { class: 'status', id: 'ed-status', text: this.status }); this.statusEl.classList.toggle('bad', false);
@@ -483,7 +483,7 @@ export class EditorUI {
       el('button', { text: '←', onclick: mv(-1, 0) }), el('button', { text: '↑', onclick: mv(0, -1) }), el('button', { text: '↓', onclick: mv(0, 1) }), el('button', { text: '→', onclick: mv(1, 0) }),
       it.dir ? el('button', { text: 'Rotate', onclick: () => { m.push(); m.rotateSel(); m.changed(false); } }) : null,
       s.kind === 'obj' && it.t !== 'trap' ? el('button', { text: '↻ 45°', onclick: () => this.turn(1) }) : null,
-      el('button', { id: 'ed-delete', text: 'Delete', onclick: () => { m.push(); m.deleteSel(); m.changed(true); } }),
+      el('button', { id: 'ed-delete', text: 'Delete', onclick: () => { m.push(); m.deleteGroup(); m.changed(true); } }),
       el('button', { text: 'Done', onclick: () => { m.sel = null; this.refresh(); } })
     ]));
     return out;
@@ -585,7 +585,7 @@ export class EditorUI {
   local(e: PointerEvent | WheelEvent) { const r = this.canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
   onDown(e: PointerEvent) {
     e.preventDefault(); try { this.canvas.setPointerCapture(e.pointerId); } catch { /* fine */ }
-    const p = this.local(e); this.ptrs.set(e.pointerId, p);
+    const p = this.local(e); this.ptrs.set(e.pointerId, p); this.shiftDown = e.shiftKey;
     if (this.ptrs.size === 2) { // pinch: a second finger cancels the stroke (and undoes what it drew), then zoom/pan only
       if (this.pending) { clearTimeout(this.pending.t); this.pending = null; }
       this.cancelStroke(); this.gesture = true;
@@ -629,16 +629,23 @@ export class EditorUI {
     if (this.active === 'props' && this.tool === 'place') {
       if (this.locked('props')) return;
       const hi = m.hitProp(world0.x, world0.y);
-      if (hi >= 0) { m.sel = { kind: 'prop', i: hi }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
+      if (hi >= 0) { m.sel = { kind: 'prop', i: hi }; m.multi = []; this.stroke = { gmove: true, w0: world0, start: m.groupStart(), pushed: false }; this.refresh(); return; }
       m.push(); m.placeProp(this.propKind, world0.x, world0.y, this.propSnap); for (let k = 0; k < this.stampTurn; k++) m.turnSel(1); m.changed(false); this.refresh(); return;
     }
     if (this.tool === 'select') {
+      // Z: pick the top item under the pointer (props first), skipping hidden or locked layers
       const ph = this.vis.props && !this.lock.props ? m.hitProp(world0.x, world0.y) : -1;
-      if (ph >= 0) { m.sel = { kind: 'prop', i: ph }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
-      let hit = m.hitTest(c.x, c.y); const hl = this.selLayer(hit as any);
-      if (hl && (this.lock[hl] || !this.vis[hl])) hit = null;
-      if (hit) { m.sel = hit; this.stroke = { move: true, cell: c, pushed: false }; this.refresh(); }
-      else this.stroke = { pan: true, x: p.x, y: p.y, deselect: true, sx: p.x, sy: p.y };
+      let hit: any = ph >= 0 ? { kind: 'prop', i: ph } : m.hitTest(c.x, c.y);
+      const hl = this.selLayer(hit); if (hl && (this.lock[hl] || !this.vis[hl])) hit = null;
+      if (hit) {
+        const groupable = hit.kind === 'obj' || hit.kind === 'prop';
+        if (this.shiftDown && groupable) { m.toggleSel(hit); this.refresh(); return; }
+        if (!m.isSelected(hit.kind, hit.i)) { m.sel = hit; m.multi = []; } else m.sel = hit;
+        this.stroke = groupable ? { gmove: true, w0: world0, start: m.groupStart(), pushed: false } : { move: true, cell: c, pushed: false };
+        this.refresh(); return;
+      }
+      // empty space: marquee (Shift adds to the selection); a plain tap deselects
+      this.stroke = { marquee: true, a: world0, b: world0, sx: p.x, sy: p.y, add: this.shiftDown };
       return;
     }
     const world = this.toWorld(p.x, p.y);
@@ -664,7 +671,7 @@ export class EditorUI {
     }
   }
   onMove(e: PointerEvent) {
-    const p = this.local(e);
+    const p = this.local(e); this.shiftDown = e.shiftKey;
     if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, p);
     this.hover = this.toCell(p.x, p.y); this.needsDraw = true;
     if (this.pinch && this.ptrs.size >= 2) {
@@ -689,6 +696,12 @@ export class EditorUI {
       s.last = w; this.overlayDirty = true; this.paintDirty = true;
     } else if (s.subrect) s.b = this.toWorld(p.x, p.y);
 
+    else if (s.gmove) {
+      const w = this.toWorld(p.x, p.y), dx = w.x - s.w0.x, dy = w.y - s.w0.y;
+      if (!s.pushed && Math.hypot(dx, dy) * this.cam.z < 4) return;
+      if (!s.pushed) { m.push(); s.pushed = true; }
+      if (m.dragGroup(s.start, dx, dy, this.shiftDown)) { s.changed = true; this.overlayDirty = true; }
+    } else if (s.marquee) s.b = this.toWorld(p.x, p.y);
     else if (s.move) {
       const dx = c.x - s.cell.x, dy = c.y - s.cell.y;
       if (dx || dy) { if (!s.pushed) { m.push(); s.pushed = true; } if (m.moveSel(dx, dy)) { s.cell = c; this.overlayDirty = true; s.changed = true; } }
@@ -703,7 +716,14 @@ export class EditorUI {
     if (this.gesture) { this.stroke = null; return; }
     const s = this.stroke; this.stroke = null; if (!s) return;
     const m = this.model;
-    if (s.pan && s.deselect && Math.hypot(p.x - s.sx, p.y - s.sy) < 6) { m.sel = null; this.refresh(); }
+    if (s.marquee) {
+      if (Math.hypot(p.x - s.sx, p.y - s.sy) < 6) { if (!s.add) { m.sel = null; m.multi = []; } this.refresh(); return; }
+      const okObj = (t: string) => { const L = objLayer(t); return this.vis[L] && !this.lock[L]; };
+      let list = m.inRect(s.a.x, s.a.y, s.b.x, s.b.y, okObj, this.vis.props && !this.lock.props);
+      if (s.add) { const old = m.group().filter(q => q.kind === 'obj' || q.kind === 'prop') as any[]; list = [...old, ...list.filter(q => !old.some(o => o.kind === q.kind && o.i === q.i))]; }
+      m.setGroup(list); this.setStatus(list.length ? `${list.length} selected. Drag to move, arrows nudge, Ctrl+D duplicates, Delete removes.` : 'Nothing there to select.'); this.refresh(); return;
+    }
+    if (s.gmove) { if (s.changed) m.changed(false); else if (s.pushed) m.undoStack.pop(); return; }
     else if (s.subrect) {
       m.push();
       if (s.logic) m.rectLogicWorld(s.a.x, s.a.y, s.b.x, s.b.y, s.code);
@@ -711,7 +731,6 @@ export class EditorUI {
       m.changed(s.logic);
     }
     else if (s.subpaint) m.changed(!!s.logic);
-    else if (s.propMove && s.changed) m.changed(false);
     else if (s.paint) {
       m.changed(true);
       if (this.tool === 'place') { const list = s.code === 'window' ? m.floor().windows : m.floor().doors, i = list.findIndex(w => w.cells.some(q => q[0] === s.last.x && q[1] === s.last.y)); if (i >= 0) { m.sel = { kind: s.code as any, i }; this.refresh(); } }
@@ -737,13 +756,14 @@ export class EditorUI {
     const m = this.model, k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); m.redo(); return; }
-    if ((k === 'delete' || k === 'backspace') && m.sel) { m.push(); m.deleteSel(); m.changed(true); return; }
+    if ((k === 'delete' || k === 'backspace') && m.sel) { m.push(); m.deleteGroup(); m.changed(true); return; }
+    if (mod && k === 'd') { e.preventDefault(); if (m.sel) { m.push(); if (m.duplicateGroup()) m.changed(false); else m.undoStack.pop(); } return; }
     if (k === 'escape') { this.linkTel = null; this.refresh(); return; }
     if (k === 'r' && !mod) { this.turn(e.shiftKey ? -1 : 1); return; }
     if (!mod && !e.altKey && PS_KEYS[k]) { this.setPs(PS_KEYS[k]); return; }
     if (k === '[' || k === ']') { const order = [1, 2, 4, 8], i = order.indexOf(this.subBrush); if (this.subBrush === 8 && k === ']' && this.layer === 'logic') this.brush = Math.min(5, this.brush + 1); else if (this.subBrush === 8 && k === '[' && this.brush > 1) this.brush--; else this.subBrush = order[Math.max(0, Math.min(3, i + (k === ']' ? 1 : -1)))]; this.refresh(); return; }
     const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
-    if (arrows[k] && m.sel) { e.preventDefault(); m.push(); if (m.moveSel(...arrows[k])) m.changed(false); else m.undoStack.pop(); return; }
+    if (arrows[k] && m.sel) { e.preventDefault(); m.push(); if (m.nudge(arrows[k][0], arrows[k][1], e.shiftKey)) m.changed(false); else m.undoStack.pop(); return; }
     const num = +k; if (num >= 1 && num <= PAINT_CODES.length && !mod) { this.tool = 'paint'; this.paintCode = PAINT_CODES[num - 1]; this.refresh(); }
   }
 
@@ -864,15 +884,23 @@ export class EditorUI {
       c.restore();
     }
     // selection
-    const it = m.selItem();
-    if (it && m.sel) {
-      c.strokeStyle = '#4fd1ff'; c.lineWidth = 3 / z; c.setLineDash([8 / z, 5 / z]);
-      if (m.sel.kind === 'prop') { const { w, h, rot } = propSize(it); c.save(); c.translate(it.x, it.y); c.rotate(rot); c.strokeRect(-w/2-3, -h/2-3, w+6, h+6); c.restore(); }
-      else if (m.sel.kind === 'obj') c.strokeRect(it.x * C + 1, it.y * C + 1, C - 2, C - 2);
-      else if (m.sel.kind === 'stairs') c.strokeRect(it.x * C - 3, it.y * C - 3, it.w * C + 6, it.h * C + 6);
-      else { const bb = bbox(it.cells); c.strokeRect(bb.x * C - 3, bb.y * C - 3, bb.w * C + 6, bb.h * C + 6); }
-      c.setLineDash([]);
+    // Z: outline + corner handles on every selected item
+    const hs = 7 / z, box = (x: number, y: number, w: number, h: number, rot = 0, cx = x + w / 2, cy = y + h / 2) => {
+      c.save(); c.translate(cx, cy); c.rotate(rot);
+      c.strokeStyle = '#4fd1ff'; c.lineWidth = 2.5 / z; c.setLineDash([8 / z, 5 / z]); c.strokeRect(-w / 2, -h / 2, w, h); c.setLineDash([]);
+      c.fillStyle = '#ffffff'; c.strokeStyle = '#1a6fa0'; c.lineWidth = 1.5 / z;
+      for (const [hx, hy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.fillRect(hx * w / 2 - hs / 2, hy * h / 2 - hs / 2, hs, hs); c.strokeRect(hx * w / 2 - hs / 2, hy * h / 2 - hs / 2, hs, hs); }
+      c.restore();
+    };
+    for (const q of m.group()) {
+      const it = q.kind === 'prop' ? (f.props || [])[q.i] : q.kind === 'obj' ? f.objects[q.i] : q.kind === 'window' ? f.windows[q.i] : q.kind === 'door' ? f.doors[q.i] : f.stairs[q.i];
+      if (!it) continue;
+      if (q.kind === 'prop') { const { w, h, rot } = propSize(it as any); box(0, 0, w + 6, h + 6, rot, (it as any).x, (it as any).y); }
+      else if (q.kind === 'obj') box((it as any).x * C + 1, (it as any).y * C + 1, C - 2, C - 2);
+      else if (q.kind === 'stairs') box((it as any).x * C - 3, (it as any).y * C - 3, (it as any).w * C + 6, (it as any).h * C + 6);
+      else { const bb = bbox((it as any).cells); box(bb.x * C - 3, bb.y * C - 3, bb.w * C + 6, bb.h * C + 6); }
     }
+    if (this.stroke && this.stroke.marquee) { const a = this.stroke.a, b = this.stroke.b; c.fillStyle = '#4fd1ff22'; c.strokeStyle = '#4fd1ff'; c.lineWidth = 1.5 / z; c.setLineDash([6 / z, 4 / z]); c.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); c.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); c.setLineDash([]); }
     // brush outline / stairs rectangle
     if (this.stroke && this.stroke.rect) { const a = this.stroke.a, b = this.stroke.b; c.strokeStyle = '#ffe27a'; c.lineWidth = 2 / z; c.strokeRect(Math.min(a.x, b.x) * C, Math.min(a.y, b.y) * C, (Math.abs(b.x - a.x) + 1) * C, (Math.abs(b.y - a.y) + 1) * C); }
     else if (this.hover && (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door')))) { const r = this.brush - 1; c.strokeStyle = '#ffffffaa'; c.lineWidth = 2 / z; c.strokeRect((this.hover.x - r) * C, (this.hover.y - r) * C, (r * 2 + 1) * C, (r * 2 + 1) * C); }
