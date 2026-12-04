@@ -11,7 +11,7 @@
       "reload": 1.63,
       "spread": 0.03,
       "speed": 1300,
-      "pierce": 0,
+      "pierce": 99,
       "snd": "pistol",
       "mode": "semi",
       "move": 1.05,
