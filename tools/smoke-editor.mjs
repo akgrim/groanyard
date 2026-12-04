@@ -222,7 +222,7 @@ async function run() {
       await cdp2.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       const z1p = (await st(ph)).z;
       check(`phone ${name}: pinch zooms in`, z1p > z0p * 1.5, `${z0p.toFixed(2)} -> ${z1p.toFixed(2)}`);
-      await ph.evaluate(() => window.__ed.fit()); await sleep(100);
+      await ph.evaluate(() => window.__ed.fit()); await sleep(350); // taps within 250 ms of a pinch are ignored on purpose (Y)
       // tap-select a window with a finger
       const wpos = await cellXY(ph, 2, 7); await ph.touchscreen.tap(wpos.x, wpos.y); await sleep(150);
       const sel = (await st(ph)).sel;

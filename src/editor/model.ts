@@ -93,6 +93,8 @@ export class EditorModel {
   push() { this.undoStack.push(this.snap()); if (this.undoStack.length > 80) this.undoStack.shift(); this.redoStack.length = 0; }
   undo() { const s = this.undoStack.pop(); if (!s) return false; this.redoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
   redo() { const s = this.redoStack.pop(); if (!s) return false; this.undoStack.push(this.snap()); this.restore(s); this.onChange(); return true; }
+  /** Y: undo back to the state when the undo stack had n entries, leaving no undo or redo entry (a cancelled touch stroke). */
+  rollbackTo(n: number): boolean { if (this.undoStack.length <= n) return false; const s = this.undoStack[n]; this.undoStack.length = n; this.restore(s); return true; }
   changed(regroup = true) { if (regroup) this.regroup(this.fi); this.onChange(); }
 
   // ---------- painting ----------

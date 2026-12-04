@@ -59,7 +59,7 @@ export class EditorUI {
   ps: PsTool = 'select'; active: LayerId = 'walls';
   vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
   lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
-  drawer = false; stampTurn = 0; linkTel: { tf: number; ti: number } | null = null; handles: HTMLElement[] = []; showHandles = true;
+  drawer = false; stampTurn = 0; pending: { id: number; p: { x: number; y: number }; btn: number; t: any } | null = null; gesture = false; pinchEnd = 0; strokeUndo = 0; linkTel: { tf: number; ti: number } | null = null; handles: HTMLElement[] = []; showHandles = true;
   mf: { images: Record<string, string | null>; sprites: Record<string, { file: string | null; frameWidth: number; frameHeight: number }> } | null = null;
   artCache = new Map<string, ReturnType<typeof renderPropArt>>();
 
@@ -586,16 +586,39 @@ export class EditorUI {
   onDown(e: PointerEvent) {
     e.preventDefault(); try { this.canvas.setPointerCapture(e.pointerId); } catch { /* fine */ }
     const p = this.local(e); this.ptrs.set(e.pointerId, p);
-    if (this.ptrs.size === 2) { // pinch: stop any stroke, remember the starting spread
-      if (this.stroke && this.stroke.changed) this.model.changed(this.stroke.regroup);
-      this.stroke = null;
+    if (this.ptrs.size === 2) { // pinch: a second finger cancels the stroke (and undoes what it drew), then zoom/pan only
+      if (this.pending) { clearTimeout(this.pending.t); this.pending = null; }
+      this.cancelStroke(); this.gesture = true;
       const [a, b] = [...this.ptrs.values()];
       this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, z: this.cam.z };
       return;
     }
     if (this.ptrs.size > 2) return;
+    if (e.pointerType === 'touch') {
+      // touch: wait ~80 ms or a few px of movement, so a two-finger gesture never paints or places
+      if (this.gesture || performance.now() - this.pinchEnd < 250) return; // stray tap right after a pinch
+      this.pending = { id: e.pointerId, p, btn: e.button, t: setTimeout(() => this.firePending(), 80) };
+      return;
+    }
+    this.strokeUndo = this.model.undoStack.length;
+    this.begin(p, e.button);
+  }
+  /** start the touch stroke that was held back, then catch it up to where the finger is now */
+  firePending() {
+    const q = this.pending; if (!q) return; this.pending = null; clearTimeout(q.t);
+    if (this.ptrs.size !== 1 || !this.ptrs.has(q.id)) return;
+    this.strokeUndo = this.model.undoStack.length;
+    this.begin(q.p, q.btn);
+    const now = this.ptrs.get(q.id)!; if (now.x !== q.p.x || now.y !== q.p.y) this.moveStroke(q.id, now);
+  }
+  cancelStroke() {
+    if (!this.stroke) return;
+    this.stroke = null;
+    if (this.model.rollbackTo(this.strokeUndo)) { this.overlayDirty = true; this.paintDirty = true; this.refresh(); }
+  }
+  begin(p: { x: number; y: number }, button: number) {
     const c = this.toCell(p.x, p.y), m = this.model;
-    const panBtn = e.button === 1 || e.button === 2 || this.spaceDown;
+    const panBtn = button === 1 || button === 2 || this.spaceDown;
     if (this.linkTel && !panBtn && this.tool !== 'pan') {
       const L = this.linkTel, have = (m.map.floors[L.tf]?.objects[L.ti]?.pads || []).some(([a, b, d]) => a === m.fi && b === c.x && d === c.y);
       m.push(); if (m.linkPad(L.tf, L.ti, m.fi, c.x, c.y, have)) { m.sel = L.tf === m.fi ? { kind: 'obj', i: L.ti } as any : null; m.changed(false); this.setStatus(have ? 'Pad unlinked.' : `Pad linked (${m.telPads(L.tf, L.ti).length} now).`); } else m.undoStack.pop();
@@ -651,7 +674,11 @@ export class EditorUI {
       const after = this.toWorld(mx, my); this.cam.x += before.x - after.x; this.cam.y += before.y - after.y;
       this.pinch.mx = mx; this.pinch.my = my; return;
     }
-    const s = this.stroke; if (!s || !this.ptrs.has(e.pointerId)) return;
+    if (this.pending && this.pending.id === e.pointerId && Math.hypot(p.x - this.pending.p.x, p.y - this.pending.p.y) > 6) this.firePending();
+    this.moveStroke(e.pointerId, p);
+  }
+  moveStroke(id: number, p: { x: number; y: number }) {
+    const s = this.stroke; if (!s || !this.ptrs.has(id)) return;
     const c = this.toCell(p.x, p.y), m = this.model;
     if (s.pan) { this.cam.x -= (p.x - s.x) / this.cam.z; this.cam.y -= (p.y - s.y) / this.cam.z; s.x = p.x; s.y = p.y; }
     else if (s.paint) { if (c.x !== s.last.x || c.y !== s.last.y) { m.paintLine(s.last, c, s.code, this.brush); s.last = c; this.overlayDirty = true; } }
@@ -668,8 +695,12 @@ export class EditorUI {
     } else if (s.rect) s.b = c;
   }
   onUp(e: PointerEvent) {
-    const p = this.local(e); this.ptrs.delete(e.pointerId);
+    const p = this.local(e);
+    if (this.pending && this.pending.id === e.pointerId) this.firePending(); // a quick tap still places / paints
+    this.ptrs.delete(e.pointerId);
+    if (this.gesture && this.ptrs.size === 0) { this.gesture = false; this.pinchEnd = performance.now(); }
     if (this.pinch) { if (this.ptrs.size < 2) this.pinch = null; this.stroke = null; return; }
+    if (this.gesture) { this.stroke = null; return; }
     const s = this.stroke; this.stroke = null; if (!s) return;
     const m = this.model;
     if (s.pan && s.deselect && Math.hypot(p.x - s.sx, p.y - s.sy) < 6) { m.sel = null; this.refresh(); }
