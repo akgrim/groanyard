@@ -458,7 +458,8 @@ export class EditorUI {
       } else if (it.t === 'power') out.push(this.field('Price (0 = free)', num(it.cost || 0, v => set('cost', v))));
       else if (it.t === 'crate') out.push(el('p', { class: 'hint', text: 'Each game the Mystery Box appears at one of its spots. A teddy bear can move it.' }));
       else if (it.t === 'trap') {
-        out.push(this.field('Price', num(it.cost || 1000, v => set('cost', v))));
+        out.push(this.field('Kind', sel([['electric', 'Electric trap'], ['fire', 'Fire trap'], ['turret', 'Turret']], it.kind || 'electric', v => { m.push(); if (v === 'electric') delete it.kind; else it.kind = v; if (v === 'turret') { it.span = 1; it.cost = TURRET_COST; } m.changed(false); })));
+        out.push(this.field('Price', num(it.cost || (it.kind === 'turret' ? TURRET_COST : 1000), v => set('cost', v))));
         out.push(this.field('Length (cells)', num(it.span || 3, v => set('span', Math.max(1, Math.min(8, v))))));
         const dir = el('select') as HTMLSelectElement;
         for (const d of ['e', 'w', 'n', 's']) dir.appendChild(el('option', { value: d, text: d === 'e' ? 'East (right)' : d === 'w' ? 'West (left)' : d === 'n' ? 'North (up)' : 'South (down)', ...(it.dir === d ? { selected: 'selected' } : {}) }));
