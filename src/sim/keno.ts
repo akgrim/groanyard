@@ -6,7 +6,7 @@
    the THEATER (stage across the top, rows of seats below), and the teleporter takes you up
    to the PROJECTION ROOM (Pack-a-Lunch). Every room and corridor has walls one cell thick. */
 import { CODE, DEFAULT_LEGEND, Dir, GMap, MapFloor, MapObject, MapStairs } from './map';
-import { SUB, subLen } from './subgrid';
+import { subLen, fillCellSub } from './subgrid';
 import { STARTER_TEXTURES, TEX } from './starter';
 import { defaultBox, KINO_BOX_POOL } from './box';
 import { MapProp, cellProp } from './props';
@@ -54,8 +54,7 @@ function buildFloor(s: FloorSpec): MapFloor {
   const stamp = (x0: number, y0: number, x1: number, y1: number, id: number) => {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       if (x < 0 || y < 0 || x >= COLS || y >= ROWS) continue;
-      const bx = x * SUB, by = y * SUB, stride = COLS * SUB;
-      for (let sy = 0; sy < SUB; sy++) paint.fill(id, (by + sy) * stride + bx, (by + sy) * stride + bx + SUB);
+      fillCellSub(paint, COLS, x, y, id);
     }
   };
   // default yard / floor

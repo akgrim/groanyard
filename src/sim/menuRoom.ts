@@ -2,7 +2,7 @@
    same engine, same art, no zombies. Wiggle both controls to snap the straps, walk around,
    walk back to the chair and press USE to sit down again. */
 import { CODE, DEFAULT_LEGEND, GMap, MapFloor } from './map';
-import { SUB, subLen } from './subgrid';
+import { subLen, fillCellSub } from './subgrid';
 import { STARTER_TEXTURES, TEX } from './starter';
 import { defaultBox } from './box';
 import { defaultEgg } from './egg';
@@ -27,8 +27,8 @@ export function menuRoomMap(): GMap {
   const cols = MENU_COLS, rows = MENU_ROWS, r = MENU_ROOM;
   const cells = new Uint8Array(cols * rows).fill(CODE.wall);
   for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) cells[y * cols + x] = CODE.walk;
-  const paint = new Uint16Array(subLen(cols, rows)), stride = cols * SUB, tex = TEX.interro_concrete || TEX.concrete || 1;
-  for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) for (let sy = 0; sy < SUB; sy++) paint.fill(tex, (y * SUB + sy) * stride + x * SUB, (y * SUB + sy) * stride + x * SUB + SUB);
+  const paint = new Uint16Array(subLen(cols, rows)), tex = TEX.interro_concrete || TEX.concrete || 1;
+  for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) fillCellSub(paint, cols, x, y, tex);
   const P = cellProp;
   const floor: MapFloor = {
     name: 'Interrogation room', cols, rows, bg: null, bgStyle: 'placeholder', cells, windows: [], doors: [], stairs: [],

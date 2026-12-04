@@ -22,6 +22,25 @@ export function worldToSub(wx: number, wy: number, cols: number, rows: number) {
   if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return null;
   return { cx, cy, sx, sy, i: subI(cols, cx, cy, sx, sy) };
 }
+/** Fill one whole cell's 8x8 block (cell-major layout: the block is 64 contiguous entries). */
+export function fillCellSub(sub: SubGrid, cols: number, cx: number, cy: number, v: number) {
+  const base = (cy * cols + cx) * SUB_N; sub.fill(v, base, base + SUB_N);
+}
+/** Copy the cells both grids share (used when a floor is resized). */
+export function resizeSub<T extends SubGrid>(old: T, oc: number, orow: number, nc: number, nr: number, make: (n: number) => T): T {
+  const n = make(subLen(nc, nr));
+  for (let cy = 0; cy < Math.min(orow, nr); cy++) for (let cx = 0; cx < Math.min(oc, nc); cx++) {
+    const a = (cy * oc + cx) * SUB_N; n.set(old.subarray(a, a + SUB_N) as any, (cy * nc + cx) * SUB_N);
+  }
+  return n;
+}
+/** Repair a logic sub-grid whose cells disagree with the cell grid (maps saved before the
+   layout fix wrote whole-cell paint scattered across neighbours: invisible walls in TEST). */
+export function repairLogic(sub: SubGrid, cells: ArrayLike<number>, cols: number, rows: number): number {
+  const fixed = collapseCells(sub, cols, rows); let n = 0;
+  for (let i = 0; i < cols * rows; i++) if (fixed[i] !== (cells[i] || 0)) { sub.fill(cells[i] || 0, i * SUB_N, i * SUB_N + SUB_N); n++; }
+  return n;
+}
 export function expandCells(cells: ArrayLike<number>, cols: number, rows: number): Uint8Array {
   const out = new Uint8Array(subLen(cols, rows));
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {

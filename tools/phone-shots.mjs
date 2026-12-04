@@ -138,6 +138,30 @@ await run('savequit', 390, 844, async page => {
   ok(after.round === saved.round && after.pts >= saved.pts && after.crew === saved.crew && after.tick >= saved.tick && after.tick < saved.tick + 60, 'resumed where it was saved (round, points, character, clock): ' + JSON.stringify({ saved, after }));
   ok(await page.evaluate(() => document.getElementById('m-continue').classList.contains('hidden') || !window.__gySave.getSave('solo')), 'save is used up after continuing');
 });
+await run('editor-paint', 844, 390, async page => {
+  // C: painted textures must look like the texture (not streaky bars); B: TEST has no invisible walls
+  await page.evaluate(() => window.__gyEditor()); await sleep(600);
+  const info = await page.evaluate(() => {
+    const ed = window.__gyEdUI(), m = ed.model, C = 40, t = m.textures();
+    const a = t[0].id, b = t[Math.min(3, t.length - 1)].id, c = t[Math.min(6, t.length - 1)].id;
+    for (let y = 3; y <= 12; y++) for (let x = 3; x <= 13; x++) m.paintTexWorld(x * C + 2, y * C + 2, 8, a);
+    for (let y = 3; y <= 12; y++) for (let x = 14; x <= 24; x++) m.paintTexWorld(x * C + 2, y * C + 2, 8, b);
+    for (let y = 6 * C; y < 9 * C; y += 8) for (let x = 9 * C; x < 18 * C; x += 8) m.paintTexWorld(x + 1, y + 1, 2, c); // quarter-size brush strip
+    m.paint(20, 7, 'wall'); m.paint(21, 7, 'wall');
+    m.paint(6, 9, 'wall'); m.paint(6, 9, 'walk'); // painted then erased: must leave no wall
+    m.syncLogicCells(); m.changed();
+    ed.fit(); ed.needsDraw = true; ed.paintDirty = true; ed.refresh?.();
+    return { a, b, c };
+  });
+  await sleep(700); await page.screenshot({ path: 'qa/editor-paint.png' });
+  await page.click('#ed-play'); await sleep(2500);
+  const walk = await page.evaluate(() => { const sc = window.__gy.scene, F = sc.sim.level.floors[0], s = F.navCell;
+    const C = 40, at = (cx, cy) => !!F.navWalk[Math.floor((cy * C + C / 2) / s) * F.navCols + Math.floor((cx * C + C / 2) / s)];
+    let bad = []; for (let y = 3; y <= 12; y++) for (let x = 3; x <= 24; x++) { const wall = y === 7 && (x === 20 || x === 21); if (at(x, y) === wall) bad.push(x + ',' + y); }
+    return bad; });
+  ok(walk.length === 0, 'editor TEST: collision matches painted walls exactly (mismatches: ' + walk.join(' ') + ')');
+  await page.screenshot({ path: 'qa/editor-paint-test.png' });
+}, '?editor');
 await run('ui-editor', 390, 844, async page => {
   await page.evaluate(() => { localStorage.removeItem('groanyard_touch_layout_v1'); document.getElementById('m-settings').click(); }); await sleep(300);
   await page.click('#t-layout'); await sleep(500);

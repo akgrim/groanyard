@@ -1,7 +1,7 @@
 /* Floor pictures. If a map floor has its own background picture (from the editor, or from the art
    manifest) it is used, scaled to the map. Otherwise a plain placeholder is drawn from the grid:
    grass outside, checker floor inside, dark walls, window frames, door sills, stair stripes with an arrow. */
-import { CELL as C, CODE, Level, SUB } from '../sim';
+import { CELL as C, CODE, Level, SUB, subI } from '../sim';
 
 export const MAX_FLOOR_PX = 4096;
 
@@ -99,29 +99,27 @@ async function stampPaint(x: CanvasRenderingContext2D, lv: Level, fi: number, s:
   for (const t of texs) if (t.src && !bySrc.has(t.src)) bySrc.set(t.src, await loadImg(texUrl(t.src)));
   const byId = new Map<number, typeof texs[0]>();
   for (const t of texs) byId.set(t.id, t);
-  const k = C * s, sub = k / SUB, stride = F.cols * SUB;
+  const k = C * s, sub = k / SUB;
   x.imageSmoothingEnabled = false;
   for (let cy = 0; cy < F.rows; cy++) for (let cx = 0; cx < F.cols; cx++) {
     // draw per sub-cell, skipping empties; collapse a full cell of the same id
-    const i0 = (cy * SUB) * stride + cx * SUB;
+    const i0 = subI(F.cols, cx, cy, 0, 0);
     let same = paint[i0], uniform = same !== 0;
-    if (uniform) {
-      for (let sy = 0; sy < SUB && uniform; sy++) for (let sx = 0; sx < SUB; sx++) if (paint[(cy * SUB + sy) * stride + cx * SUB + sx] !== same) { uniform = false; break; }
-    }
+    if (uniform) for (let q = 1; q < SUB * SUB; q++) if (paint[i0 + q] !== same) { uniform = false; break; }
     const blit = (id: number, X: number, Y: number, W: number, H: number) => {
       const t = byId.get(id), im = t && bySrc.get(t.src);
       if (!t || !im) return;
       const sx = t.sx || 0, sy = t.sy || 0, sw = t.sw || im.width, sh = t.sh || im.height;
-      if (t.rep && t.rep > 1) {
-        // big painted textures span `rep` cells: take this cell's slice so the pattern continues
-        const r = t.rep, cw = sw / r, ch = sh / r, u = ((X / k) % r + r) % r, v = ((Y / k) % r + r) % r;
+      {
+        // take this cell's (or sub-cell's) slice so the texture continues across cells: big textures span `rep` cells
+        const r = Math.max(1, t.rep || 1), cw = sw / r, ch = sh / r, u = ((X / k) % r + r) % r, v = ((Y / k) % r + r) % r;
         x.drawImage(im, sx + u * cw, sy + v * ch, cw * (W / k), ch * (H / k), X, Y, W, H);
-      } else x.drawImage(im, sx, sy, sw, sh, X, Y, W, H);
+      }
     };
     if (uniform) blit(same, cx * k, cy * k, k, k);
     else {
       for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) {
-        const id = paint[(cy * SUB + sy) * stride + cx * SUB + sx];
+        const id = paint[i0 + sy * SUB + sx];
         if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub, sub);
       }
     }

@@ -9,7 +9,7 @@ import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
 import { PowerSettings, defaultPower, parsePower, PowerConsequence } from '../sim/power';
 import { TRAP_COST } from '../sim/traps';
 import { STARTER_TEXTURES } from '../sim/starter';
-import { SUB, subLen, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
+import { SUB, subLen, fillCellSub, resizeSub, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
 
 export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn';
 export const PAINT_CODES: PaintCode[] = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
@@ -290,14 +290,10 @@ export class EditorModel {
       const logic = f.logicSub, paint = f.paintSub, oc = f.cols, orow = f.rows;
       f.cells = nc; f.cols = cols; f.rows = rows;
       if (logic) {
-        const n = new Uint8Array(subLen(cols, rows));
-        for (let y = 0; y < Math.min(rows, orow) * SUB; y++) for (let x = 0; x < Math.min(cols, oc) * SUB; x++) n[y * cols * SUB + x] = logic[y * oc * SUB + x];
-        f.logicSub = n;
+        f.logicSub = resizeSub(logic, oc, orow, cols, rows, k => new Uint8Array(k));
       }
       if (paint) {
-        const n = new Uint16Array(subLen(cols, rows));
-        for (let y = 0; y < Math.min(rows, orow) * SUB; y++) for (let x = 0; x < Math.min(cols, oc) * SUB; x++) n[y * cols * SUB + x] = paint[y * oc * SUB + x];
-        f.paintSub = n;
+        f.paintSub = resizeSub(paint, oc, orow, cols, rows, k => new Uint16Array(k));
       }
       f.objects = f.objects.filter(o => o.x < cols && o.y < rows);
     }
@@ -346,9 +342,7 @@ export class EditorModel {
     return f.paintSub;
   }
   fillCellLogic(cx: number, cy: number, v: number, f = this.floor()) {
-    const sub = this.ensureLogic(f), stride = f.cols * SUB;
-    const x0 = cx * SUB, y0 = cy * SUB;
-    for (let y = 0; y < SUB; y++) sub.fill(v, (y0 + y) * stride + x0, (y0 + y) * stride + x0 + SUB);
+    fillCellSub(this.ensureLogic(f), f.cols, cx, cy, v);
   }
   syncLogicCells(f = this.floor()) {
     const sub = this.ensureLogic(f);

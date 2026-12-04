@@ -10,7 +10,7 @@ import { EggSettings, parseEgg } from './egg';
 import { FeelSettings, parseFeel } from './feels';
 import { PowerSettings, parsePower } from './power';
 import { MapTrap, parseTraps } from './traps';
-import { subLen, expandCells, subUniform } from './subgrid';
+import { subLen, expandCells, subUniform, repairLogic } from './subgrid';
 
 export const CODE = { walk: 0, wall: 1, window: 2, door: 3, stairs: 4, zspawn: 5, pspawn: 6 } as const;
 export const DEFAULT_LEGEND = { wall: '#ff0000', window: '#00ff00', door: '#0000ff', stairs: '#ffff00', zspawn: '#ff00ff', pspawn: '#00ffff', tol: 90 };
@@ -89,6 +89,7 @@ export function parseMap(text: string | object): GMap {
     const fl = map.floors[map.floors.length - 1];
     if (fl.logicSub && fl.logicSub.length !== cols * rows * 64) fl.logicSub = undefined;
     if (fl.paintSub && fl.paintSub.length !== cols * rows * 64) fl.paintSub = undefined;
+    if (fl.logicSub && fl.cells.length === cols * rows) repairLogic(fl.logicSub, fl.cells, cols, rows);
     const props = parseProps(f.props);
     if (props.length) fl.props = props;
     const traps = parseTraps(f.traps);

@@ -1,5 +1,5 @@
 /* Map editor UI (plain placeholder styling). Draws on its own 2D canvas; all edits go through EditorModel. */
-import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV, PRESET_GUNS, GUN_GROUPS, blankGun, gunIdFromName, parseGun, defaultBox, BOX_NAME, PAP_NAME, CRATE_COST, STARTER_TEXTURES, TEX, SUB, BRUSH } from '../sim';
+import { CELL as C, WEAPONS, PERKS, CODE, Dir, GMap, parseMap, DIRV, PRESET_GUNS, GUN_GROUPS, blankGun, gunIdFromName, parseGun, defaultBox, BOX_NAME, PAP_NAME, CRATE_COST, STARTER_TEXTURES, TEX, SUB, subI, BRUSH } from '../sim';
 import { EditorModel, PAINT_CODES, PaintCode, LABEL, OBJ_TYPES, ObjType, CLASSES, legendOf, hexRgb, newMap, bbox } from './model';
 import { saveAutosave, loadAutosave } from './store';
 import { swapLayer, EdLayer } from './layers';
@@ -588,16 +588,23 @@ export class EditorUI {
     const m = this.model, f = m.floor(), paint = f.paintSub, texs = m.textures();
     if (!paint || !paint.some(v => v) || !texs.length) return;
     const byId = new Map(texs.map(t => [t.id, t]));
-    const k = C, sub = C / SUB, stride = f.cols * SUB;
+    const k = C, sub = C / SUB, N = SUB * SUB;
     c.imageSmoothingEnabled = false;
     c.globalAlpha = this.layer === 'logic' ? 0.45 : 1;
+    // Same layout and texture slicing as the game (floorArt): each 8x8 block is one cell, and a
+    // sub-cell shows its own slice of the texture, so painting looks like the texture, not bars.
+    const blit = (id: number, X: number, Y: number, W: number) => {
+      const tex = byId.get(id); if (!tex) return;
+      const im = this.bgImage(this.texUrl(tex.src)); if (!im) return;
+      const sw = tex.sw || im.width, sh = tex.sh || im.height, r = Math.max(1, tex.rep || 1), cw = sw / r, ch = sh / r;
+      const u = ((X / k) % r + r) % r, v = ((Y / k) % r + r) % r;
+      c.drawImage(im, (tex.sx || 0) + u * cw, (tex.sy || 0) + v * ch, cw * (W / k), ch * (W / k), X, Y, W + 0.2, W + 0.2);
+    };
     for (let cy = 0; cy < f.rows; cy++) for (let cx = 0; cx < f.cols; cx++) {
-      for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) {
-        const id = paint[(cy * SUB + sy) * stride + cx * SUB + sx]; if (!id) continue;
-        const tex = byId.get(id); if (!tex) continue;
-        const im = this.bgImage(this.texUrl(tex.src)); if (!im) continue;
-        c.drawImage(im, tex.sx || 0, tex.sy || 0, tex.sw || im.width, tex.sh || im.height, cx * k + sx * sub, cy * k + sy * sub, sub + 0.2, sub + 0.2);
-      }
+      const i0 = subI(f.cols, cx, cy, 0, 0), same = paint[i0];
+      let uniform = true; for (let q = 1; q < N; q++) if (paint[i0 + q] !== same) { uniform = false; break; }
+      if (uniform) { if (same) blit(same, cx * k, cy * k, k); continue; }
+      for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) { const id = paint[i0 + sy * SUB + sx]; if (id) blit(id, cx * k + sx * sub, cy * k + sy * sub, sub); }
     }
     c.globalAlpha = 1;
   }

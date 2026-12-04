@@ -325,6 +325,7 @@ function openEditor() { if (game.scene.isActive('game')) game.scene.stop('game')
 $('t-editor').onclick = openEditor;
 for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).onclick = openEditor;
 (window as any).__gyEditor = openEditor;
+(window as any).__gyEdUI = getEditor;
 (window as any).__gyEditMap = (id: string) => {
   const found = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0];
   show(null);
