@@ -1,6 +1,6 @@
 {
   "_readme": "Balance numbers for rounds, zombie strength and horde pacing. Formulas match community-documented BO1 Zombies math. See SOURCES.md.",
-  "breakSeconds": 8,
+  "breakSeconds": 10,
   "firstBreakSeconds": 2.5,
   "health": {
     "base": 150,

@@ -274,7 +274,9 @@ export class Sim {
     w.spawned = 0; w.dropsRound = 0; w.dropCredit = 0; w.dropThresh = Math.round((D.drops.pointsBase || 2000) * Math.pow(D.drops.pointsGrowth || 1.14, r - 1));
     for (const p of w.players) { p.repairPts = 0; if (!p.out) { p.nades = awardGrenades(p.nades); if (p.clayOwned) p.claymores = CLAY.ammo; } }
     w.brutesLeft = 0;
-    w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0; w.dir.spawnCd = this.spawnDelay(r);
+    w.roundState = 'active'; w.dir.phase = 'build'; w.dir.phaseT = 0;
+    // round_spawning(): the first zombie comes at once, then `wait(zombie_spawn_delay)` after every spawn
+    w.dir.spawnCd = 0;
     if (w.special) this.banner('ROUND ' + r, 'Dog round! They come in packs — last one drops Max Ammo.', '#d58cff');
     else this.banner('ROUND ' + r, r === 1 ? 'Hold the room!' : '', '#ff5d4d');
     this.ev({ type: 'round', a: r, s: w.special ? 'swarm' : '' });

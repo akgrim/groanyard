@@ -29,6 +29,12 @@ for (const mode of ['in', 'normal', 'out']) {
     await sleep(500); const moving = await probe(); await page.evaluate(() => { window.__walk = false; }); await sleep(700); const still = await probe();
     ok(still.cw === still.iw && still.ch === still.ih, `${mode}/${name}: canvas ${still.cw}x${still.ch} matches window ${still.iw}x${still.ih}`);
     ok(centred(still), `${mode}/${name}: player centred at rest (${still.sx.toFixed(1)},${still.sy.toFixed(1)} vs ${still.cw / 2},${still.ch / 2})`);
+    if (mode === 'normal' && (name === 'landscape' || name === 'small landscape')) {
+      // QA picture: phone landscape with thin guide lines through the exact screen centre
+      await page.evaluate(() => { const d = document.createElement('div'); d.id = '__xh'; d.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:99999;background:linear-gradient(#0ff,#0ff) center/1px 100% no-repeat,linear-gradient(#0ff,#0ff) center/100% 1px no-repeat;opacity:.55'; document.body.appendChild(d); });
+      await page.screenshot({ path: name === 'landscape' ? 'qa/landscape-centered.png' : 'qa/landscape-small-centered.png' });
+      await page.evaluate(() => document.getElementById('__xh')?.remove());
+    }
     ok(centred(moving, 6), `${mode}/${name}: player centred while moving (${moving.sx.toFixed(1)},${moving.sy.toFixed(1)})`);
   }
 }

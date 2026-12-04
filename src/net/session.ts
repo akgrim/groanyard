@@ -12,7 +12,7 @@ import { EMPTY_CMD } from '../sim/types';
 import { isFamilyFriendly } from '../account/names';
 import { Flat, Delta, flatten, diff, applyDelta, bytes, newCache } from './snapshot';
 
-export const NET_VERSION = 3;  // 3: BO1 game-flow rules (zones, respawn, health); 2: Cling-tex replaced the frag
+export const NET_VERSION = 4;  // 4: first spawn at once, 10 s between rounds; 3: BO1 game-flow rules (zones, respawn, health); 2: Cling-tex replaced the frag
 export const MAX_PLAYERS = 4;
 export const SNAP_EVERY = 2;      // ticks per snapshot (30 Hz sim -> 15 Hz snapshots)
 export const INTERP_MS = 100;

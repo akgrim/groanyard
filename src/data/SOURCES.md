@@ -225,3 +225,6 @@ spectators_respawn), `_zombiemode_score.gsc`, `_zombiemode_blockers.gsc`, `_zomb
 - Zones: spawners only in occupied zones and zones adjacent through open doors. Our maps have no zone volumes, so a zone is
   the walkable area between walls and doors. Waiting window zombies of a zone nobody is near are moved after 5 s, round count unchanged.
 - Jugg: script sets max health 160 (not 250); damage scaling lives in the engine, so the community 250 / 5 hits is kept.
+- Spawn loop order (round_spawning): wait while alive >= 24 or total == 0, spawn, total--, then wait(zombie_spawn_delay)
+  and wait_network_frame() (no wait in solo; one acked snapshot online). So the first zombie of a round comes at once.
+  Between rounds: zombie_between_round_time = 10 s. Gibbing threshold: 10% of the health the zombie had before the hit.
