@@ -29,7 +29,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
   f.pt = [q1(w.papThreatT), q1(w.tele.hold)];
   const c = w.crate; f.crate = [c.station, c.state, q1(c.t), c.weapon, c.icon, c.owner, c.uses, c.hintF, q1(c.hintX), q1(c.hintY), c.tick, c.moves || 0];
   f.traps = w.traps.map(t => [t.on ? 1 : 0, q1(t.t), q1(t.cd)]);
-  f.tele = [w.tele.phase, q1(w.tele.t), w.tele.owner];
+  f.tele = [w.tele.phase, q1(w.tele.t), w.tele.owner, w.tele.pads || 0];
   f.feels = w.feels.map(e => (e.on ? 1 : 0)).join('');
   f.eggs = w.eggs.map(e => (e.on ? 1 : 0)).join('');
   f.gases = w.gases.map(g => [q1(g.x), q1(g.y), g.f, q1(g.t), g.r]);
@@ -104,7 +104,7 @@ export function writeWorld(w: World, f: Flat, mkPlayer?: (id: number) => Player)
   if (f.win) for (let i = 0; i < w.winActive.length; i++) w.winActive[i] = f.win[i] === '1';
   if (f.pt) { w.papThreatT = f.pt[0]; w.tele.hold = f.pt[1]; }
   f.traps.forEach((t: number[], i: number) => { if (w.traps[i]) { w.traps[i].on = !!t[0]; w.traps[i].t = t[1]; w.traps[i].cd = t[2]; } });
-  w.tele.phase = f.tele[0]; w.tele.t = f.tele[1]; w.tele.owner = f.tele[2];
+  w.tele.phase = f.tele[0]; w.tele.t = f.tele[1]; w.tele.owner = f.tele[2]; w.tele.pads = f.tele[3] || 0;
   w.feels.forEach((e, i) => (e.on = f.feels[i] === '1'));
   w.eggs.forEach((e, i) => (e.on = f.eggs[i] === '1'));
   w.gases = f.gases.map((a: number[]) => ({ x: a[0], y: a[1], f: a[2], t: a[3], r: a[4] }));

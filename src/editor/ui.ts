@@ -59,7 +59,7 @@ export class EditorUI {
   ps: PsTool = 'select'; active: LayerId = 'walls';
   vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
   lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
-  drawer = false; stampTurn = 0; handles: HTMLElement[] = []; showHandles = true;
+  drawer = false; stampTurn = 0; linkTel: { tf: number; ti: number } | null = null; handles: HTMLElement[] = []; showHandles = true;
   mf: { images: Record<string, string | null>; sprites: Record<string, { file: string | null; frameWidth: number; frameHeight: number }> } | null = null;
   artCache = new Map<string, ReturnType<typeof renderPropArt>>();
 
@@ -270,6 +270,7 @@ export class EditorUI {
     if (!r) { m.undoStack.pop(); this.setStatus('The map is as big as it can get (512 cells a side).', true); return; }
     this.cam.x += r.ox * C; this.cam.y += r.oy * C;
     m.changed(true); this.paintDirty = true; this.fit();
+    this.root.querySelector('#ed-expand-menu')?.classList.add('hidden');
     this.setStatus(`Added a ${ch.cols} × ${ch.rows} chunk to the ${EXPAND_NAME[d]} on every floor. The map is now ${r.cols} × ${r.rows}. Undo puts it back.`);
   }
   /** keep the '+' handles on the map's edges and corners (clamped on screen) */
@@ -465,7 +466,15 @@ export class EditorUI {
         out.push(this.field('Direction', dir));
         out.push(el('p', { class: 'hint', text: 'Place this at a doorway. It needs power, costs 1000, stays on ~25s, then cools down ~60s. Kills zombies; downs a player without Jugger-Nog.' }));
       } else if (it.t === 'pad') out.push(el('p', { class: 'hint', text: 'Lobby mainframe / landing pad. After power, link it with the stage teleporter to reach Pack-a-Lunch.' }));
-      else if (it.t === 'tel') out.push(el('p', { class: 'hint', text: 'Stage teleporter booth. Hold USE to start a link, then finish it at the lobby pad. Ride it to Pack-a-Lunch for 30 seconds.' }));
+      else if (it.t === 'tel') {
+        const pads = m.telPads(m.fi, s.i), own = !!(it.pads && it.pads.length), linking = this.linkTel && this.linkTel.tf === m.fi && this.linkTel.ti === s.i;
+        out.push(el('p', { class: 'hint', text: `Teleporter. Hold USE here to start a link, then link ${pads.length > 1 ? 'all ' + pads.length + ' pads' : 'the pad'} (any order). It unlocks only when every pad is linked. Ride it to Pack-a-Lunch for 30 seconds.` }));
+        out.push(el('p', { class: 'hint', id: 'ed-tel-pads', text: own ? `Link pads: ${pads.length} (picked for this teleporter)` : `Link pads: ${pads.length} (every pad on the map, since none are picked)` }));
+        out.push(el('div', { class: 'chips' }, [
+          el('button', { id: 'ed-link-pads', class: linking ? 'chip on' : 'chip', text: linking ? 'Done adding pads' : 'Add link pads', onclick: () => { this.linkTel = linking ? null : { tf: m.fi, ti: s.i }; this.setStatus(this.linkTel ? 'Tap cells (any floor) to add link pads to this teleporter. Tap a linked pad again to unlink it.' : 'Link pads saved.'); this.refresh(); } }),
+          own ? el('button', { text: 'Clear picked pads', onclick: () => { m.push(); delete it.pads; m.changed(false); } }) : null
+        ]));
+      }
       else out.push(el('p', { class: 'hint', text: it.t === 'pspawn' ? 'Where the player starts (one per map).' : 'Zombies can also appear here (handy on maps with no windows).' }));
     }
     const mv = (dx: number, dy: number) => () => { m.push(); if (m.moveSel(dx, dy)) m.changed(false); else m.undoStack.pop(); };
@@ -586,6 +595,11 @@ export class EditorUI {
     if (this.ptrs.size > 2) return;
     const c = this.toCell(p.x, p.y), m = this.model;
     const panBtn = e.button === 1 || e.button === 2 || this.spaceDown;
+    if (this.linkTel && !panBtn && this.tool !== 'pan') {
+      const L = this.linkTel, have = (m.map.floors[L.tf]?.objects[L.ti]?.pads || []).some(([a, b, d]) => a === m.fi && b === c.x && d === c.y);
+      m.push(); if (m.linkPad(L.tf, L.ti, m.fi, c.x, c.y, have)) { m.sel = L.tf === m.fi ? { kind: 'obj', i: L.ti } as any : null; m.changed(false); this.setStatus(have ? 'Pad unlinked.' : `Pad linked (${m.telPads(L.tf, L.ti).length} now).`); } else m.undoStack.pop();
+      return;
+    }
     if (panBtn || this.tool === 'pan') { this.stroke = { pan: true, x: p.x, y: p.y }; return; }
     const world0 = this.toWorld(p.x, p.y);
     if (this.active === 'props' && this.tool === 'place') {
@@ -692,6 +706,7 @@ export class EditorUI {
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); m.redo(); return; }
     if ((k === 'delete' || k === 'backspace') && m.sel) { m.push(); m.deleteSel(); m.changed(true); return; }
+    if (k === 'escape') { this.linkTel = null; this.refresh(); return; }
     if (k === 'r' && !mod) { this.turn(e.shiftKey ? -1 : 1); return; }
     if (!mod && !e.altKey && PS_KEYS[k]) { this.setPs(PS_KEYS[k]); return; }
     if (k === '[' || k === ']') { const order = [1, 2, 4, 8], i = order.indexOf(this.subBrush); if (this.subBrush === 8 && k === ']' && this.layer === 'logic') this.brush = Math.min(5, this.brush + 1); else if (this.subBrush === 8 && k === '[' && this.brush > 1) this.brush--; else this.subBrush = order[Math.max(0, Math.min(3, i + (k === ']' ? 1 : -1)))]; this.refresh(); return; }
@@ -756,6 +771,19 @@ export class EditorUI {
       c.strokeStyle = '#ff9a3c'; c.lineWidth = 2; c.beginPath(); if (v[0]) { c.moveTo(cx, y); c.lineTo(cx, y + h); } else { c.moveTo(x, cy); c.lineTo(x + w, cy); } c.stroke();
       label(mine ? `to ${s.to + 1}. ${m.map.floors[s.to]?.name ?? '?'}` : `from ${gi + 1}. ${g.name}`, cx, y - 9, 11, '#ffe27a');
     }));
+    // teleporter → link pad lines (W)
+    if (this.vis.machines) f.objects.forEach((o, i) => {
+      if (o.t !== 'tel') return;
+      const sel = (m.sel && m.sel.kind === 'obj' && m.sel.i === i) || (this.linkTel && this.linkTel.tf === m.fi && this.linkTel.ti === i);
+      const tx = (o.x + 0.5) * C, ty = (o.y + 0.5) * C;
+      c.setLineDash(o.pads && o.pads.length ? [] : [8 / z, 6 / z]); c.strokeStyle = sel ? '#c8a0e8' : '#c8a0e866'; c.lineWidth = (sel ? 3 : 2) / z;
+      m.telPads(m.fi, i).forEach(([pf, px, py], k) => {
+        if (pf !== m.fi) { label(`pad ${k + 1} on floor ${pf + 1}`, tx, ty - 30 - k * 12, 10, '#e0c8ff'); return; }
+        c.beginPath(); c.moveTo(tx, ty); c.lineTo((px + 0.5) * C, (py + 0.5) * C); c.stroke();
+        label(String(k + 1), (px + 0.5) * C, py * C - 4, 11, '#e0c8ff');
+      });
+      c.setLineDash([]);
+    });
     // objects
     for (const o of f.objects) {
       if (!this.vis[objLayer(o.t)]) continue;

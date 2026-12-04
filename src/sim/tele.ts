@@ -29,9 +29,11 @@ export interface TeleState {
   t: number;
   hold: number;
   owner: number;
+  /** link pads done this cycle (bit i = level.telePads[i]) */
+  pads?: number;
 }
 
-export function freshTele(): TeleState { return { phase: 'idle', t: 0, hold: 0, owner: -1 }; }
+export function freshTele(): TeleState { return { phase: 'idle', t: 0, hold: 0, owner: -1, pads: 0 }; }
 
 export function nearSpot(s: TeleSpot | null | undefined, f: number, x: number, y: number, r = TELE_RADIUS): boolean {
   return !!s && s.f === f && Math.hypot(s.x - x, s.y - y) < r;

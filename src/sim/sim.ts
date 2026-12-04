@@ -1328,23 +1328,25 @@ export class Sim {
       if (pr) offer(d, TELE_RADIUS, pr);
     };
     if (lv.teleStage && nearSpot(lv.teleStage, p.f, p.x, p.y)) trySpot('stage', Math.hypot(lv.teleStage.x - p.x, lv.teleStage.y - p.y));
-    if (lv.telePad && nearSpot(lv.telePad, p.f, p.x, p.y)) trySpot('pad', Math.hypot(lv.telePad.x - p.x, lv.telePad.y - p.y));
+    lv.telePads.forEach((pad, i) => { if (nearSpot(pad, p.f, p.x, p.y)) { const pr = this.telePrompt(p, 'pad', i); if (pr) offer(Math.hypot(pad.x - p.x, pad.y - p.y), TELE_RADIUS, pr); } });
   }
 
-  telePrompt(p: Player, kind: 'stage' | 'pad'): Prompt | null {
-    const w = this.world, lv = this.level, tel = w.tele;
-    if (!lv.teleStage || !lv.telePad || !lv.papSpot) return null;
-    const pr: Prompt = { kind: 'tele', ref: kind === 'stage' ? 0 : 1, cost: w.feelDone ? 0 : TELE_COST, text: '', can: false, hold: false };
+  telePrompt(p: Player, kind: 'stage' | 'pad', pi = 0): Prompt | null {
+    const w = this.world, lv = this.level, tel = w.tele, n = lv.telePads.length;
+    if (!lv.teleStage || !n || !lv.papSpot) return null;
+    const done = tel.pads || 0, count = (m: number) => { let c = 0; for (let i = 0; i < n; i++) if (m & (1 << i)) c++; return c; };
+    const pr: Prompt = { kind: 'tele', ref: kind === 'stage' ? 0 : 1 + pi, cost: w.feelDone ? 0 : TELE_COST, text: '', can: false, hold: false };
     if (!w.power) { pr.text = 'The teleporter needs the power on'; return pr; }
     if (kind === 'stage') {
       if (tel.phase === 'idle') { pr.text = 'Hold USE to start linking the teleporter'; pr.can = true; pr.hold = true; }
-      else if (tel.phase === 'await_pad') { pr.text = 'Now link the lobby pad'; pr.can = false; }
+      else if (tel.phase === 'await_pad') { pr.text = n > 1 ? `Now link the pads (${count(done)}/${n})` : 'Now link the lobby pad'; pr.can = false; }
       else if (tel.phase === 'ready') { pr.text = w.feelDone ? 'Use the shorted teleporter — Pack-a-Lunch (30s, no cooldown)' : 'Use the teleporter — Pack-a-Lunch (30s)'; pr.can = true; }
       else if (tel.phase === 'windup') { pr.text = 'Teleporting...'; }
       else if (tel.phase === 'away' || tel.phase === 'eeroom') { pr.text = 'Teleporter in use'; }
       else { pr.text = 'Teleporter cooling down (' + Math.ceil(tel.t) + 's)'; }
     } else {
-      if (tel.phase === 'await_pad') { pr.text = 'Hold USE to link the pad'; pr.can = true; pr.hold = true; }
+      if (tel.phase === 'await_pad' && (done & (1 << pi))) { pr.text = `Pad linked (${count(done)}/${n})`; }
+      else if (tel.phase === 'await_pad') { pr.text = n > 1 ? `Hold USE to link this pad (${count(done)}/${n} done)` : 'Hold USE to link the pad'; pr.can = true; pr.hold = true; }
       else if (tel.phase === 'ready') { pr.text = 'Linked — use the stage teleporter'; }
       else if (w.inPap) { pr.text = 'Return in ' + Math.ceil(tel.t) + 's'; }
       else { pr.text = 'Lobby teleporter pad'; }
@@ -1359,10 +1361,15 @@ export class Sim {
     if (tel.hold < TELE_LINK_HOLD) return;
     tel.hold = 0;
     if (pr.ref === 0 && tel.phase === 'idle') {
-      tel.phase = 'await_pad'; tel.owner = p.id;
-      this.banner('LINK STARTED', 'Activate the lobby pad to finish the link', '#9fd0e8');
+      tel.phase = 'await_pad'; tel.owner = p.id; tel.pads = 0;
+      const n = this.level.telePads.length;
+      this.banner('LINK STARTED', n > 1 ? `Activate all ${n} link pads to finish the link` : 'Activate the lobby pad to finish the link', '#9fd0e8');
       this.ev({ type: 'tele', s: 'link', p: p.id });
-    } else if (pr.ref === 1 && tel.phase === 'await_pad') {
+    } else if (pr.ref >= 1 && tel.phase === 'await_pad') {
+      const n = this.level.telePads.length, bit = 1 << (pr.ref - 1), all = (1 << n) - 1;
+      if ((tel.pads || 0) & bit) return;
+      tel.pads = (tel.pads || 0) | bit;
+      if ((tel.pads & all) !== all) { let c = 0; for (let i = 0; i < n; i++) if (tel.pads & (1 << i)) c++; this.banner('PAD LINKED', `${c} of ${n} pads linked`, '#9fd0e8'); this.ev({ type: 'tele', s: 'link', p: p.id }); return; }
       tel.phase = 'ready'; tel.owner = p.id;
       this.banner('TELEPORTER LINKED', 'Ride it from the stage', '#9fd0e8');
       this.ev({ type: 'tele', s: 'ready', p: p.id });

@@ -82,7 +82,7 @@ export interface World {
   gases: { x: number; y: number; f: number; t: number; r: number }[];
   lastDrop: string;
   boxMoved: boolean;
-  tele: { phase: 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown'; t: number; hold: number; owner: number };
+  tele: { phase: 'idle' | 'await_pad' | 'ready' | 'windup' | 'away' | 'eeroom' | 'cooldown'; t: number; hold: number; owner: number; pads?: number };
   inPap: boolean;
   /** Wonder Waffe spoof unlocked for this game (title-room lockers). Host only; the box is rolled on the host. */
   waffe?: boolean;

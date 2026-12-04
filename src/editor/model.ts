@@ -289,6 +289,21 @@ export class EditorModel {
     if (open(cx, cy) && nb.some(([dx, dy]) => at(cx + dx, cy + dy) === CODE.wall)) return { x: cx, y: cy };
     return null;
   }
+  /** W: add (or with remove=true drop) the pad at floor pf cell (x,y) to a teleporter's link list; places a pad there if none. */
+  linkPad(tf: number, ti: number, pf: number, x: number, y: number, remove = false): boolean {
+    const tel = this.map.floors[tf]?.objects[ti], F = this.map.floors[pf]; if (!tel || tel.t !== 'tel' || !F) return false;
+    const list = (tel.pads || []).filter(([a, b, c]) => !(a === pf && b === x && c === y));
+    if (remove) { if (list.length) tel.pads = list; else delete tel.pads; return true; }
+    if (x < 0 || y < 0 || x >= F.cols || y >= F.rows) return false;
+    if (!F.objects.some(o => o.t === 'pad' && o.x === x && o.y === y)) { if (F.objects.some(o => o.x === x && o.y === y)) return false; F.objects.push({ t: 'pad', x, y }); }
+    list.push([pf, x, y]); tel.pads = list.slice(0, 16); return true;
+  }
+  /** pads a teleporter needs: its list, or every pad on the map when it lists none */
+  telPads(tf: number, ti: number): [number, number, number][] {
+    const tel = this.map.floors[tf]?.objects[ti]; if (!tel) return [];
+    if (tel.pads && tel.pads.length) return tel.pads;
+    const out: [number, number, number][] = []; this.map.floors.forEach((F, fi) => F.objects.forEach(o => { if (o.t === 'pad') out.push([fi, o.x, o.y]); })); return out;
+  }
   rotateSel() { const it = this.selItem(); if (!it || !it.dir) return; const o: Dir[] = ['n', 'e', 's', 'w']; it.dir = o[(o.indexOf(it.dir) + 1) % 4]; }
 
   // ---------- floors ----------

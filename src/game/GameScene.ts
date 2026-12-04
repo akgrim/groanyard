@@ -968,7 +968,7 @@ export class GameScene extends Phaser.Scene {
       const im = this.add.image(c.x, c.y, 'station_trap').setDepth(2.4).setDisplaySize(32, 32);
       (im as any)._trapF = tr.f;
     }
-    if (lv.telePad) this.add.image(lv.telePad.x, lv.telePad.y, 'station_pad').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.telePad.f);
+    for (const tp of lv.telePads) this.add.image(tp.x, tp.y, 'station_pad').setDepth(2.3).setDisplaySize(32, 32).setData('f', tp.f);
     if (lv.teleStage) this.add.image(lv.teleStage.x, lv.teleStage.y, 'station_tel').setDepth(2.3).setDisplaySize(32, 32).setData('f', lv.teleStage.f);
   }
 
@@ -1030,10 +1030,10 @@ export class GameScene extends Phaser.Scene {
       fx.lineStyle(2, color, on ? pulse : 0.3); fx.strokeCircle(s.x, s.y, TELE_RADIUS * 0.45);
       fx.fillStyle(color, on ? 0.2 : 0.08).fillCircle(s.x, s.y, 16);
     };
-    drawSpot(lv.telePad, 0x6aa0c8, w.tele && (w.tele.phase === 'await_pad' || w.tele.phase === 'ready' || w.inPap));
+    lv.telePads.forEach((tp, i) => drawSpot(tp, (w.tele?.pads || 0) & (1 << i) ? 0x9be26a : 0x6aa0c8, w.tele && ((w.tele.phase === 'await_pad' && !((w.tele.pads || 0) & (1 << i))) || w.tele.phase === 'ready' || w.inPap)));
     drawSpot(lv.teleStage, 0xc8a0e8, w.tele && (w.tele.phase === 'ready' || w.tele.phase === 'idle' || w.tele.phase === 'windup') && w.power);
     if (w.feelDone) {
-      for (const s of [lv.telePad, lv.teleStage]) {
+      for (const s of [...lv.telePads, lv.teleStage]) {
         if (!s || s.f !== pf) continue;
         const flick = 0.35 + 0.65 * Math.abs(Math.sin(t * 22 + s.x));
         fx.lineStyle(2, 0xfff2a0, flick); fx.strokeCircle(s.x, s.y, TELE_RADIUS * 0.5);
