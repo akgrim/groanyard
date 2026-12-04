@@ -141,6 +141,16 @@ export function initSoundAdmin(isAdmin: () => boolean) {
   $('t-soundadmin').onclick = () => { if (isAdmin()) openSoundAdmin(); };
   $('sa-close').onclick = () => $('sound-admin').classList.add('hidden');
   ($('sa-filter') as HTMLInputElement).oninput = () => render();
+  // AH: one-click sound pack: every uploaded file + manifest.json (file -> game slot, name, credits)
+  $('sa-export').onclick = async () => {
+    const all = await allSounds(); if (!all.length) { msg('No uploaded sounds to export yet.', true); return; }
+    const { makeZip } = await import('./zip');
+    const used = new Set<string>(), entries = all.map(f => { let fn = 'sounds/' + f.name; for (let i = 2; used.has(fn); i++) fn = 'sounds/' + i + '-' + f.name; used.add(fn); return { f, fn }; });
+    const manifest = { format: 'groanyard-sound-pack', version: 1, exported: new Date().toISOString(), files: entries.map(({ f, fn }) => ({ file: fn, slot: f.slot, slotName: SOUND_SLOTS.find(s => s.id === f.slot)?.label || f.slot, name: f.name, original: f.orig, type: f.type, bytes: f.size, credits: 'Uploaded as ' + (f.orig || f.name) + '. Author/license: fill in.' })) };
+    const zip = makeZip([{ name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) }, ...entries.map(({ f, fn }) => ({ name: fn, data: new Uint8Array(f.data) }))]);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' })); a.download = 'sound-pack.zip'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    msg(`Exported ${all.length} file(s).`);
+  };
   $('sa-resetall').onclick = async () => { if (!confirm('Remove every uploaded sound on this device?')) return; await clearAllSounds(); msg('All slots back to default.'); await refresh(); };
   (window as any).__gySoundAdmin = { open: openSoundAdmin, sync, addFiles: (slot: string, fl: File[]) => addFiles(SOUND_SLOTS.find(s => s.id === slot)!, fl), setTab: (t: SoundSection) => { tab = t; render(); }, setToAll: (slot: string) => setToAll(SOUND_SLOTS.find(s => s.id === slot)!) };
   sync();
