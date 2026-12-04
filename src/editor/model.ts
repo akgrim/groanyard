@@ -3,7 +3,7 @@
 import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, MapTexture, components, parseMap, serializeMap } from '../sim/map';
 import { CELL as C, WEAPONS, PERKS, UPGRADE_COST, WeaponDef, parseGun, blankGun, gunIdFromName, defaultBoxWeights } from '../sim/data';
 import { BoxSettings, defaultBox, parseBox } from '../sim/box';
-import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps, turnProp } from '../sim/props';
+import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps, turnProp, faceOf, PROP_MIN_MUL, PROP_MAX_MUL } from '../sim/props';
 import { expandMap, ExpandDir } from '../sim/expand';
 import { EggSettings, defaultEgg, parseEgg } from '../sim/egg';
 import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
@@ -13,6 +13,8 @@ import { STARTER_TEXTURES } from '../sim/starter';
 import { SUB, subLen, fillCellSub, resizeSub, expandCells, collapseCells, paintSub, fillSub, paintSubRect, sampleSub } from '../sim/subgrid';
 
 export type PaintCode = 'walk' | 'wall' | 'window' | 'door' | 'stairs' | 'zspawn' | 'pspawn' | 'invis';
+/** AE: smallest a resized prop side can get (world units) */
+export const MIN_PROP = 10;
 export const PAINT_CODES: PaintCode[] = ['wall', 'invis', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'walk'];
 export const CLASSES = ['wall', 'window', 'door', 'stairs', 'zspawn', 'pspawn', 'invis'] as const;
 export const LABEL: Record<PaintCode, string> = { walk: 'Walkable / erase', wall: 'Wall', window: 'Window', door: 'Buyable door', stairs: 'Stairs', zspawn: 'Zombie spawn zone', pspawn: 'Player spawn', invis: 'Invisiwall' };
@@ -282,6 +284,19 @@ export class EditorModel {
   }
   /** Move the group by (dx, dy) world units from its start. Objects step whole cells; props snap to 1/8 cell unless free;
    *  wall-only items only land on cells next to a wall (else they stay where they were). Returns true if anything moved. */
+  /** AE: resize prop i by dragging a corner; (ax, ay) = the opposite corner (world), stays fixed. Size snaps to
+   *  quarter cells (Shift = free), at least MIN_PROP world units a side; saved as sw / sh on the prop. */
+  resizeProp(i: number, ax: number, ay: number, hx: number, hy: number, rot: number, px: number, py: number, free = false) {
+    const p = (this.floor().props || [])[i]; const d = PROP_DEFS[p?.kind]; if (!p || !d) return;
+    const cs = Math.cos(rot), sn = Math.sin(rot), dx = px - ax, dy = py - ay;
+    const lx = (dx * cs + dy * sn) * hx, ly = (-dx * sn + dy * cs) * hy, q = free ? 1 : C / 4;
+    const W = Math.max(MIN_PROP, Math.round(lx / q) * q), H = Math.max(MIN_PROP, Math.round(ly / q) * q);
+    const cx = hx * W / 2, cy = hy * H / 2;
+    p.x = ax + cx * cs - cy * sn; p.y = ay + cx * sn + cy * cs;
+    const f = d.faced ? faceOf(p) : 's', swap = f === 'e' || f === 'w';
+    p.sw = Math.max(PROP_MIN_MUL, Math.min(PROP_MAX_MUL, (swap ? H : W) / d.w)); p.sh = Math.max(PROP_MIN_MUL, Math.min(PROP_MAX_MUL, (swap ? W : H) / d.h));
+    delete p.scale;
+  }
   dragGroup(start: GroupPos[], dx: number, dy: number, free = false): boolean {
     const f = this.floor(), g = C / 8; let moved = false;
     const cdx = Math.round(dx / C), cdy = Math.round(dy / C);

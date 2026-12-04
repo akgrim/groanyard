@@ -5,7 +5,7 @@ import { saveAutosave, loadAutosave } from './store';
 import { swapLayer, EdLayer } from './layers';
 import { fileToDataURL, putStored } from './texdb';
 import { gridSlices, manualRect, canvasToImage } from './crop';
-import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize } from '../sim/props';
+import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize , propDims } from '../sim/props';
 import { TURRET_COST } from '../sim/traps';
 import { faceOf, propArtRot } from '../sim/props';
 import { EXPAND_DIRS, ExpandDir, chunkOf } from '../sim/expand';
@@ -634,6 +634,19 @@ export class EditorUI {
     }
     if (this.tool === 'select') {
       // Z: pick the top item under the pointer (props first), skipping hidden or locked layers
+      // AE: grab a corner handle of the one selected prop to resize it (opposite corner stays put)
+      const g1 = m.group(); const rp = g1.length === 1 && g1[0].kind === 'prop' && !this.lock.props ? (m.floor().props || [])[g1[0].i] : null;
+      if (rp) {
+        const { w, h, rot } = propSize(rp), cs = Math.cos(rot), sn = Math.sin(rot), tol = 12 / this.cam.z;
+        for (const [hx, hy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const lx = hx * (w / 2 + 3), ly = hy * (h / 2 + 3), X = rp.x + lx * cs - ly * sn, Y = rp.y + lx * sn + ly * cs;
+          if (Math.hypot(world0.x - X, world0.y - Y) <= tol) {
+            const ax = -hx * w / 2, ay = -hy * h / 2;
+            this.stroke = { resize: true, i: g1[0].i, hx, hy, rot, ax: rp.x + ax * cs - ay * sn, ay: rp.y + ax * sn + ay * cs, pushed: false };
+            return;
+          }
+        }
+      }
       const ph = this.vis.props && !this.lock.props ? m.hitProp(world0.x, world0.y) : -1;
       let hit: any = ph >= 0 ? { kind: 'prop', i: ph } : m.hitTest(c.x, c.y);
       const hl = this.selLayer(hit); if (hl && (this.lock[hl] || !this.vis[hl])) hit = null;
@@ -696,6 +709,11 @@ export class EditorUI {
       s.last = w; this.overlayDirty = true; this.paintDirty = true;
     } else if (s.subrect) s.b = this.toWorld(p.x, p.y);
 
+    else if (s.resize) {
+      const w = this.toWorld(p.x, p.y);
+      if (!s.pushed) { m.push(); s.pushed = true; }
+      m.resizeProp(s.i, s.ax, s.ay, s.hx, s.hy, s.rot, w.x, w.y, this.shiftDown); s.changed = true; this.overlayDirty = true; this.needsDraw = true;
+    }
     else if (s.gmove) {
       const w = this.toWorld(p.x, p.y), dx = w.x - s.w0.x, dy = w.y - s.w0.y;
       if (!s.pushed && Math.hypot(dx, dy) * this.cam.z < 4) return;
@@ -723,7 +741,7 @@ export class EditorUI {
       if (s.add) { const old = m.group().filter(q => q.kind === 'obj' || q.kind === 'prop') as any[]; list = [...old, ...list.filter(q => !old.some(o => o.kind === q.kind && o.i === q.i))]; }
       m.setGroup(list); this.setStatus(list.length ? `${list.length} selected. Drag to move, arrows nudge, Ctrl+D duplicates, Delete removes.` : 'Nothing there to select.'); this.refresh(); return;
     }
-    if (s.gmove) { if (s.changed) m.changed(false); else if (s.pushed) m.undoStack.pop(); return; }
+    if (s.gmove || s.resize) { if (s.changed) m.changed(false); else if (s.pushed) m.undoStack.pop(); return; }
     else if (s.subrect) {
       m.push();
       if (s.logic) m.rectLogicWorld(s.a.x, s.a.y, s.b.x, s.b.y, s.code);
@@ -865,7 +883,7 @@ export class EditorUI {
     if (this.vis.props) for (const pr of f.props || []) {
       const d = PROP_DEFS[pr.kind]; if (!d) continue;
       const { w, h, rot } = propSize(pr);
-      const s0 = pr.scale || 1, pa = this.propArtFor(pr.kind, faceOf(pr), d.w * s0, d.h * s0);
+      const pd = propDims(pr), pa = this.propArtFor(pr.kind, faceOf(pr), pd.uw, pd.uh);
       if (pa) {
         c.save(); c.translate(pr.x, pr.y); c.rotate(propArtRot(pr)); c.globalAlpha = d.group === 'overlay' ? 0.55 : 1;
         c.drawImage(pa.canvas, -pa.fw / 2 - pa.ox, -pa.fh / 2 - pa.oy, pa.canvas.width / 2, pa.canvas.height / 2); c.restore();

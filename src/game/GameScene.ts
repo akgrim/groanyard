@@ -19,7 +19,7 @@ const PROP_ART_META = new Map<string, { ox: number; oy: number; fw: number; fh: 
 import { isTalking } from './voiceUI';
 import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass, heldPlace, ensureSheetTexture, ensurePlaqueTexture } from './gunArt';
 import { bloodPlan, decalCap } from './blood';
-import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf, propArtRot } from '../sim/props';
+import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf, propArtRot , propDims } from '../sim/props';
 import * as Egg from '../sim/egg';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
@@ -640,7 +640,7 @@ export class GameScene extends Phaser.Scene {
         const depth = (d.group === 'decor' || d.group === 'overlay') ? 0.6 : 2.2;
         if (PROP_ART_KINDS.has(p.kind) && (PROC_PROPS || !art.real.has('prop:' + p.kind))) {
           // drawn-in-code furniture: true scale, the right facing, shadow by height
-          const face = faceOf(p), s0 = p.scale || 1, uw = d.w * s0, uh = d.h * s0, key = propArtKey(p.kind, face, uw, uh);
+          const face = faceOf(p), { uw, uh } = propDims(p), key = propArtKey(p.kind, face, uw, uh);
           let meta = PROP_ART_META.get(key);
           if (!meta) {
             const r = renderPropArt(p.kind, face, uw, uh, (p.x * 7 + p.y * 13) | 0, 2);

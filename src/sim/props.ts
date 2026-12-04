@@ -21,6 +21,8 @@ export type Face = 'n' | 'e' | 's' | 'w';
 export interface MapProp {
   kind: string; x: number; y: number; // world units, centre
   rot?: number; scale?: number;
+  /** AE: per-axis size multipliers along the art's own width / height (from corner-drag resizing); override scale */
+  sw?: number; sh?: number;
   /** faced props: turned a further 45° clockwise */ diag?: boolean;
   cover?: PropCover;
   block?: boolean; // false = force no collision
@@ -142,6 +144,7 @@ export function parseProps(raw: any): MapProp[] {
     const o: MapProp = { kind: String(p.kind), x, y };
     if (p.rot) o.rot = Number(p.rot) || 0;
     if (p.scale && Number(p.scale) > 0) o.scale = Math.max(0.3, Math.min(3, Number(p.scale)));
+    for (const k of ['sw', 'sh'] as const) if (p[k] && Number(p[k]) > 0) o[k] = Math.max(PROP_MIN_MUL, Math.min(PROP_MAX_MUL, Number(p[k])));
     if (p.cover === 'none' || p.cover === 'low' || p.cover === 'solid') o.cover = p.cover;
     if (p.block === false) o.block = false;
     if (p.face === 'n' || p.face === 'e' || p.face === 's' || p.face === 'w') o.face = p.face;
@@ -164,9 +167,15 @@ export function faceFromRot(rot = 0): Face {
 }
 export function faceOf(p: MapProp): Face { return p.face || faceFromRot(p.rot || 0); }
 /** Footprint on the map. Faced props are axis-aligned: w runs along the front, h is the depth; east/west swap them. */
+export const PROP_MIN_MUL = 0.02, PROP_MAX_MUL = 8;
+/** Unrotated size along the art's own axes (before facing). */
+export function propDims(p: MapProp): { uw: number; uh: number } {
+  const d = PROP_DEFS[p.kind], s = p.scale || 1;
+  return { uw: (d?.w || C) * (p.sw ?? s), uh: (d?.h || C) * (p.sh ?? s) };
+}
 export function propSize(p: MapProp): { w: number; h: number; rot: number } {
   const d = PROP_DEFS[p.kind];
-  const s = p.scale || 1, w = (d?.w || C) * s, h = (d?.h || C) * s;
+  const { uw: w, uh: h } = propDims(p);
   if (d?.faced) { const f = faceOf(p), r = p.diag ? Math.PI / 4 : 0; return f === 'e' || f === 'w' ? { w: h, h: w, rot: r } : { w, h, rot: r }; }
   return { w, h, rot: p.rot || 0 };
 }
@@ -194,7 +203,7 @@ export function autoFace(props: MapProp[], solidAt: (x: number, y: number) => bo
   for (const p of props) {
     const d = PROP_DEFS[p.kind]; if (!d?.faced || p.face) continue;
     const base = faceFromRot(p.rot || 0);
-    const depth = Math.max(d.w, d.h) * (p.scale || 1) / 2 + C * 0.9;
+    const pd = propDims(p), depth = Math.max(pd.uw, pd.uh) / 2 + C * 0.9;
     let best: Face | null = null, bd = Infinity;
     const probe: [Face, number, number][] = [['s', 0, -1], ['n', 0, 1], ['e', -1, 0], ['w', 1, 0]]; // wall to the north -> face south, ...
     for (const [face, dx, dy] of probe) {
