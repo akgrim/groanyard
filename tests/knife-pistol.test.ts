@@ -92,3 +92,14 @@ describe('J: empty-mag click on auto-fire', () => {
     expect(clicks).toBe(6);
   });
 });
+
+describe('AK: knifing cancels a reload', () => {
+  it('reload stops (and a cancel event goes out for the sound)', () => {
+    const { sim, w, p } = setup(3);
+    const [z] = lineUp(sim, 1, 5000, 0, 20);
+    p.reloadT = 1.2; p.fireCd = 0; p.x = z.x - 20; p.y = z.y; w.events.length = 0;
+    expect(sim.tryKnife(p)).toBe(true);
+    expect(p.reloadT).toBe(0);
+    expect(w.events.some((e: any) => e.type === 'reload' && e.s === 'cancel')).toBe(true);
+  });
+});
