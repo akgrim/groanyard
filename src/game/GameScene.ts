@@ -27,7 +27,8 @@ import { writeWorld } from '../net/snapshot';
 import type { Seat } from '../net/session';
 import { remotePos } from '../net/session';
 import { EMPTY_CMD } from '../sim/types';
-import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
+import { lobbyNet } from './online';
+import { lobbySpot, MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
 interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; f: number; drag: number; shape?: 'puff' | 'star' | 'chip'; grow?: number; rise?: number }
 interface Ring { x: number; y: number; f: number; r0: number; r1: number; life: number; max: number; color: number; w: number }
@@ -338,8 +339,31 @@ export class GameScene extends Phaser.Scene {
     for (const n of w.nades) { const q = remotePos(ip.a['N' + n.id], ip.b['N' + n.id], Math.min(ip.t, 1), 0, 1); if (q) { n.x = q.x; n.y = q.y; } }
   }
   /** Title-screen room: strapped → wiggle both controls → free to walk → USE at the chair to sit. */
+  /** O: hosting or joining a room frees you from the chair and stands you by the table; everyone in the room shows up here */
+  lobbySeat = -1;
+  lobbyAv = new Map<number, { sp: Phaser.GameObjects.Sprite; tag: Phaser.GameObjects.Text; x: number; y: number; a: number }>();
+  lobbyTick() {
+    const L = lobbyNet(), w = this.sim.world, p = w.players[0];
+    if (L && this.lobbySeat !== L.seat) {
+      this.lobbySeat = L.seat; this.menuS.mode = 'free';
+      const s = lobbySpot(L.seat); p.x = s.x; p.y = s.y; p.ang = Math.atan2(MENU_CHAIR.y - 90 - s.y, MENU_CHAIR.x - s.x); // face the table
+      this.menuNote = 'In the room. Walk around together; the host starts the game from the TV.'; this.menuNoteT = 4;
+    }
+    if (!L) { if (this.lobbySeat >= 0) { this.lobbySeat = -1; for (const v of this.lobbyAv.values()) { v.sp.destroy(); v.tag.destroy(); } this.lobbyAv.clear(); } return; }
+    if (w.tick % 3 === 0) L.send(p.x, p.y, p.ang);
+    const seen = new Set<number>();
+    for (const [seat, name, x, y, a] of L.peers()) {
+      seen.add(seat);
+      let v = this.lobbyAv.get(seat);
+      if (!v) { v = { sp: this.add.sprite(x, y, 'player').setDepth(4.5).setScale(spriteScale('player')), tag: this.add.text(x, y, name, { fontFamily: 'monospace', fontSize: '11px', color: '#bff5c8', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(7), x, y, a }; this.lobbyAv.set(seat, v); }
+      v.x += (x - v.x) * 0.35; v.y += (y - v.y) * 0.35; v.a = a;
+      v.sp.setPosition(v.x, v.y).setRotation(v.a); v.tag.setPosition(v.x, v.y - 24).setText(name);
+    }
+    for (const [seat, v] of this.lobbyAv) if (!seen.has(seat)) { v.sp.destroy(); v.tag.destroy(); this.lobbyAv.delete(seat); }
+  }
   menuStep(cmd: ReturnType<Input['sample']>) {
     const w = this.sim.world, p = w.players[0], S = this.menuS, k = this.input2.keys;
+    this.lobbyTick();
     w.roundState = 'break'; w.breakT = 99; // no rounds, no zombies, ever
     const mv = this.input2.touch.vec('move'), av = this.input2.touch.vec('aim');
     const kl = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), kr = (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0);

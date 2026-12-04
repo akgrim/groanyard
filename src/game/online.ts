@@ -120,6 +120,14 @@ export async function autoOnline(game: { mapId: string; seed: number }): Promise
   } catch (e) { console.info('[net] auto-online off:', (e as Error).message); return false; }
   finally { busy = false; }
 }
+/** O: the title-room lobby link while a room waits to start (null in a game or offline) */
+export interface LobbyNet { seat: number; send(x: number, y: number, a: number): void; peers(): import('../net/session').LobbyPos[] }
+export function lobbyNet(): LobbyNet | null {
+  if (!cur || inGame) return null;
+  if (cur.kind === 'host') { const h = cur.h.host; if (h.started) return null; return { seat: 0, send: (x, y, a) => h.setLobbyPos(x, y, a), peers: () => h.lobbyList().filter(q => q[0] !== 0) }; }
+  const c = cur.c.client; if (c.seat < 0 || !c.inLobby) return null;
+  return { seat: c.seat, send: (x, y, a) => c.sendLobbyPos(x, y, a), peers: () => c.lobbyPeers.filter(q => q[0] !== c.seat) };
+}
 export function roomCode() { return cur ? (cur.kind === 'host' ? cur.h.host.code : cur.c.client.code) : ''; }
 
 async function go(fn: () => Promise<Handle>) {

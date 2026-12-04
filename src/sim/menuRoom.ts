@@ -97,3 +97,6 @@ export function menuTick(s: MenuState, inp: { left: number; right: number; mx: n
   if (u === 'sit') { s.mode = 'seated'; return 'sit'; }
   return u;
 }
+
+/** O: where each seat stands by the table when a room is hosted / joined (world units) */
+export function lobbySpot(seat: number) { const s = [[378, 190], [120, 190], [310, 280], [210, 280]][seat % 4]; return { x: s[0], y: s[1] }; }

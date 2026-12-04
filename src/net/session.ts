@@ -32,6 +32,8 @@ export interface Seat { seat: number; /** player index in the sim, -1 until plac
 /** A saved player nobody controls right now (online Save and Quit): a joiner can take it over. */
 export interface OfferSlot { k: number; name: string; points: number; weapons: string[]; round: number }
 export interface MidStart { mapId: string; seed: number; n: number; names: string[]; crews: number[] }
+/** O: someone standing in the title-room lobby before the game starts: [seat, name, x, y, angle] */
+export type LobbyPos = [number, string, number, number, number];
 export interface LobbyInfo { code: string; mapId: string; players: { seat: number; name: string }[]; started: boolean }
 
 const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'clay', 'knife'];
@@ -46,6 +48,20 @@ export class NetHost {
   onJoinMid: ((s: Seat) => void) | null = null;
   /** Drop-in: the joiner picked a saved slot (k >= 0) or a fresh start (-1). */
   onPick: (s: Seat, k: number) => void = () => {};
+  /** O: where everyone stands in the title room while the lobby waits */
+  lobbyPos = new Map<number, [number, number, number]>();
+  /** host's own position; also sends everyone's positions to everyone (call ~10x a second) */
+  setLobbyPos(x: number, y: number, a: number) {
+    this.lobbyPos.set(0, [x, y, a]);
+    if (this.started) return;
+    const list = this.lobbyList();
+    for (const s of this.seats) if (s && s.link && !s.left) { const msg = { t: 'lps', p: list }; s.link.sendFast(msg); this.bytesOut += bytes(msg); }
+  }
+  lobbyList(): LobbyPos[] {
+    const out: LobbyPos[] = [];
+    this.seats.forEach((s, i) => { const q = s && !s.left ? this.lobbyPos.get(i) : null; if (s && q) out.push([i, s.name, Math.round(q[0]), Math.round(q[1]), Math.round(q[2] * 100) / 100]); });
+    return out;
+  }
   constructor(public code: string, public hostName: string, public mapId = 'keno') {
     this.seats[0] = this.newSeat(0, hostName, null);
   }
@@ -74,6 +90,7 @@ export class NetHost {
       return;
     }
     const seat = this.seats.find(s => s?.link === link); if (!seat) return;
+    if (msg.t === 'lp') { if (!this.started && [msg.x, msg.y, msg.a].every(v => typeof v === 'number' && Number.isFinite(v))) this.lobbyPos.set(seat.seat, [msg.x, msg.y, msg.a]); return; }
     if (msg.t === 'pick') { if (seat.pi < 0) this.onPick(seat, typeof msg.k === 'number' ? msg.k : -1); return; }
     if (msg.t === 'in') {
       if (typeof msg.a === 'number' && msg.a > seat.acked && seat.hist.has(msg.a)) seat.acked = msg.a;
@@ -86,7 +103,7 @@ export class NetHost {
     const i = this.seats.findIndex(s => s?.link === link); if (i <= 0) return;
     const s = this.seats[i]!;
     if (this.started) { s.left = true; s.link = null; this.onPeerLeft(i, s.name); }
-    else { this.seats[i] = null; this.broadcastLobby(); }
+    else { this.seats[i] = null; this.lobbyPos.delete(i); this.broadcastLobby(); }
   }
   /** Seats in player-index order (only seats that have a player in the sim). */
   order(): number[] {
@@ -183,6 +200,9 @@ export class NetClient {
   onOffer: (slots: OfferSlot[]) => void = () => {};
   mid = false;
   pick(k: number) { this.link.sendRel({ t: 'pick', k }); }
+  /** O: everyone in the title-room lobby (from the host), and our own position for them */
+  lobbyPeers: LobbyPos[] = []; inLobby = false;
+  sendLobbyPos(x: number, y: number, a: number) { this.link.sendFast({ t: 'lp', x: Math.round(x), y: Math.round(y), a: Math.round(a * 100) / 100 }); }
   onEnd: (why: string) => void = () => {};
   constructor(public link: Link, public name: string) {}
   hello() { this.link.sendRel({ t: 'hello', v: NET_VERSION, name: this.name }); }
@@ -190,11 +210,12 @@ export class NetClient {
     if (!msg) return;
     this.bytesIn += bytes(msg);
     switch (msg.t) {
-      case 'welcome': this.seat = msg.seat; this.code = msg.code; this.mid = !!msg.mid; this.onWelcome(msg.seat, msg.code); break;
+      case 'welcome': this.seat = msg.seat; this.code = msg.code; this.mid = !!msg.mid; this.inLobby = !msg.mid; this.onWelcome(msg.seat, msg.code); break;
       case 'offer': this.onOffer(Array.isArray(msg.slots) ? msg.slots : []); break;
       case 'reject': this.onReject(msg.why); break;
       case 'lobby': this.onLobby(msg.l); break;
-      case 'start': this.me = msg.me; this.hist.clear(); this.lastSnap = -1; this.buf = []; this.onStart(msg); break;
+      case 'lps': if (Array.isArray(msg.p)) this.lobbyPeers = msg.p; break;
+      case 'start': this.inLobby = false; this.lobbyPeers = []; this.me = msg.me; this.hist.clear(); this.lastSnap = -1; this.buf = []; this.onStart(msg); break;
       case 'end': this.onEnd(msg.why); break;
       case 'ev': this.evQueue.push(msg.e); break;
       case 'snap': {

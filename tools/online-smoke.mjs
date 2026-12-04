@@ -62,6 +62,16 @@ try {
   const bcode = await B.$eval('#on-roomcode', e => e.textContent).catch(() => '');
   ok('client sees room code', bcode === code, bcode);
   await A.screenshot({ path: 'qa/c-online-lobby-host.png' }); await B.screenshot({ path: 'qa/c-online-lobby-client.png' });
+  // O: both stand in the title room, out of the straps, and see each other walk
+  await sleep(1500);
+  const lob = pg => pg.evaluate(() => { const sc = window.__gy.scene; const p = sc.sim.world.players[0]; return { mode: sc.menuS.mode, seat: sc.lobbySeat, av: sc.lobbyAv.size, x: p.x, y: p.y, others: [...sc.lobbyAv.values()].map(v => [Math.round(v.x), Math.round(v.y)]) }; });
+  const la = await lob(A), lb = await lob(B);
+  ok('O: host free by the table, sees joiner', la.mode === 'free' && la.seat === 0 && la.av === 1, JSON.stringify(la));
+  ok('O: joiner in the room, sees host', lb.mode === 'free' && lb.seat === 1 && lb.av === 1, JSON.stringify(lb));
+  await B.keyboard.down('a'); await sleep(900); await B.keyboard.up('a'); await sleep(700);
+  const la2 = await lob(A), lb2 = await lob(B);
+  ok('O: host sees the joiner walk', Math.abs(la2.others[0][0] - lb2.x) < 12 && Math.abs(la2.others[0][0] - la.others[0][0]) > 20, JSON.stringify([la.others, la2.others, lb2.x]));
+  await A.screenshot({ path: 'qa/o-lobby-room-host.png' });
   await clk(A, 'on-start');
   await B.waitForFunction(() => window.__gy && window.__gy.scene.net, { timeout: 20000, polling: 300 });
   await sleep(3000);
