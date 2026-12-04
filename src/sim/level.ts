@@ -24,13 +24,13 @@ export interface Win { id: number; f: number; cells: [number, number][]; cx: num
 export interface Door { id: number; f: number; cells: [number, number][]; cx: number; cy: number; cost: number; name: string; power: boolean }
 export interface Stair { id: number; f: number; to: number; x: number; y: number; w: number; h: number; dir: Dir }
 export type StationKind = 'gun' | 'perk' | 'power' | 'bench' | 'crate' | 'nade' | 'clay' | 'howie';
-export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; wall?: 'n' | 'e' | 's' | 'w' }
+export interface Station { id: number; f: number; kind: StationKind; x: number; y: number; cx: number; cy: number; ref: string; cost: number; ammo: number; power: boolean; wall?: 'n' | 'e' | 's' | 'w'; /** visual turn in 45° steps */ turn?: number }
 export interface Level {
   map: GMap; floors: Floor[]; windows: Win[]; doors: Door[]; stairs: Stair[]; stations: Station[];
   zspawns: { f: number; x: number; y: number }[]; pspawn: { f: number; x: number; y: number }; hasPower: boolean;
   traps: (MapTrap & { f: number })[];
   power: PowerSettings;
-  telePad: TeleSpot | null; teleStage: TeleSpot | null; papSpot: TeleSpot | null;
+  telePad: TeleSpot | null; /** every link pad the teleporter needs (Kino-style; one or more) */ telePads: TeleSpot[]; teleStage: TeleSpot | null; papSpot: TeleSpot | null;
   collision: CollisionSet;
   guns: Record<string, WeaponDef>;
   box: BoxSettings;
@@ -46,13 +46,14 @@ export interface Level {
 
 export function buildLevel(map: GMap): Level {
   const guns = mergeGuns(map.guns);
-  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [], props: map.floors.map(f => f.props || []), eggs: [], egg: parseEgg(map.egg), feels: [], feel: parseFeel(map.feel), traps: [], power: parsePower(map.power), telePad: null, teleStage: null, papSpot: null, pit: null, sideSpot: null };
+  const lv: Level = { map, floors: [], windows: [], doors: [], stairs: [], stations: [], zspawns: [], pspawn: { f: 0, x: C, y: C }, hasPower: false, collision: [], guns, box: parseBox(map.box, guns), textures: map.textures || [], props: map.floors.map(f => f.props || []), eggs: [], egg: parseEgg(map.egg), feels: [], feel: parseFeel(map.feel), traps: [], power: parsePower(map.power), telePad: null, telePads: [], teleStage: null, papSpot: null, pit: null, sideSpot: null };
   map.floors.forEach((f, fi) => {
     const n = f.cols * f.rows;
     const logic = (f.logicSub && f.logicSub.length === n * SUB * SUB) ? new Uint8Array(f.logicSub) : expandCells(f.cells, f.cols, f.rows);
     const navCols = f.cols * SUB, navRows = f.rows * SUB, navWalk = new Uint8Array(navCols * navRows);
     lv.floors.push({ idx: fi, name: f.name, cols: f.cols, rows: f.rows, grid: new Uint8Array(f.cells), winOf: new Int16Array(n).fill(-1), doorOf: new Int16Array(n).fill(-1), stairOf: new Int16Array(n).fill(-1), bg: f.bg, bgStyle: f.bgStyle || null, logic, navCols, navRows, navCell: C / SUB, navWalk, navDoorOf: new Int16Array(navCols * navRows).fill(-1), paint: f.paintSub });
   });
+  const allPads: TeleSpot[] = []; let telLinks: [number, number, number][] | null = null;
   let pspawn: { f: number; x: number; y: number } | null = null;
   map.floors.forEach((f, fi) => {
     const F = lv.floors[fi];
@@ -87,7 +88,7 @@ export function buildLevel(map: GMap): Level {
       const X = (o.x + 0.5) * C, Y = (o.y + 0.5) * C;
       if (o.t === 'pspawn') { if (!pspawn) pspawn = { f: fi, x: X, y: Y }; continue; }
       if (o.t === 'zspawn') { lv.zspawns.push({ f: fi, x: X, y: Y }); continue; }
-      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power };
+      const st: Station = { id: lv.stations.length, f: fi, kind: o.t as StationKind, x: X, y: Y, cx: o.x, cy: o.y, ref: '', cost: 0, ammo: 0, power: !!o.power, ...(o.turn ? { turn: o.turn & 7 } : {}) };
       if (o.t === 'gun') { const w = o.weapon || ''; if (!guns[w]) continue; st.ref = w; st.cost = o.cost != null ? o.cost | 0 : guns[w].cost || 1000; st.ammo = o.ammo != null ? o.ammo | 0 : Math.ceil(st.cost / 2); }
       else if (o.t === 'perk') { const p = o.perk || ''; if (!PERKS[p]) continue; st.ref = p; st.cost = o.cost != null ? o.cost | 0 : PERKS[p].cost; }
       else if (o.t === 'power') { st.cost = o.cost ? o.cost | 0 : 0; lv.hasPower = true; }
@@ -103,8 +104,8 @@ export function buildLevel(map: GMap): Level {
         const tr = parseTrap(o); if (tr) lv.traps.push({ ...tr, f: fi });
         continue;
       }
-      else if (o.t === 'pad') { lv.telePad = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
-      else if (o.t === 'tel') { lv.teleStage = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; continue; }
+      else if (o.t === 'pad') { allPads.push({ f: fi, x: X, y: Y, cx: o.x, cy: o.y }); continue; }
+      else if (o.t === 'tel') { if (!lv.teleStage) { lv.teleStage = { f: fi, x: X, y: Y, cx: o.x, cy: o.y }; telLinks = Array.isArray(o.pads) ? o.pads : null; } continue; }
       else if (o.t !== 'crate') continue;
       lv.stations.push(st);
       if (o.t === 'bench' && !lv.papSpot) lv.papSpot = { f: fi, x: X, y: Y, cx: o.x, cy: o.y };
@@ -125,6 +126,10 @@ export function buildLevel(map: GMap): Level {
       if (d < bd) { bd = d; pspawn = { f: 0, x: (x + 0.5) * C, y: (y + 0.5) * C }; }
     }
   }
+  // teleporter link pads: the ones the booth lists, or every pad when it lists none
+  const linked = telLinks ? allPads.filter(q => telLinks!.some(([lf, lx, ly]) => lf === q.f && lx === q.cx && ly === q.cy)) : allPads;
+  lv.telePads = (linked.length ? linked : allPads).slice(0, 16);
+  lv.telePad = lv.telePads[0] || null;
   lv.pspawn = pspawn || { f: 0, x: C, y: C };
   lv.collision = lv.floors.map(F => {
     const fine = fineLogic(F.logic, F.cols, F.rows, F.doorOf);

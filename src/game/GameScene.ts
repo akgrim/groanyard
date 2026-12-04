@@ -19,7 +19,7 @@ const PROP_ART_META = new Map<string, { ox: number; oy: number; fw: number; fh: 
 import { isTalking } from './voiceUI';
 import { ensureHoldTextures, hasGunTex, gunTexKey, holdKeyFor, heldPose, gunClass, heldPlace, ensureSheetTexture, ensurePlaqueTexture } from './gunArt';
 import { bloodPlan, decalCap } from './blood';
-import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf } from '../sim/props';
+import { PROP_DEFS, MapProp, propSize, propCoverOf, faceOf, propArtRot } from '../sim/props';
 import * as Egg from '../sim/egg';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
@@ -118,6 +118,7 @@ export class GameScene extends Phaser.Scene {
       const perkTex: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
       const tex = s.kind === 'perk' && perkTex[s.ref] && this.textures.exists(perkTex[s.ref]) ? perkTex[s.ref] : 'station_' + s.kind;
       const obj = this.add.image(s.x, s.y, tex).setDepth(2).setDisplaySize(s.kind === 'bench' ? 52 : sz, s.kind === 'bench' ? 52 : sz);
+      if (s.turn && !(s.kind === 'gun' && s.wall)) obj.setRotation(s.turn * Math.PI / 4);
       if (s.kind === 'gun' && s.wall) {
         // mounted on the wall face: a chalk-outlined plaque along the wall, gun lying flat along it
         const along = s.wall === 'e' || s.wall === 'w';
@@ -622,7 +623,9 @@ export class GameScene extends Phaser.Scene {
           }
           if (meta) {
             const tex = this.textures.get(key).getSourceImage() as HTMLCanvasElement;
-            const im = this.add.image(p.x - meta.fw / 2 - meta.ox, p.y - meta.fh / 2 - meta.oy, key).setOrigin(0, 0).setDepth(d.ht && d.ht >= 0.75 ? 2.25 : depth).setDisplaySize(tex.width / 2, tex.height / 2);
+            // centre of the art, turned with the prop around its own centre (45° steps, same as the editor)
+            const ar = propArtRot(p), ex = -meta.fw / 2 - meta.ox + tex.width / 4, ey = -meta.fh / 2 - meta.oy + tex.height / 4, cs = Math.cos(ar), sn = Math.sin(ar);
+            const im = this.add.image(p.x + ex * cs - ey * sn, p.y + ex * sn + ey * cs, key).setRotation(ar).setDepth(d.ht && d.ht >= 0.75 ? 2.25 : depth).setDisplaySize(tex.width / 2, tex.height / 2);
             this.propImgs.push({ im, f: fi });
             continue;
           }

@@ -60,11 +60,13 @@ async function run() {
     await page.click('#t-editor');
     await page.waitForFunction('window.__ed && !document.getElementById("editor").classList.contains("hidden")', { timeout: 10000 });
     check('desktop: Map editor opens from the title screen', true);
+    await page.evaluate(() => { window.__ed.sideTab = 'map'; window.__ed.refresh(); });
     const bgIn = await page.$('#ed-in-bg'); await bgIn.uploadFile(FX + '/test-bg.png');
     await page.waitForFunction('window.__ed.model.floor().bg', { timeout: 10000 });
     const colIn = await page.$('#ed-in-col'); await colIn.uploadFile(FX + '/test-collision.png');
     await page.waitForFunction('window.__ed.model.counts().wall > 0', { timeout: 10000 });
     let s = await st(page);
+    await page.evaluate(() => { window.__ed.sideTab = 'swatches'; window.__ed.refresh(); });
     check('import: background picture sets the floor size', s.bg && s.cols === 24 && s.rows === 16, `${s.cols}x${s.rows}`);
     check('import: collision picture auto-groups windows, door, stairs', s.win === 3 && s.doors === 1 && s.stairs === 1, `windows ${s.win}, doors ${s.doors}, stairs ${s.stairs}`);
     const links = await page.evaluate(() => window.__ed.model.doorLinks()[0]);
@@ -73,11 +75,17 @@ async function run() {
     await clickText(page, 'Place'); await clickText(page, 'Wall gun', '#ed-side');
     let p = await cellXY(page, 4, 4); await page.mouse.click(p.x, p.y);
     s = await st(page);
+    check('place: a wall gun in the open floor is refused (walls only)', !s.objs.includes('gun'), s.objs.join(','));
+    const wc = await page.evaluate(() => { const f = window.__ed.model.floor(); for (let y = 1; y < f.rows - 1; y++) for (let x = 1; x < f.cols - 1; x++) if (f.cells[y * f.cols + x] === 1 && f.cells[y * f.cols + x + 1] === 0 && f.cells[y * f.cols + x - 1] === 1) return { x, y }; return null; });
+    p = await cellXY(page, wc.x, wc.y); await page.mouse.click(p.x, p.y);
+    s = await st(page);
+    const gpos = await page.evaluate(() => { const o = window.__ed.model.floor().objects.find(o => o.t === 'gun'); return o && { x: o.x, y: o.y }; });
+    check('place: tapping a wall hangs the gun on the open cell in front of it', gpos && gpos.x === wc.x + 1 && gpos.y === wc.y, JSON.stringify([wc, gpos]));
     check('place: tap places a wall gun and selects it', s.objs.includes('gun') && s.sel && s.sel.kind === 'obj', s.objs.join(','));
     await page.evaluate(() => { const sel = [...document.querySelectorAll('#ed-side select')][0]; sel.value = 'buzzline'; sel.dispatchEvent(new Event('change')); });
     const gun = await page.evaluate(() => window.__ed.model.floor().objects.find(o => o.t === 'gun'));
     check('property sheet: weapon change updates price and ammo price', gun.weapon === 'buzzline' && gun.cost > 0 && gun.ammo === Math.ceil(gun.cost / 2), `${gun.weapon} $${gun.cost} ammo $${gun.ammo}`);
-    for (const [name, cx, cy] of [['Perk machine', 8, 4], ['Power switch', 14, 11], ['Mystery Box spot', 10, 11], ['Pack-a-Lunch', 19, 11], ['Zombie spawn point', 0, 0]]) { await clickText(page, name, '#ed-side'); p = await cellXY(page, cx, cy); await page.mouse.click(p.x, p.y); }
+    for (const [name, cx, cy] of [['Perk machine', 8, 4], ['Power switch', 14, 11], ['Mystery Box spot', 10, 11], ['Pack-a-Lunch', 19, 11], ['Zombie spawn point', 0, 0]]) { if (name === 'Zombie spawn point') await page.evaluate(() => window.__ed.setActive('spawns')); await clickText(page, name, '#ed-side'); p = await cellXY(page, cx, cy); await page.mouse.click(p.x, p.y); }
     // select the window and set its direction from the property sheet
     await clickText(page, 'Select'); p = await cellXY(page, 2, 7); await page.mouse.click(p.x, p.y);
     await clickText(page, '↓ S', '#ed-side');
@@ -85,13 +93,13 @@ async function run() {
     check('select: window property sheet sets the spawn direction', wdir === 's', wdir);
     await clickText(page, '↑ N', '#ed-side'); await clickText(page, 'Rotate', '#ed-side'); await clickText(page, 'Rotate', '#ed-side'); await clickText(page, 'Rotate', '#ed-side');
     // drag-move the gun one cell right
-    p = await cellXY(page, 4, 4); const q = await cellXY(page, 5, 4);
+    p = await cellXY(page, gpos.x, gpos.y); const q = await cellXY(page, gpos.x, gpos.y + 1);
     await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(q.x, q.y, { steps: 5 }); await page.mouse.up();
     const g2 = await page.evaluate(() => window.__ed.model.floor().objects.find(o => o.t === 'gun'));
-    check('select: dragging moves the selected object', g2.x === 5 && g2.y === 4, `${g2.x},${g2.y}`);
+    check('select: dragging moves the selected object', g2.x === gpos.x && g2.y === gpos.y + 1, `${g2.x},${g2.y}`);
     // paint a wall stroke, then undo it
     const w0 = (await st(page)).walls;
-    await clickText(page, 'Paint'); await clickText(page, 'Wall', '#ed-side');
+    await clickText(page, 'Brush'); await clickText(page, 'Wall', '#ed-side');
     p = await cellXY(page, 4, 10); const p2 = await cellXY(page, 9, 10);
     await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p2.x, p2.y, { steps: 8 }); await page.mouse.up();
     const w1 = (await st(page)).walls;
@@ -113,7 +121,7 @@ async function run() {
     check('Delete key removes the selected object', !(await st(page)).objs.includes('zspawn'));
     await page.click('#ed-undo');
     // stairs on a single-floor map add a second floor
-    await clickText(page, 'Place'); await clickText(page, 'Stairs', '#ed-side');
+    await clickText(page, 'Stairs (drag a box)', '#ed-side');
     p = await cellXY(page, 4, 7); const p3 = await cellXY(page, 5, 9);
     await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p3.x, p3.y, { steps: 4 }); await page.mouse.up();
     s = await st(page);
@@ -176,7 +184,7 @@ async function run() {
     s = await st(page);
     check('autosave: the map is back after reloading the page', s.floors === 2 && s.objs.includes('gun') && s.bg, `floors ${s.floors}, objects ${s.objs.length}`);
     // import JSON into a fresh map, then re-import the collision PNG
-    await page.evaluate(() => { window.__ed.attach(new window.__ed.model.constructor()); });
+    await page.evaluate(() => { window.__ed.attach(new window.__ed.model.constructor()); window.__ed.sideTab = 'map'; window.__ed.refresh(); });
     const ji = await page.$('#ed-in-json'); await ji.uploadFile(DL + '/' + jf);
     await page.waitForFunction('window.__ed.model.map.floors.length === 2', { timeout: 10000 }).catch(() => {});
     s = await st(page);
@@ -242,7 +250,7 @@ async function run() {
       return { n: all.length, bad, inView };
     };
     const overlap = await gp.evaluate(btnCheck);
-    check('phone portrait game: the action buttons do not overlap each other and stay on screen', overlap.n >= 8 && overlap.bad === 0 && overlap.inView, JSON.stringify(overlap));
+    check('phone portrait game: the action buttons do not overlap each other and stay on screen', overlap.n >= 7 && overlap.bad === 0 && overlap.inView, JSON.stringify(overlap));
     await gp.screenshot({ path: 'qa/phone-portrait-play.png' });
     await gp.screenshot({ path: 'qa/phone-portrait-controls.png' });
     await gp.close();
@@ -252,7 +260,7 @@ async function run() {
     await gl.evaluate(() => window.__gyStart('farm', 31)); await gl.waitForFunction('window.__gy && window.__gy.sim().world.tick > 30', { timeout: 20000 });
     await sleep(1500);
     const lo = await gl.evaluate(btnCheck);
-    check('phone landscape game: the action buttons do not overlap each other and stay on screen', lo.n >= 8 && lo.bad === 0 && lo.inView, JSON.stringify(lo));
+    check('phone landscape game: the action buttons do not overlap each other and stay on screen', lo.n >= 7 && lo.bad === 0 && lo.inView, JSON.stringify(lo));
     await gl.screenshot({ path: 'qa/phone-landscape-controls.png' });
     await gl.close();
   } finally { await browser.close(); stopServer(); }

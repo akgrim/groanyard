@@ -21,6 +21,7 @@ export type Face = 'n' | 'e' | 's' | 'w';
 export interface MapProp {
   kind: string; x: number; y: number; // world units, centre
   rot?: number; scale?: number;
+  /** faced props: turned a further 45° clockwise */ diag?: boolean;
   cover?: PropCover;
   block?: boolean; // false = force no collision
   /** which way the front points; when missing it is worked out from the walls (backs against the nearest wall) or from rot */
@@ -144,6 +145,7 @@ export function parseProps(raw: any): MapProp[] {
     if (p.cover === 'none' || p.cover === 'low' || p.cover === 'solid') o.cover = p.cover;
     if (p.block === false) o.block = false;
     if (p.face === 'n' || p.face === 'e' || p.face === 's' || p.face === 'w') o.face = p.face;
+    if (p.diag) o.diag = true;
     out.push(o);
   }
   return out;
@@ -165,8 +167,27 @@ export function faceOf(p: MapProp): Face { return p.face || faceFromRot(p.rot ||
 export function propSize(p: MapProp): { w: number; h: number; rot: number } {
   const d = PROP_DEFS[p.kind];
   const s = p.scale || 1, w = (d?.w || C) * s, h = (d?.h || C) * s;
-  if (d?.faced) { const f = faceOf(p); return f === 'e' || f === 'w' ? { w: h, h: w, rot: 0 } : { w, h, rot: 0 }; }
+  if (d?.faced) { const f = faceOf(p), r = p.diag ? Math.PI / 4 : 0; return f === 'e' || f === 'w' ? { w: h, h: w, rot: r } : { w, h, rot: r }; }
   return { w, h, rot: p.rot || 0 };
+}
+/** Angle each face is drawn at (matches faceFromRot). */
+export const FACE_ANG: Record<Face, number> = { s: 0, w: Math.PI / 2, n: Math.PI, e: -Math.PI / 2 };
+/** Extra rotation to apply on top of the art drawn for faceOf(p), so the editor and the game show the same 45° steps. */
+export function propArtRot(p: MapProp): number {
+  const d = PROP_DEFS[p.kind];
+  if (d?.faced) return p.diag ? Math.PI / 4 : 0;
+  let r = (p.rot || 0) - FACE_ANG[faceOf(p)];
+  while (r > Math.PI) r -= 2 * Math.PI; while (r < -Math.PI) r += 2 * Math.PI;
+  return r;
+}
+const FACE_CW: Face[] = ['s', 'w', 'n', 'e'];
+/** Turn a prop one 45° step (dir 1 = clockwise, -1 = back). Faced props step face + diag, free props step rot. */
+export function turnProp(p: MapProp, dir: 1 | -1) {
+  const d = PROP_DEFS[p.kind];
+  if (!d?.faced) { const r = Math.round(((p.rot || 0) + dir * Math.PI / 4) / (Math.PI / 4)); p.rot = (((r % 8) + 8) % 8) * Math.PI / 4; if (!p.rot) delete p.rot; return; }
+  const f = FACE_CW.indexOf(faceOf(p));
+  if (dir > 0) { if (!p.diag) p.diag = true; else { delete p.diag; p.face = FACE_CW[(f + 1) % 4]; } }
+  else { if (p.diag) delete p.diag; else { p.face = FACE_CW[(f + 3) % 4]; p.diag = true; } }
 }
 /** Back a faced prop onto the nearest wall (front into the room) when the map didn't say which way it faces. */
 export function autoFace(props: MapProp[], solidAt: (x: number, y: number) => boolean) {

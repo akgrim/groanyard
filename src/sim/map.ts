@@ -20,7 +20,7 @@ export const DIRV: Record<Dir, [number, number]> = { n: [0, -1], s: [0, 1], e: [
 export interface MapWindow { cells: [number, number][]; dir: Dir }
 export interface MapDoor { cells: [number, number][]; cost: number; name: string; power?: boolean }
 export interface MapStairs { x: number; y: number; w: number; h: number; dir: Dir; to: number; manual?: boolean }
-export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number }
+export interface MapObject { t: string; x: number; y: number; weapon?: string; perk?: string; cost?: number; ammo?: number; power?: boolean; dir?: Dir; span?: number; kind?: string; /** visual turn in 45° steps, 0-7 */ turn?: number; /** teleporter: its link pads as [floor, x, y] cells (none = every pad) */ pads?: [number, number, number][] }
 export interface MapTexture { id: number; name: string; src: string; sx?: number; sy?: number; sw?: number; sh?: number; /** the picture spans this many cells before repeating */ rep?: number }
 export interface MapFloor {
   name: string; cols: number; rows: number; bg: string | null; bgStyle?: string | null;

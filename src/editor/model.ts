@@ -3,7 +3,8 @@
 import { CODE, DEFAULT_LEGEND, DIRV, Dir, GMap, MapDoor, MapFloor, MapObject, MapStairs, MapWindow, MapTexture, components, parseMap, serializeMap } from '../sim/map';
 import { CELL as C, WEAPONS, PERKS, UPGRADE_COST, WeaponDef, parseGun, blankGun, gunIdFromName, defaultBoxWeights } from '../sim/data';
 import { BoxSettings, defaultBox, parseBox } from '../sim/box';
-import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps } from '../sim/props';
+import { MapProp, PROP_DEFS, propCoverOf, propSize, parseProps, turnProp } from '../sim/props';
+import { expandMap, ExpandDir } from '../sim/expand';
 import { EggSettings, defaultEgg, parseEgg } from '../sim/egg';
 import { FeelSettings, defaultFeel, parseFeel } from '../sim/feels';
 import { PowerSettings, defaultPower, parsePower, PowerConsequence } from '../sim/power';
@@ -72,7 +73,7 @@ export function defaults(t: ObjType): MapObject {
 }
 
 interface Snap { fi: number; cellPx: number; legend: any; name: string; floors: MapFloor[]; textures?: MapTexture[]; guns?: Record<string, WeaponDef>; box?: BoxSettings; egg?: EggSettings; feel?: FeelSettings; power?: PowerSettings }
-const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), logicSub: f.logicSub ? f.logicSub.slice() : undefined, paintSub: f.paintSub ? f.paintSub.slice() : undefined, windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)), props: JSON.parse(JSON.stringify(f.props || [])) });
+const copyFloor = (f: MapFloor): MapFloor => ({ ...f, cells: f.cells.slice(), logicSub: f.logicSub ? f.logicSub.slice() : undefined, paintSub: f.paintSub ? f.paintSub.slice() : undefined, windows: JSON.parse(JSON.stringify(f.windows)), doors: JSON.parse(JSON.stringify(f.doors)), stairs: JSON.parse(JSON.stringify(f.stairs)), objects: JSON.parse(JSON.stringify(f.objects)), props: JSON.parse(JSON.stringify(f.props || [])), ...(f.bgRect ? { bgRect: [...f.bgRect] as [number, number, number, number] } : {}) });
 
 export class EditorModel {
   map: GMap; fi = 0; sel: Sel = null;
@@ -258,6 +259,35 @@ export class EditorModel {
     it[key] = val;
     if (it.t === 'gun' && key === 'weapon' && WEAPONS[val]) { it.cost = WEAPONS[val].cost || 1000; it.ammo = Math.ceil(it.cost / 2); }
     if (it.t === 'perk' && key === 'perk' && PERKS[val]) it.cost = PERKS[val].cost;
+  }
+  /** R / Shift+R: turn the selection one 45° step. Traps and windows/stairs keep their working direction (90° steps). */
+  turnSel(dir: 1 | -1): boolean {
+    const s = this.sel, it = this.selItem(); if (!s || !it) return false;
+    if (s.kind === 'prop') { turnProp(it, dir); return true; }
+    if (s.kind === 'obj' && it.t !== 'trap') { const t = (((it.turn || 0) + dir) % 8 + 8) % 8; if (t) it.turn = t; else delete it.turn; return true; }
+    if (!it.dir) return false;
+    const o: Dir[] = ['n', 'e', 's', 'w']; it.dir = o[(o.indexOf(it.dir) + (dir > 0 ? 1 : 3)) % 4]; return true;
+  }
+  /** Grow every floor by one original-map-sized chunk (see sim/expand). Returns the shift applied to old content, or null if too big. */
+  expand(dir: ExpandDir) {
+    const r = expandMap(this.map, dir); if (!r) return null;
+    this.colSrc = this.map.floors.map(() => null); // old collision pictures no longer line up
+    this.sel = null; return r;
+  }
+  /** Wall-buys hang on a wall: tapping a wall cell puts it on the open cell in front; an open cell must touch a wall. */
+  wallSpot(cx: number, cy: number, wx?: number, wy?: number): { x: number; y: number } | null {
+    const f = this.floor(), at = (x: number, y: number) => x < 0 || y < 0 || x >= f.cols || y >= f.rows ? -1 : f.cells[y * f.cols + x];
+    const open = (x: number, y: number) => { const v = at(x, y); return v === CODE.walk || v === CODE.pspawn || v === CODE.zspawn; };
+    const nb: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    if (at(cx, cy) === CODE.wall) {
+      const cands = nb.map(([dx, dy]) => ({ x: cx + dx, y: cy + dy })).filter(q => open(q.x, q.y));
+      if (!cands.length) return null;
+      if (wx == null || wy == null) return cands[0];
+      cands.sort((a, b) => Math.hypot((a.x + 0.5) * C - wx, (a.y + 0.5) * C - wy!) - Math.hypot((b.x + 0.5) * C - wx, (b.y + 0.5) * C - wy!));
+      return cands[0];
+    }
+    if (open(cx, cy) && nb.some(([dx, dy]) => at(cx + dx, cy + dy) === CODE.wall)) return { x: cx, y: cy };
+    return null;
   }
   rotateSel() { const it = this.selItem(); if (!it || !it.dir) return; const o: Dir[] = ['n', 'e', 's', 'w']; it.dir = o[(o.indexOf(it.dir) + 1) % 4]; }
 

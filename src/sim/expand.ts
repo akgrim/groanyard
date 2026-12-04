@@ -41,7 +41,7 @@ function moveFloor(f: MapFloor, cols: number, rows: number, ox: number, oy: numb
   f.windows = f.windows.map(w => ({ ...w, cells: w.cells.map(mc) }));
   f.doors = f.doors.map(d => ({ ...d, cells: d.cells.map(mc) }));
   f.stairs = f.stairs.map(s => ({ ...s, x: s.x + ox, y: s.y + oy }));
-  f.objects = f.objects.map(o => ({ ...o, x: o.x + ox, y: o.y + oy }));
+  f.objects = f.objects.map(o => ({ ...o, x: o.x + ox, y: o.y + oy, ...(o.pads ? { pads: o.pads.map(([pf, px, py]) => [pf, px + ox, py + oy] as [number, number, number]) } : {}) }));
   if (f.traps) f.traps = f.traps.map(t => ({ ...t, x: t.x + ox, y: t.y + oy }));
   if (f.props) f.props = f.props.map(p => ({ ...p, x: p.x + ox * C, y: p.y + oy * C, ...((p as any).verts ? { verts: (p as any).verts.map((v: number[]) => [v[0] + ox * C, v[1] + oy * C]) } : {}) }));
   // the background picture keeps covering exactly the area it covered before

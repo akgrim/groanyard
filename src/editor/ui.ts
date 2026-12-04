@@ -6,10 +6,22 @@ import { swapLayer, EdLayer } from './layers';
 import { fileToDataURL, putStored } from './texdb';
 import { gridSlices, manualRect, canvasToImage } from './crop';
 import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize } from '../sim/props';
+import { TURRET_COST } from '../sim/traps';
 import { defaultEgg, EGG_NAME } from '../sim/egg';
 import { defaultPower, CONSEQUENCE_LABEL, PowerConsequence } from '../sim/power';
 
 type Tool = 'select' | 'paint' | 'place' | 'pan';
+type PsTool = 'pan' | 'select' | 'brush' | 'eraser' | 'fill' | 'rect' | 'eyedrop' | 'stamp';
+type LayerId = 'walls' | 'textures' | 'spawns' | 'machines' | 'props';
+const LAYERS: [LayerId, string][] = [['walls', 'Walls & zones'], ['textures', 'Textures'], ['spawns', 'Spawns'], ['machines', 'Machines'], ['props', 'Props']];
+/** left toolbar: [tool, label, icon, shortcut] */
+const PS_TOOLS: [PsTool, string, string, string][] = [['pan', 'Pan', '✋', 'H'], ['select', 'Select', '➤', 'V'], ['brush', 'Brush', '✎', 'B'], ['eraser', 'Eraser', '⌫', 'E'], ['fill', 'Fill', '◧', 'G'], ['rect', 'Rect', '▭', 'M'], ['eyedrop', 'Pick', '⊙', 'I'], ['stamp', 'Place', '⊕', 'S']];
+const PS_KEYS: Record<string, PsTool> = { h: 'pan', v: 'select', b: 'brush', e: 'eraser', g: 'fill', m: 'rect', i: 'eyedrop', s: 'stamp' };
+const MACHINES: [string, string][] = [['gun', 'Wall gun'], ['perk', 'Perk machine'], ['bench', 'Pack-a-Lunch'], ['crate', 'Mystery Box spot'], ['power', 'Power switch'], ['trap', 'Electric trap'], ['turret', 'Turret'], ['nade', 'Cling-tex wall-buy'], ['clay', 'Claymore wall-buy'], ['howie', 'Howie Knife wall-buy'], ['tel', 'Stage teleporter'], ['pad', 'Teleporter link pad'], ['egg', 'Easter egg (Meteor-wright)'], ['feel', 'Film Feel (reel)'], ['pit', 'PaP zombie pit'], ['side', 'Teleporter side room']];
+const SPAWNS: [string, string][] = [['pspawn', 'Player start'], ['zspawn', 'Zombie spawn point']];
+const WALL_STAMPS: [string, string][] = [['window', 'Window'], ['door', 'Buyable door'], ['stairs', 'Stairs (drag a box)']];
+const WALL_BUYS = new Set(['gun', 'nade', 'clay', 'howie']);
+const objLayer = (t: string): LayerId => t === 'pspawn' || t === 'zspawn' ? 'spawns' : 'machines';
 const MAX_IMG = 2048;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, any> = {}, kids: (Node | string | null)[] = []) => {
   const d = document.createElement(tag);
@@ -21,7 +33,7 @@ const OBJ_LOOK: Record<string, [string, string]> = { gun: ['#b08a4a', 'G'], perk
 
 export class EditorUI {
   root: HTMLElement; canvas!: HTMLCanvasElement; ctx!: CanvasRenderingContext2D; side!: HTMLElement; statusEl!: HTMLElement;
-  model: EditorModel; tool: Tool = 'select'; paintCode: PaintCode = 'wall'; brush = 1; place: ObjType | 'window' | 'door' | 'stairs' = 'gun';
+  model: EditorModel; tool: Tool = 'select'; paintCode: PaintCode = 'wall'; brush = 1; place: ObjType | 'window' | 'door' | 'stairs' | 'turret' = 'gun';
   cam = { x: 0, y: 0, z: 1 }; overlayAlpha = 0.45; showGrid = true;
   bgCache = new Map<string, HTMLImageElement | null>(); overlay = document.createElement('canvas'); overlayDirty = true;
   ptrs = new Map<number, { x: number; y: number }>(); stroke: any = null; pinch: any = null; hover: { x: number; y: number } | null = null; spaceDown = false;
@@ -33,12 +45,16 @@ export class EditorUI {
   subBrush = 8;
   paintKind: 'brush' | 'fill' | 'rect' | 'eraser' | 'eyedrop' = 'brush';
   texId = 1;
-  sideTab: 'map' | 'tex' | 'guns' | 'box' | 'props' = 'map';
+  sideTab: 'layers' | 'swatches' | 'prop' | 'map' | 'tex' | 'guns' | 'box' | 'props' = 'swatches';
   propKind = 'chair';
   propSnap = true;
   paintDirty = true;
   crop: { src: string; name: string; mode: 'grid' | 'manual'; tile: number; imgW: number; imgH: number; drag: { x0: number; y0: number; x1: number; y1: number } | null; texId?: number } | null = null;
   private raf = 0; private needsDraw = true;
+  ps: PsTool = 'select'; active: LayerId = 'walls';
+  vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
+  lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
+  drawer = false; stampTurn = 0;
 
 
   constructor(root: HTMLElement) {
@@ -80,22 +96,25 @@ export class EditorUI {
       el('select', { id: 'ed-floor', onchange: (e: Event) => { this.model.setFloor(+(e.target as HTMLSelectElement).value); this.overlayDirty = true; this.refresh(); } }),
       el('button', { text: '+ Floor', onclick: () => { this.model.push(); this.model.addFloor(); this.model.changed(false); } }),
       el('button', { text: '− Floor', onclick: () => { if (this.model.map.floors.length < 2) return this.setStatus('A map needs at least one floor.', true); if (!confirm('Delete this floor?')) return; this.model.push(); this.model.removeFloor(); this.model.changed(false); } }),
-      el('button', { id: 'ed-layer', class: 'layer-tog', text: 'LOGIC', title: 'Switch between painting textures and placing walls / items (Tab)', onclick: () => this.swapEdLayer() }),
+      el('button', { id: 'ed-layer', class: 'layer-tog', text: 'LOGIC', title: 'Switch between painting textures and walls / items (Tab)', onclick: () => this.swapEdLayer() }),
       el('span', { class: 'sep' }),
-      ...(['select', 'paint', 'place', 'pan'] as Tool[]).map(t => el('button', { id: 'ed-t-' + t, class: 'tool', text: t[0].toUpperCase() + t.slice(1), onclick: () => { this.tool = t; this.layerTool[this.layer] = t; this.refresh(); } })),
+      el('button', { id: 'ed-undo', text: 'Undo', title: 'Undo (Ctrl+Z)', onclick: () => this.model.undo() }),
+      el('button', { id: 'ed-redo', text: 'Redo', title: 'Redo (Ctrl+Y)', onclick: () => this.model.redo() }),
       el('span', { class: 'sep' }),
-      el('button', { id: 'ed-undo', text: 'Undo', onclick: () => this.model.undo() }),
-      el('button', { id: 'ed-redo', text: 'Redo', onclick: () => this.model.redo() }),
-      el('span', { class: 'sep' }),
+      el('button', { id: 'ed-drawer', class: 'drawer-btn', text: 'Panels', title: 'Show or hide the Layers / Palette / Properties panel', onclick: () => { this.drawer = !this.drawer; this.refresh(); } }),
       el('button', { id: 'ed-play', class: 'go test-big', text: 'TEST', title: 'Play this map right now. Back to Editor keeps your work.', onclick: () => this.playtest() }),
       el('span', { id: 'ed-saved', class: 'saved' })
     ]);
+    const opts = el('div', { class: 'ed-opts', id: 'ed-opts' });
+    const tools = el('div', { class: 'ed-tools', id: 'ed-tools' }, PS_TOOLS.map(([t, n, ic, k]) =>
+      el('button', { id: 'ed-ps-' + t, class: 'pst', 'data-icon': ic, title: `${n} (${k})`, text: n, onclick: () => this.setPs(t) })));
     const wrap = el('div', { class: 'ed-canvaswrap' });
     this.canvas = el('canvas', { id: 'ed-canvas' }); this.ctx = this.canvas.getContext('2d')!;
     wrap.appendChild(this.canvas);
     this.side = el('div', { class: 'ed-side', id: 'ed-side' });
     this.root.appendChild(bar);
-    this.root.appendChild(el('div', { class: 'ed-main' }, [wrap, this.side]));
+    this.root.appendChild(opts);
+    this.root.appendChild(el('div', { class: 'ed-main' }, [tools, wrap, this.side]));
     // input
     const cv = this.canvas;
     cv.addEventListener('pointerdown', e => this.onDown(e));
@@ -114,7 +133,11 @@ export class EditorUI {
     const m = this.model, fsel = this.root.querySelector('#ed-floor') as HTMLSelectElement;
     fsel.textContent = '';
     m.map.floors.forEach((f, i) => { const o = el('option', { value: i, text: `${i + 1}. ${f.name}` }); if (i === m.fi) (o as HTMLOptionElement).selected = true; fsel.appendChild(o); });
-    for (const t of ['select', 'paint', 'place', 'pan']) this.root.querySelector('#ed-t-' + t)!.classList.toggle('on', this.tool === t);
+    this.syncPs();
+    for (const [t] of PS_TOOLS) this.root.querySelector('#ed-ps-' + t)!.classList.toggle('on', this.ps === t);
+    this.side.classList.toggle('open', this.drawer);
+    this.root.querySelector('#ed-drawer')!.classList.toggle('on', this.drawer);
+    this.renderOpts();
     const lb = this.root.querySelector('#ed-layer') as HTMLButtonElement | null;
     if (lb) { lb.textContent = this.layer === 'paint' ? 'PAINT' : 'LOGIC'; lb.classList.toggle('paint', this.layer === 'paint'); }
 
@@ -127,40 +150,20 @@ export class EditorUI {
   renderSide() {
     const m = this.model, s = this.side, f = m.floor(), leg = legendOf(m.map);
     s.textContent = '';
-    const tabs = el('div', { class: 'ed-tabs' }, ([['map', 'Map'], ['tex', 'Textures'], ['props', 'Props'], ['guns', 'Guns'], ['box', 'Box']] as const).map(([id, n]) =>
+    // old tab names (tests, saved habits) map onto the new panels
+    if (this.sideTab === 'tex') { this.setActive('textures', false); this.sideTab = 'swatches'; }
+    if (this.sideTab === 'props') { this.setActive('props', false); this.sideTab = 'swatches'; }
+    const tabs = el('div', { class: 'ed-tabs' }, ([['layers', 'Layers'], ['swatches', 'Palette'], ['prop', 'Properties'], ['map', 'Map'], ['guns', 'Guns'], ['box', 'Box']] as const).map(([id, n]) =>
       el('button', { class: this.sideTab === id ? 'on' : '', text: n, onclick: () => { this.sideTab = id; this.refresh(); } })));
     s.appendChild(tabs);
-    if (this.sideTab === 'tex') { this.renderTexPanel(); return; }
     if (this.sideTab === 'guns') { this.renderGunPanel(); return; }
     if (this.sideTab === 'box') { this.renderBoxPanel(); return; }
-    if (this.sideTab === 'props') { this.renderPropsPanel(); return; }
+    if (this.sideTab === 'layers') { this.renderLayers(); return; }
+    if (this.sideTab === 'swatches') { this.renderPalette(); return; }
+    if (this.sideTab === 'prop') { this.renderProps(); return; }
     const sec = (title: string, kids: (Node | null)[], open = true) => { const d = el('details', { class: 'sec', open: open ? 'open' : false }, [el('summary', { text: title }), ...kids]); s.appendChild(d); return d; };
     const chip = (text: string, on: boolean, fn: () => void, color?: string) => { const b = el('button', { class: 'chip' + (on ? ' on' : ''), text, onclick: (e: Event) => { e.preventDefault(); fn(); } }); if (color) b.style.borderColor = color; return b; };
-    // tool options
-    const opts: Node[] = [];
-    opts.push(el('p', { class: 'hint', text: this.layer === 'paint' ? 'PAINT layer: stamp textures. The logic layer is still visible, just dimmed. Tab swaps layers.' : 'LOGIC layer: walls, windows, doors, stairs and machines. Textures stay visible but dim. Tab swaps layers.' }));
-    const sizes: [string, number][] = [['Cell', 8], ['½', 4], ['¼', 2], ['⅛', 1]];
-    opts.push(el('div', { class: 'chips' }, sizes.map(([n, v]) => chip('Brush ' + n, this.subBrush === v, () => { this.subBrush = v; this.brush = v === 8 ? 1 : 1; this.refresh(); }))));
-    const kinds: ['brush' | 'fill' | 'rect' | 'eraser' | 'eyedrop', string][] = [['brush', 'Brush'], ['fill', 'Fill'], ['rect', 'Rect'], ['eraser', 'Eraser'], ['eyedrop', 'Eyedrop']];
-    if (this.tool === 'paint') opts.push(el('div', { class: 'chips' }, kinds.map(([k, n]) => chip(n, this.paintKind === k, () => { this.paintKind = k; this.refresh(); }))));
-    if (this.tool === 'select') opts.push(el('p', { class: 'hint', text: 'Tap something to select it; drag it to move it. Drag empty space to scroll. Pinch or mouse wheel to zoom. Keys: Del delete, R rotate, arrows move, Ctrl+Z / Ctrl+Y, Tab layer.' }));
-    if (this.tool === 'pan') opts.push(el('p', { class: 'hint', text: 'Drag to scroll. Pinch or mouse wheel to zoom.' }));
-    if (this.tool === 'paint') {
-      opts.push(el('div', { class: 'chips' }, PAINT_CODES.map(p => chip(LABEL[p], this.paintCode === p, () => { this.paintCode = p; this.refresh(); }, p === 'walk' ? '#fff' : (leg as any)[p]))));
-    }
-    if (this.tool === 'place') {
-      const all: [string, string][] = [...OBJ_TYPES, ['window', 'Window'], ['door', 'Buyable door'], ['stairs', 'Stairs']];
-      opts.push(el('div', { class: 'chips' }, all.map(([k, n]) => chip(n, this.place === k, () => { this.place = k as any; this.refresh(); }))));
-      if (this.place === 'stairs') opts.push(el('p', { class: 'hint', text: 'Drag a rectangle over the stairs. Walking past the orange middle line changes floor. A second floor is added if there is none.' }));
-      else if (this.place === 'window' || this.place === 'door') opts.push(el('p', { class: 'hint', text: 'Paint over a wall. Touching cells join into one window or door.' }));
-      else opts.push(el('p', { class: 'hint', text: 'Tap a cell to place it, then set its details below.' }));
-    }
-    if (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door')))
-      opts.push(el('div', { class: 'chips' }, ['Brush:', ...[1, 2, 3, 5].map(n => chip(String(n), this.brush === n, () => { this.brush = n; this.refresh(); }))] as any));
-    sec('Tool', opts);
-    // properties
     const it = m.selItem();
-    if (it && m.sel) sec('Selected: ' + this.selName(), this.propSheet(it));
     // pictures and files
     sec('Pictures and files', [
       el('div', { class: 'chips' }, [
@@ -209,9 +212,128 @@ export class EditorUI {
     // warnings and status
     const warn = m.warnings();
     if (warn.length) sec('Before you play', warn.map(w => el('p', { class: 'warn', text: w })));
-    this.statusEl = el('p', { class: 'status', id: 'ed-status', text: this.status });
-    s.appendChild(this.statusEl);
   }
+  // ---------- Photoshop-style tools, layers, palette, properties ----------
+  /** keep the left-toolbar tool and the active layer in step with tool/layer (tests and Tab set those directly) */
+  syncPs() {
+    const t = this.tool;
+    this.ps = t === 'pan' ? 'pan' : t === 'select' ? 'select' : t === 'place' ? 'stamp' : this.paintKind;
+    if (this.layer === 'paint' && this.active !== 'textures') this.active = 'textures';
+    if (this.layer === 'logic' && this.active === 'textures') this.active = 'walls';
+    if (t === 'place' && this.layer === 'logic') {
+      const p = this.place as string;
+      if (p === 'window' || p === 'door' || p === 'stairs') this.active = 'walls';
+      else if (this.active !== 'props') this.active = objLayer(p);
+    }
+  }
+  setPs(t: PsTool) {
+    if (t === 'pan' || t === 'select') this.tool = t;
+    else if (t === 'stamp') {
+      this.tool = 'place';
+      const p = this.place as string;
+      if ((this.active === 'textures' || this.active === 'walls') && !WALL_STAMPS.some(w => w[0] === p)) this.active = objLayer(p);
+      this.layer = 'logic';
+      if (this.active === 'machines' && !MACHINES.some(w => w[0] === p)) this.place = 'gun';
+      if (this.active === 'spawns' && !SPAWNS.some(w => w[0] === p)) this.place = 'zspawn';
+    } else {
+      this.tool = 'paint'; this.paintKind = t;
+      if (this.active !== 'textures' && this.active !== 'walls') { this.active = 'walls'; this.layer = 'logic'; }
+    }
+    this.layerTool[this.layer] = this.tool; this.ps = t;
+    this.refresh();
+  }
+  setActive(L: LayerId, refresh = true) {
+    this.active = L; this.layer = L === 'textures' ? 'paint' : 'logic';
+    if (L === 'machines' || L === 'spawns' || L === 'props') {
+      if (this.tool === 'paint') this.tool = 'place';
+      if (L !== 'props') { const ok = (L === 'spawns' ? SPAWNS : MACHINES).map(x => x[0]); if (!ok.includes(this.place as string)) this.place = ok[0] as any; }
+    } else if (this.tool === 'place' && !(L === 'walls' && WALL_STAMPS.some(w => w[0] === this.place))) this.tool = 'paint';
+    if (refresh) this.refresh();
+  }
+  /** which layer a hit-tested selection lives on */
+  selLayer(sel: { kind: string; i: number } | null): LayerId | null {
+    if (!sel) return null;
+    if (sel.kind === 'prop') return 'props';
+    if (sel.kind === 'obj') { const o = this.model.floor().objects[sel.i]; return o ? objLayer(o.t) : null; }
+    return 'walls';
+  }
+  locked(L: LayerId | null) { if (L && (this.lock[L] || !this.vis[L])) { this.setStatus(`The ${LAYERS.find(x => x[0] === L)![1]} layer is ${this.lock[L] ? 'locked' : 'hidden'}. Unlock or show it in Layers.`, true); return true; } return false; }
+  turn(dir: 1 | -1) {
+    const m = this.model;
+    if (m.sel) { m.push(); if (m.turnSel(dir)) m.changed(false); else m.undoStack.pop(); return; }
+    this.stampTurn = (this.stampTurn + dir + 8) % 8; this.refresh();
+  }
+  renderOpts() {
+    const o = this.root.querySelector('#ed-opts') as HTMLElement | null; if (!o) return;
+    o.textContent = '';
+    const chip = (t: string, on: boolean, fn: () => void, title = '') => el('button', { class: 'chip' + (on ? ' on' : ''), text: t, title, onclick: (e: Event) => { e.preventDefault(); fn(); } });
+    const add = (...n: (Node | null)[]) => n.forEach(x => x && o.appendChild(x));
+    const tn = PS_TOOLS.find(x => x[0] === this.ps)!, ln = LAYERS.find(x => x[0] === this.active)![1];
+    add(el('b', { class: 'opt-name', text: `${tn[2]} ${tn[1]}` }), el('span', { class: 'opt-layer', text: 'on ' + ln }));
+    const m = this.model;
+    if (this.tool === 'paint') {
+      add(el('span', { class: 'opt-lbl', text: 'Size' }));
+      ([['Cell', 8], ['½', 4], ['¼', 2], ['⅛', 1]] as [string, number][]).forEach(([n, v]) => add(chip(n, this.subBrush === v, () => { this.subBrush = v; this.refresh(); }, 'Brush size inside a cell ([ and ])')));
+      if (this.layer === 'logic' && this.subBrush === 8) [1, 2, 3, 5].forEach(n => add(chip(n + '×' + n, this.brush === n, () => { this.brush = n; this.refresh(); })));
+      if (this.layer === 'logic') add(el('span', { class: 'opt-cur', text: this.paintKind === 'eraser' ? 'Erases to walkable' : LABEL[this.paintCode] }));
+      else { const tx = m.textures().find(t => t.id === this.texId); add(el('span', { class: 'opt-cur', text: this.paintKind === 'eraser' ? 'Erases texture' : 'Texture: ' + (tx ? tx.name : '?') })); }
+    } else if (this.tool === 'place') {
+      const all = [...MACHINES, ...SPAWNS, ...WALL_STAMPS];
+      add(el('span', { class: 'opt-cur', text: this.active === 'props' ? 'Prop: ' + (PROP_DEFS[this.propKind]?.name || this.propKind) : 'Placing: ' + ((all.find(x => x[0] === this.place) || ['', this.place])[1]) }));
+      if (this.place === 'window' || this.place === 'door') [1, 2, 3, 5].forEach(n => add(chip(n + '×' + n, this.brush === n, () => { this.brush = n; this.refresh(); })));
+      if (this.active !== 'walls') add(chip('↺', false, () => this.turn(-1), 'Turn 45° back (Shift+R)'), el('span', { class: 'opt-cur', text: this.stampTurn * 45 + '°' }), chip('↻', false, () => this.turn(1), 'Turn 45° (R)'));
+      if (this.active === 'props') add(chip('Snap', this.propSnap, () => { this.propSnap = !this.propSnap; this.refresh(); }, 'Snap to the 1/8 grid'));
+    } else if (this.tool === 'select') {
+      if (m.sel) add(chip('↺ 45°', false, () => this.turn(-1), 'Shift+R'), chip('↻ 45°', false, () => this.turn(1), 'R'), chip('Delete', false, () => { m.push(); m.deleteSel(); m.changed(true); }));
+      else add(el('span', { class: 'opt-cur', text: 'Tap something to select it; drag to move it.' }));
+    } else add(el('span', { class: 'opt-cur', text: 'Drag to scroll. Pinch, two fingers or the wheel to zoom.' }));
+    add(el('span', { class: 'sep' }), chip('−', false, () => { const { W, H } = this.view(); this.zoomAt(W / 2, H / 2, 1 / 1.25); }, 'Zoom out'), chip('Fit', false, () => this.fit()), chip('+', false, () => { const { W, H } = this.view(); this.zoomAt(W / 2, H / 2, 1.25); }, 'Zoom in'));
+    this.statusEl = el('span', { class: 'status', id: 'ed-status', text: this.status }); this.statusEl.classList.toggle('bad', false);
+    add(this.statusEl);
+  }
+  renderLayers() {
+    const s = this.side;
+    s.appendChild(el('p', { class: 'hint', text: 'Pick the layer you are working on. The eye hides a layer, the lock stops edits to it.' }));
+    for (const [id, name] of LAYERS) {
+      const row = el('div', { class: 'ly-row' + (this.active === id ? ' on' : ''), 'data-layer': id }, [
+        el('button', { class: 'ly-eye' + (this.vis[id] ? ' on' : ''), title: 'Show / hide', text: this.vis[id] ? '👁' : '–', onclick: () => { this.vis[id] = !this.vis[id]; this.paintDirty = true; this.refresh(); } }),
+        el('button', { class: 'ly-lock' + (this.lock[id] ? ' on' : ''), title: 'Lock / unlock', text: this.lock[id] ? '🔒' : '🔓', onclick: () => { this.lock[id] = !this.lock[id]; this.refresh(); } }),
+        el('button', { class: 'ly-name', text: name, onclick: () => { this.setActive(id, false); this.sideTab = 'swatches'; this.refresh(); } })
+      ]);
+      s.appendChild(row);
+    }
+  }
+  selSection() {
+    const m = this.model, it = m.selItem();
+    if (!it || !m.sel || m.sel.kind === 'prop') return;
+    const d = el('details', { class: 'sec', open: 'open' }, [el('summary', { text: 'Selected: ' + this.selName() }), ...this.propSheet(it)]);
+    this.side.appendChild(d);
+  }
+  renderPalette() {
+    const s = this.side, A = this.active, leg = legendOf(this.model.map);
+    const chip = (text: string, on: boolean, fn: () => void, color?: string) => { const b = el('button', { class: 'chip' + (on ? ' on' : ''), text, onclick: (e: Event) => { e.preventDefault(); fn(); } }); if (color) b.style.borderColor = color; return b; };
+    s.appendChild(el('h4', { text: LAYERS.find(x => x[0] === A)![1] }));
+    if (A === 'textures') { this.renderTexPanel(); return; }
+    if (A === 'props') { this.renderPropsPanel(); return; }
+    if (A === 'walls') {
+      s.appendChild(el('div', { class: 'chips' }, PAINT_CODES.map(p => chip(LABEL[p], this.tool === 'paint' && this.paintCode === p, () => { this.paintCode = p; if (this.tool !== 'paint') this.setPs('brush'); else this.refresh(); }, p === 'walk' ? '#fff' : (leg as any)[p]))));
+      s.appendChild(el('p', { class: 'hint', text: 'Paint walls and zones with Brush, Fill or Rect. Windows and doors are painted over a wall; stairs are a dragged rectangle.' }));
+      s.appendChild(el('div', { class: 'chips' }, WALL_STAMPS.map(([k, n]) => chip(n, this.tool === 'place' && this.place === k, () => { this.place = k as any; this.setPs('stamp'); }))));
+    } else {
+      const list = A === 'spawns' ? SPAWNS : MACHINES;
+      s.appendChild(el('div', { class: 'tex-grid pal-grid' }, list.map(([k, n]) => el('button', { class: this.tool === 'place' && this.place === k ? 'on' : '', 'data-kind': k, onclick: () => { this.place = k as any; this.setPs('stamp'); } }, [this.thumb(k), n]))));
+      s.appendChild(el('p', { class: 'hint', text: A === 'spawns' ? 'Player start: one per map. Zombie spawn points: zombies also climb in at windows. Zombie spawn zones are painted on the Walls & zones layer.' : 'Wall-buys (guns, grenades, claymores, knife) snap to a wall. Tap a placed item with Select to set its price and options.' }));
+    }
+    this.selSection();
+  }
+  renderProps() {
+    const m = this.model, it = m.selItem(), s = this.side;
+    if (it && m.sel && m.sel.kind === 'prop') { this.renderPropsPanel(); return; }
+    if (it && m.sel) { this.selSection(); return; }
+    s.appendChild(el('p', { class: 'hint', text: 'Nothing selected. Use Select (V) and tap something on the map to edit its properties here.' }));
+  }
+  /** palette thumbnail (real sprites arrive in the S slice) */
+  thumb(_k: string): HTMLCanvasElement { const cv = document.createElement('canvas'); cv.width = 48; cv.height = 32; return cv; }
   field(label: string, input: Node) { return el('label', { class: 'fld' }, [el('span', { text: label }), input]); }
   fileBtn(text: string, accept: string, id: string, cb: (f: File) => void) {
     const inp = el('input', { type: 'file', accept, id }) as HTMLInputElement;
@@ -270,6 +392,7 @@ export class EditorUI {
     out.push(el('div', { class: 'chips' }, [
       el('button', { text: '←', onclick: mv(-1, 0) }), el('button', { text: '↑', onclick: mv(0, -1) }), el('button', { text: '↓', onclick: mv(0, 1) }), el('button', { text: '→', onclick: mv(1, 0) }),
       it.dir ? el('button', { text: 'Rotate', onclick: () => { m.push(); m.rotateSel(); m.changed(false); } }) : null,
+      s.kind === 'obj' && it.t !== 'trap' ? el('button', { text: '↻ 45°', onclick: () => this.turn(1) }) : null,
       el('button', { id: 'ed-delete', text: 'Delete', onclick: () => { m.push(); m.deleteSel(); m.changed(true); } }),
       el('button', { text: 'Done', onclick: () => { m.sel = null; this.refresh(); } })
     ]));
@@ -385,26 +508,29 @@ export class EditorUI {
     const panBtn = e.button === 1 || e.button === 2 || this.spaceDown;
     if (panBtn || this.tool === 'pan') { this.stroke = { pan: true, x: p.x, y: p.y }; return; }
     const world0 = this.toWorld(p.x, p.y);
-    if (this.sideTab === 'props') {
+    if (this.active === 'props' && this.tool === 'place') {
+      if (this.locked('props')) return;
       const hi = m.hitProp(world0.x, world0.y);
       if (hi >= 0) { m.sel = { kind: 'prop', i: hi }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
-      m.push(); m.placeProp(this.propKind, world0.x, world0.y, this.propSnap); m.changed(false); this.refresh(); return;
+      m.push(); m.placeProp(this.propKind, world0.x, world0.y, this.propSnap); for (let k = 0; k < this.stampTurn; k++) m.turnSel(1); m.changed(false); this.refresh(); return;
     }
     if (this.tool === 'select') {
-      const ph = m.hitProp(world0.x, world0.y);
+      const ph = this.vis.props && !this.lock.props ? m.hitProp(world0.x, world0.y) : -1;
       if (ph >= 0) { m.sel = { kind: 'prop', i: ph }; this.stroke = { propMove: true, last: world0, pushed: false }; this.refresh(); return; }
-      const hit = m.hitTest(c.x, c.y);
+      let hit = m.hitTest(c.x, c.y); const hl = this.selLayer(hit as any);
+      if (hl && (this.lock[hl] || !this.vis[hl])) hit = null;
       if (hit) { m.sel = hit; this.stroke = { move: true, cell: c, pushed: false }; this.refresh(); }
       else this.stroke = { pan: true, x: p.x, y: p.y, deselect: true, sx: p.x, sy: p.y };
       return;
     }
     const world = this.toWorld(p.x, p.y);
+    if (this.locked(this.tool === 'place' ? (this.place === 'window' || this.place === 'door' || this.place === 'stairs' ? 'walls' : objLayer(this.place)) : this.layer === 'paint' ? 'textures' : 'walls')) return;
     if (this.layer === 'paint' && this.tool === 'paint') {
       this.beginPaintStroke(world, p);
       return;
     }
     if (this.tool === 'paint' || (this.tool === 'place' && (this.place === 'window' || this.place === 'door'))) {
-      const code: PaintCode = this.tool === 'paint' ? this.paintCode : this.place as PaintCode;
+      const code: PaintCode = this.tool === 'paint' ? (this.paintKind === 'eraser' ? 'walk' : this.paintCode) : this.place as PaintCode;
       m.push();
       if (this.tool === 'paint' && this.paintKind === 'fill') m.fillLogicWorld(world.x, world.y, code);
       else if (this.tool === 'paint' && this.paintKind === 'eyedrop') { const v = m.sampleLogicWorld(world.x, world.y); const hit = (Object.keys(CODE) as PaintCode[]).find(k => CODE[k] === v); if (hit) this.paintCode = hit; this.refresh(); return; }
@@ -466,7 +592,13 @@ export class EditorUI {
     }
     else if (s.move && s.changed) m.changed(false);
     else if (s.rect) { m.push(); m.placeStairs(s.a.x, s.a.y, s.b.x, s.b.y); m.changed(false); }
-    else if (s.tap && Math.hypot(p.x - s.sx, p.y - s.sy) < 10) { m.push(); if (m.placeObject(this.place as ObjType, s.a.x, s.a.y) >= 0) m.changed(false); else m.undoStack.pop(); }
+    else if (s.tap && Math.hypot(p.x - s.sx, p.y - s.sy) < 10) {
+      let t = this.place as string, at: { x: number; y: number } | null = s.a; const extra: any = {};
+      if (t === 'turret') { t = 'trap'; extra.kind = 'turret'; extra.span = 1; extra.cost = TURRET_COST; }
+      if (WALL_BUYS.has(t)) { const w = this.toWorld(p.x, p.y); at = m.wallSpot(s.a.x, s.a.y, w.x, w.y); if (!at) { this.setStatus('Wall-buys go on a wall: tap a wall, or a floor cell right next to one.', true); return; } }
+      if (this.stampTurn && t !== 'trap') extra.turn = this.stampTurn;
+      m.push(); if (m.placeObject(t as ObjType, at!.x, at!.y, extra) >= 0) { m.changed(false); this.refresh(); } else m.undoStack.pop();
+    }
   }
   onWheel(e: WheelEvent) { e.preventDefault(); const p = this.local(e); this.zoomAt(p.x, p.y, Math.pow(1.0015, -e.deltaY)); }
   onKey(e: KeyboardEvent, down: boolean) {
@@ -480,7 +612,9 @@ export class EditorUI {
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? m.redo() : m.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); m.redo(); return; }
     if ((k === 'delete' || k === 'backspace') && m.sel) { m.push(); m.deleteSel(); m.changed(true); return; }
-    if (k === 'r' && m.sel) { m.push(); m.rotateSel(); m.changed(false); return; }
+    if (k === 'r' && !mod) { this.turn(e.shiftKey ? -1 : 1); return; }
+    if (!mod && !e.altKey && PS_KEYS[k]) { this.setPs(PS_KEYS[k]); return; }
+    if (k === '[' || k === ']') { const order = [1, 2, 4, 8], i = order.indexOf(this.subBrush); if (this.subBrush === 8 && k === ']' && this.layer === 'logic') this.brush = Math.min(5, this.brush + 1); else if (this.subBrush === 8 && k === '[' && this.brush > 1) this.brush--; else this.subBrush = order[Math.max(0, Math.min(3, i + (k === ']' ? 1 : -1)))]; this.refresh(); return; }
     const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
     if (arrows[k] && m.sel) { e.preventDefault(); m.push(); if (m.moveSel(...arrows[k])) m.changed(false); else m.undoStack.pop(); return; }
     const num = +k; if (num >= 1 && num <= PAINT_CODES.length && !mod) { this.tool = 'paint'; this.paintCode = PAINT_CODES[num - 1]; this.refresh(); }
@@ -509,10 +643,10 @@ export class EditorUI {
     c.fillStyle = '#2b2f2c'; c.fillRect(0, 0, MW, MH);
     if (bg) { const r = f.bgRect; if (r) c.drawImage(bg, r[0] * C, r[1] * C, r[2] * C, r[3] * C); else c.drawImage(bg, 0, 0, MW, MH); }
     if (this.overlayDirty) this.buildOverlay();
-    this.drawPaint(c, 0, 0, MW, MH);
+    if (this.vis.textures) this.drawPaint(c, 0, 0, MW, MH);
     c.imageSmoothingEnabled = false;
     c.globalAlpha = this.layer === 'paint' ? this.overlayAlpha * 0.4 : this.overlayAlpha;
-    c.drawImage(this.overlay, 0, 0, MW, MH); c.globalAlpha = 1; c.imageSmoothingEnabled = true;
+    if (this.vis.walls) c.drawImage(this.overlay, 0, 0, MW, MH); c.globalAlpha = 1; c.imageSmoothingEnabled = true;
     if (this.showGrid && z * C >= 10) {
       c.strokeStyle = 'rgba(255,255,255,0.08)'; c.lineWidth = 1 / z; c.beginPath();
       for (let x = 0; x <= f.cols; x++) { c.moveTo(x * C, 0); c.lineTo(x * C, MH); }
@@ -527,12 +661,12 @@ export class EditorUI {
       c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - Math.cos(a - 0.5) * h, y1 - Math.sin(a - 0.5) * h); c.lineTo(x1 - Math.cos(a + 0.5) * h, y1 - Math.sin(a + 0.5) * h); c.closePath(); c.fill();
     };
     // windows: arrow from outside toward the window = the way zombies come in
-    f.windows.forEach(w => { const bb = bbox(w.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C, [vx, vy] = DIRV[w.dir]; arrow(cx + vx * C * 1.6, cy + vy * C * 1.6, cx + vx * C * 0.55, cy + vy * C * 0.55, '#7dff7d'); });
+    if (this.vis.walls) f.windows.forEach(w => { const bb = bbox(w.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C, [vx, vy] = DIRV[w.dir]; arrow(cx + vx * C * 1.6, cy + vy * C * 1.6, cx + vx * C * 0.55, cy + vy * C * 0.55, '#7dff7d'); });
     // doors: price, name, linked areas
     const links = m.doorLinks();
-    f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label(d.power ? '⚡ power' : ('$' + d.cost), cx, cy - 7, 12, d.power ? '#9fd0e8' : undefined); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
+    if (this.vis.walls) f.doors.forEach((d, i) => { const bb = bbox(d.cells), cx = (bb.x + bb.w / 2) * C, cy = (bb.y + bb.h / 2) * C; label(d.power ? '⚡ power' : ('$' + d.cost), cx, cy - 7, 12, d.power ? '#9fd0e8' : undefined); label((links[i] || []).join(' ↔ '), cx, cy + 9, 9, '#bcd'); });
     // stairs (this floor's, and landings of stairs from other floors)
-    m.map.floors.forEach((g, gi) => g.stairs.forEach(s => {
+    if (this.vis.walls) m.map.floors.forEach((g, gi) => g.stairs.forEach(s => {
       const mine = gi === m.fi, landing = s.to === m.fi; if (!mine && !landing) return;
       const x = s.x * C, y = s.y * C, w = s.w * C, h = s.h * C, v = DIRV[s.dir];
       c.setLineDash(mine ? [] : [6, 5]); c.strokeStyle = '#ffe27a'; c.lineWidth = 3 / z; c.strokeRect(x, y, w, h); c.setLineDash([]);
@@ -543,6 +677,7 @@ export class EditorUI {
     }));
     // objects
     for (const o of f.objects) {
+      if (!this.vis[objLayer(o.t)]) continue;
       const [col, ch] = OBJ_LOOK[o.t] || ['#888', '•'], x = o.x * C, y = o.y * C, ly = y + C + 6 + (o.x % 2) * 12;
       c.fillStyle = col; c.fillRect(x + 5, y + 5, C - 10, C - 10); c.strokeStyle = '#000'; c.lineWidth = 2 / z; c.strokeRect(x + 5, y + 5, C - 10, C - 10);
       label(ch, x + C / 2, y + C / 2, 16);
@@ -556,7 +691,7 @@ export class EditorUI {
       else if (o.t === 'tel') label('Stage teleporter', x + C / 2, ly, 10, '#e0c8ff');
     }
     // props
-    for (const pr of f.props || []) {
+    if (this.vis.props) for (const pr of f.props || []) {
       const d = PROP_DEFS[pr.kind]; if (!d) continue;
       const { w, h, rot } = propSize(pr);
       c.save(); c.translate(pr.x, pr.y); c.rotate(rot);
@@ -612,6 +747,7 @@ export class EditorUI {
   swapEdLayer() {
     const r = swapLayer(this.layer, this.tool, this.layerTool);
     this.layer = r.layer; this.tool = r.tool; this.layerTool = r.mem;
+    this.active = this.layer === 'paint' ? 'textures' : (this.active === 'textures' ? 'walls' : this.active);
     this.refresh();
   }
   beginPaintStroke(world: { x: number; y: number }, _p: { x: number; y: number }) {
@@ -885,7 +1021,7 @@ export class EditorUI {
         const d = PROP_DEFS[id]; if (d.group !== g.group) continue;
         const cv = document.createElement('canvas'); cv.width = 48; cv.height = 32;
         const x = cv.getContext('2d')!; x.fillStyle = '#' + d.color.toString(16).padStart(6, '0'); x.fillRect(4, 6, 40, 20);
-        const b = el('button', { class: this.propKind === id ? 'on' : '', onclick: () => { this.propKind = id; this.sideTab = 'props'; this.refresh(); } }, [cv, d.name]);
+        const b = el('button', { class: this.propKind === id ? 'on' : '', onclick: () => { this.propKind = id; this.active = 'props'; this.tool = 'place'; this.refresh(); } }, [cv, d.name]);
         grid.appendChild(b);
       }
       s.appendChild(grid);
