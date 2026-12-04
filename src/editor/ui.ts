@@ -7,6 +7,8 @@ import { fileToDataURL, putStored } from './texdb';
 import { gridSlices, manualRect, canvasToImage } from './crop';
 import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize } from '../sim/props';
 import { TURRET_COST } from '../sim/traps';
+import { faceOf, propArtRot } from '../sim/props';
+import { renderPropArt, PROP_ART_KINDS } from '../game/propArt';
 import { defaultEgg, EGG_NAME } from '../sim/egg';
 import { defaultPower, CONSEQUENCE_LABEL, PowerConsequence } from '../sim/power';
 
@@ -55,6 +57,8 @@ export class EditorUI {
   vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
   lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
   drawer = false; stampTurn = 0;
+  mf: { images: Record<string, string | null>; sprites: Record<string, { file: string | null; frameWidth: number; frameHeight: number }> } | null = null;
+  artCache = new Map<string, ReturnType<typeof renderPropArt>>();
 
 
   constructor(root: HTMLElement) {
@@ -73,7 +77,39 @@ export class EditorUI {
       if (saved) { try { this.attach(EditorModel.fromJSON(saved.json)); this.setStatus('Picked up where you left off (saved on this device).'); } catch { this.setStatus('The saved map could not be read, so this is a new map.', true); } }
       else this.setStatus('New map. Switch to PAINT to stamp textures, or stay on LOGIC to place walls, doors and machines.');
     }
+    if (!this.mf) fetch(this.texUrl('assets/manifest.json'), { cache: 'no-cache' }).then(r => r.json()).then(j => { this.mf = j; this.refresh(); }).catch(() => {});
     this.resize(); this.fit(); this.refresh(); this.loop();
+  }
+  // ---------- real game art (S) ----------
+  /** image key the game uses for an object, or a sprite sheet for spawns */
+  artKey(t: string, o?: any): string {
+    const perk: Record<string, string> = { ironhide: 'perk_jugg', quickhands: 'perk_speedy', rapidpulse: 'perk_tapioca', secondwind: 'perk_revive' };
+    if (t === 'perk' && o && perk[o.perk]) return perk[o.perk];
+    if (t === 'turret' || t === 'trap') return 'station_trap';
+    if (t === 'egg') return 'egg_meteor';
+    if (t === 'feel') return 'feel_reel';
+    if (t === 'pspawn') return 'sprite:player';
+    if (t === 'zspawn') return 'sprite:zombie_walker';
+    if (t === 'pit') return 'sprite:zombie_crawler';
+    if (t === 'side') return 'station_tel';
+    return 'station_' + t;
+  }
+  /** loaded image + source rect for an art key, or null while loading / missing */
+  art(key: string): { im: HTMLImageElement; sx: number; sy: number; sw: number; sh: number } | null {
+    if (!this.mf) return null;
+    if (key.startsWith('sprite:')) {
+      const sp = this.mf.sprites[key.slice(7)]; if (!sp || !sp.file) return null;
+      const im = this.bgImage(this.texUrl('assets/' + sp.file)); if (!im) return null;
+      return { im, sx: 0, sy: 0, sw: sp.frameWidth || im.width, sh: sp.frameHeight || im.height };
+    }
+    const f = this.mf.images[key]; if (!f) return null;
+    const im = this.bgImage(this.texUrl('assets/' + f)); if (!im) return null;
+    return { im, sx: 0, sy: 0, sw: im.width, sh: im.height };
+  }
+  propArtFor(kind: string, face: any, w: number, h: number) {
+    const k = kind + '|' + face + '|' + Math.round(w) + '|' + Math.round(h);
+    if (!this.artCache.has(k)) this.artCache.set(k, PROP_ART_KINDS.has(kind) ? renderPropArt(kind, face, w, h, 7, 2) : null);
+    return this.artCache.get(k) || null;
   }
   close() { this.root.classList.add('hidden'); cancelAnimationFrame(this.raf); }
   attach(m: EditorModel) {
@@ -93,16 +129,17 @@ export class EditorUI {
     this.root.textContent = '';
     const bar = el('div', { class: 'ed-bar' }, [
       el('button', { id: 'ed-exit', text: 'Exit', onclick: () => { this.saveNow().catch(() => {}); this.onExit(); } }),
-      el('select', { id: 'ed-floor', onchange: (e: Event) => { this.model.setFloor(+(e.target as HTMLSelectElement).value); this.overlayDirty = true; this.refresh(); } }),
-      el('button', { text: '+ Floor', onclick: () => { this.model.push(); this.model.addFloor(); this.model.changed(false); } }),
-      el('button', { text: '− Floor', onclick: () => { if (this.model.map.floors.length < 2) return this.setStatus('A map needs at least one floor.', true); if (!confirm('Delete this floor?')) return; this.model.push(); this.model.removeFloor(); this.model.changed(false); } }),
-      el('button', { id: 'ed-layer', class: 'layer-tog', text: 'LOGIC', title: 'Switch between painting textures and walls / items (Tab)', onclick: () => this.swapEdLayer() }),
       el('span', { class: 'sep' }),
       el('button', { id: 'ed-undo', text: 'Undo', title: 'Undo (Ctrl+Z)', onclick: () => this.model.undo() }),
       el('button', { id: 'ed-redo', text: 'Redo', title: 'Redo (Ctrl+Y)', onclick: () => this.model.redo() }),
       el('span', { class: 'sep' }),
       el('button', { id: 'ed-drawer', class: 'drawer-btn', text: 'Panels', title: 'Show or hide the Layers / Palette / Properties panel', onclick: () => { this.drawer = !this.drawer; this.refresh(); } }),
       el('button', { id: 'ed-play', class: 'go test-big', text: 'TEST', title: 'Play this map right now. Back to Editor keeps your work.', onclick: () => this.playtest() }),
+      el('span', { class: 'sep' }),
+      el('select', { id: 'ed-floor', onchange: (e: Event) => { this.model.setFloor(+(e.target as HTMLSelectElement).value); this.overlayDirty = true; this.refresh(); } }),
+      el('button', { text: '+ Floor', onclick: () => { this.model.push(); this.model.addFloor(); this.model.changed(false); } }),
+      el('button', { text: '− Floor', onclick: () => { if (this.model.map.floors.length < 2) return this.setStatus('A map needs at least one floor.', true); if (!confirm('Delete this floor?')) return; this.model.push(); this.model.removeFloor(); this.model.changed(false); } }),
+      el('button', { id: 'ed-layer', class: 'layer-tog', text: 'LOGIC', title: 'Switch between painting textures and walls / items (Tab)', onclick: () => this.swapEdLayer() }),
       el('span', { id: 'ed-saved', class: 'saved' })
     ]);
     const opts = el('div', { class: 'ed-opts', id: 'ed-opts' });
@@ -332,8 +369,20 @@ export class EditorUI {
     if (it && m.sel) { this.selSection(); return; }
     s.appendChild(el('p', { class: 'hint', text: 'Nothing selected. Use Select (V) and tap something on the map to edit its properties here.' }));
   }
-  /** palette thumbnail (real sprites arrive in the S slice) */
-  thumb(_k: string): HTMLCanvasElement { const cv = document.createElement('canvas'); cv.width = 48; cv.height = 32; return cv; }
+  /** palette thumbnail drawn from the same art the game uses */
+  thumb(k: string): HTMLCanvasElement {
+    const cv = document.createElement('canvas'); cv.width = 48; cv.height = 48;
+    const paint = () => { const a = this.art(this.artKey(k)); if (!a) return false; const x = cv.getContext('2d')!, r = Math.min(44 / a.sw, 44 / a.sh); x.clearRect(0, 0, 48, 48); x.drawImage(a.im, a.sx, a.sy, a.sw, a.sh, 24 - a.sw * r / 2, 24 - a.sh * r / 2, a.sw * r, a.sh * r); return true; };
+    if (!paint()) { let n = 0; const iv = setInterval(() => { if (paint() || ++n > 40) clearInterval(iv); }, 150); }
+    return cv;
+  }
+  propThumb(id: string): HTMLCanvasElement {
+    const cv = document.createElement('canvas'); cv.width = 48; cv.height = 48; const x = cv.getContext('2d')!, d = PROP_DEFS[id];
+    const r = this.propArtFor(id, 's', d.w, d.h);
+    if (r) { const k = Math.min(44 / r.canvas.width, 44 / r.canvas.height); x.drawImage(r.canvas, 24 - r.canvas.width * k / 2, 24 - r.canvas.height * k / 2, r.canvas.width * k, r.canvas.height * k); }
+    else { const a = this.art('prop:' + id); if (a) { const k = Math.min(44 / a.sw, 44 / a.sh); x.drawImage(a.im, 24 - a.sw * k / 2, 24 - a.sh * k / 2, a.sw * k, a.sh * k); } else { x.fillStyle = '#' + d.color.toString(16).padStart(6, '0'); x.fillRect(6, 12, 36, 24); } }
+    return cv;
+  }
   field(label: string, input: Node) { return el('label', { class: 'fld' }, [el('span', { text: label }), input]); }
   fileBtn(text: string, accept: string, id: string, cb: (f: File) => void) {
     const inp = el('input', { type: 'file', accept, id }) as HTMLInputElement;
@@ -679,14 +728,24 @@ export class EditorUI {
     for (const o of f.objects) {
       if (!this.vis[objLayer(o.t)]) continue;
       const [col, ch] = OBJ_LOOK[o.t] || ['#888', '•'], x = o.x * C, y = o.y * C, ly = y + C + 6 + (o.x % 2) * 12;
-      c.fillStyle = col; c.fillRect(x + 5, y + 5, C - 10, C - 10); c.strokeStyle = '#000'; c.lineWidth = 2 / z; c.strokeRect(x + 5, y + 5, C - 10, C - 10);
-      label(ch, x + C / 2, y + C / 2, 16);
+      const a = this.art(this.artKey(o.t === 'trap' && o.kind === 'turret' ? 'turret' : o.t, o));
+      if (a) {
+        const sz = o.t === 'bench' ? C * 1.3 : C, k = Math.min(sz / a.sw, sz / a.sh);
+        c.save(); c.translate(x + C / 2, y + C / 2); c.rotate((o.turn || 0) * Math.PI / 4);
+        if (o.t === 'pit') c.globalAlpha = 0.6;
+        c.drawImage(a.im, a.sx, a.sy, a.sw, a.sh, -a.sw * k / 2, -a.sh * k / 2, a.sw * k, a.sh * k); c.restore();
+        if (o.t === 'zspawn' || o.t === 'pspawn') { c.strokeStyle = col; c.lineWidth = 2 / z; c.strokeRect(x + 2, y + 2, C - 4, C - 4); }
+      } else {
+        c.save(); c.translate(x + C / 2, y + C / 2); c.rotate((o.turn || 0) * Math.PI / 4);
+        c.fillStyle = col; c.fillRect(-C / 2 + 5, -C / 2 + 5, C - 10, C - 10); c.strokeStyle = '#000'; c.lineWidth = 2 / z; c.strokeRect(-C / 2 + 5, -C / 2 + 5, C - 10, C - 10); c.restore();
+        label(ch, x + C / 2, y + C / 2, 16);
+      }
       if (o.t === 'gun') label(`${WEAPONS[o.weapon || '']?.name ?? '?'} $${o.cost}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'perk') label(`${PERKS[o.perk || '']?.name ?? '?'} $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'bench') label(`Pack-a-Lunch $${o.cost}${o.power ? ' ⚡' : ''}`, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'power' && o.cost) label('$' + o.cost, x + C / 2, ly, 10, '#ffe9c7');
       else if (o.t === 'egg') label('Meteor-wright', x + C / 2, ly, 10, '#d8ff90');
-      else if (o.t === 'trap') label('Trap $' + (o.cost || 1000), x + C / 2, ly, 10, '#b8ecff');
+      else if (o.t === 'trap') label((o.kind === 'turret' ? 'Turret $' : o.kind === 'fire' ? 'Fire trap $' : 'Trap $') + (o.cost || (o.kind === 'turret' ? 1500 : 1000)), x + C / 2, ly, 10, '#b8ecff');
       else if (o.t === 'pad') label('Lobby pad', x + C / 2, ly, 10, '#b8ecff');
       else if (o.t === 'tel') label('Stage teleporter', x + C / 2, ly, 10, '#e0c8ff');
     }
@@ -694,6 +753,14 @@ export class EditorUI {
     if (this.vis.props) for (const pr of f.props || []) {
       const d = PROP_DEFS[pr.kind]; if (!d) continue;
       const { w, h, rot } = propSize(pr);
+      const s0 = pr.scale || 1, pa = this.propArtFor(pr.kind, faceOf(pr), d.w * s0, d.h * s0);
+      if (pa) {
+        c.save(); c.translate(pr.x, pr.y); c.rotate(propArtRot(pr)); c.globalAlpha = d.group === 'overlay' ? 0.55 : 1;
+        c.drawImage(pa.canvas, -pa.fw / 2 - pa.ox, -pa.fh / 2 - pa.oy, pa.canvas.width / 2, pa.canvas.height / 2); c.restore();
+        if (propCoverOf(pr) !== 'none') { c.save(); c.translate(pr.x, pr.y); c.rotate(rot); c.strokeStyle = propCoverOf(pr) === 'low' ? '#c8a05066' : '#e8e0c066'; c.lineWidth = 1.5 / z; c.strokeRect(-w / 2, -h / 2, w, h); c.restore(); }
+        continue;
+      }
+      { const a = this.art('prop:' + pr.kind); if (a) { c.save(); c.translate(pr.x, pr.y); c.rotate(rot); c.drawImage(a.im, -w / 2, -h / 2, w, h); c.restore(); continue; } }
       c.save(); c.translate(pr.x, pr.y); c.rotate(rot);
       const alpha = (d.group === 'overlay') ? 0.45 : (d.group === 'decor' ? 0.8 : 0.95);
       c.globalAlpha = alpha;
@@ -1019,8 +1086,7 @@ export class EditorUI {
       const grid = el('div', { class: 'tex-grid' });
       for (const id of PROP_IDS) {
         const d = PROP_DEFS[id]; if (d.group !== g.group) continue;
-        const cv = document.createElement('canvas'); cv.width = 48; cv.height = 32;
-        const x = cv.getContext('2d')!; x.fillStyle = '#' + d.color.toString(16).padStart(6, '0'); x.fillRect(4, 6, 40, 20);
+        const cv = this.propThumb(id);
         const b = el('button', { class: this.propKind === id ? 'on' : '', onclick: () => { this.propKind = id; this.active = 'props'; this.tool = 'place'; this.refresh(); } }, [cv, d.name]);
         grid.appendChild(b);
       }
