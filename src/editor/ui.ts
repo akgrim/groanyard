@@ -8,6 +8,9 @@ import { gridSlices, manualRect, canvasToImage } from './crop';
 import { PROP_DEFS, PROP_GROUPS, PROP_IDS, propCoverOf, propSize } from '../sim/props';
 import { TURRET_COST } from '../sim/traps';
 import { faceOf, propArtRot } from '../sim/props';
+import { EXPAND_DIRS, ExpandDir, chunkOf } from '../sim/expand';
+const EXPAND_NAME: Record<string, string> = { n: 'north', s: 'south', e: 'east', w: 'west', ne: 'north-east', nw: 'north-west', se: 'south-east', sw: 'south-west' };
+const EXPAND_ARROW: Record<string, string> = { n: '↑', s: '↓', e: '→', w: '←', ne: '↗', nw: '↖', se: '↘', sw: '↙' };
 import { renderPropArt, PROP_ART_KINDS } from '../game/propArt';
 import { defaultEgg, EGG_NAME } from '../sim/egg';
 import { defaultPower, CONSEQUENCE_LABEL, PowerConsequence } from '../sim/power';
@@ -56,7 +59,7 @@ export class EditorUI {
   ps: PsTool = 'select'; active: LayerId = 'walls';
   vis: Record<LayerId, boolean> = { walls: true, textures: true, spawns: true, machines: true, props: true };
   lock: Record<LayerId, boolean> = { walls: false, textures: false, spawns: false, machines: false, props: false };
-  drawer = false; stampTurn = 0;
+  drawer = false; stampTurn = 0; handles: HTMLElement[] = []; showHandles = true;
   mf: { images: Record<string, string | null>; sprites: Record<string, { file: string | null; frameWidth: number; frameHeight: number }> } | null = null;
   artCache = new Map<string, ReturnType<typeof renderPropArt>>();
 
@@ -133,6 +136,7 @@ export class EditorUI {
       el('button', { id: 'ed-undo', text: 'Undo', title: 'Undo (Ctrl+Z)', onclick: () => this.model.undo() }),
       el('button', { id: 'ed-redo', text: 'Redo', title: 'Redo (Ctrl+Y)', onclick: () => this.model.redo() }),
       el('span', { class: 'sep' }),
+      el('button', { id: 'ed-expand', text: 'Expand ▾', title: 'Grow the map by one map-sized chunk in any direction', onclick: () => { const mm = this.root.querySelector('#ed-expand-menu') as HTMLElement; mm.classList.toggle('hidden'); } }),
       el('button', { id: 'ed-drawer', class: 'drawer-btn', text: 'Panels', title: 'Show or hide the Layers / Palette / Properties panel', onclick: () => { this.drawer = !this.drawer; this.refresh(); } }),
       el('button', { id: 'ed-play', class: 'go test-big', text: 'TEST', title: 'Play this map right now. Back to Editor keeps your work.', onclick: () => this.playtest() }),
       el('span', { class: 'sep' }),
@@ -148,6 +152,14 @@ export class EditorUI {
     const wrap = el('div', { class: 'ed-canvaswrap' });
     this.canvas = el('canvas', { id: 'ed-canvas' }); this.ctx = this.canvas.getContext('2d')!;
     wrap.appendChild(this.canvas);
+    // '+' handles on every edge and corner of the map, plus the Expand menu (3 x 3 compass)
+    this.handles = EXPAND_DIRS.map(d => { const b = el('button', { class: 'ed-plus', 'data-dir': d, title: 'Add a chunk to the ' + EXPAND_NAME[d], text: '+', onclick: () => this.expand(d) }); wrap.appendChild(b); return b; });
+    const grid: (ExpandDir | null)[] = ['nw', 'n', 'ne', 'w', null, 'e', 'sw', 's', 'se'];
+    wrap.appendChild(el('div', { id: 'ed-expand-menu', class: 'ed-expand-menu hidden' }, [
+      el('p', { class: 'hint', text: 'Add one chunk the size of the original map. Everything on every floor keeps its place.' }),
+      el('div', { class: 'ex-grid' }, grid.map(d => d ? el('button', { 'data-dir': d, text: EXPAND_ARROW[d] + ' ' + d.toUpperCase(), onclick: () => this.expand(d) }) : el('button', { text: '✕', title: 'Close', onclick: () => this.root.querySelector('#ed-expand-menu')!.classList.add('hidden') }))),
+      el('label', { class: 'fld' }, ['Show + handles', el('input', { type: 'checkbox', checked: 'checked', onchange: (e: Event) => { this.showHandles = (e.target as HTMLInputElement).checked; this.needsDraw = true; } })])
+    ]));
     this.side = el('div', { class: 'ed-side', id: 'ed-side' });
     this.root.appendChild(bar);
     this.root.appendChild(opts);
@@ -252,6 +264,25 @@ export class EditorUI {
   }
   // ---------- Photoshop-style tools, layers, palette, properties ----------
   /** keep the left-toolbar tool and the active layer in step with tool/layer (tests and Tab set those directly) */
+  expand(d: ExpandDir) {
+    const m = this.model, ch = chunkOf(m.map);
+    m.push(); const r = m.expand(d);
+    if (!r) { m.undoStack.pop(); this.setStatus('The map is as big as it can get (512 cells a side).', true); return; }
+    this.cam.x += r.ox * C; this.cam.y += r.oy * C;
+    m.changed(true); this.paintDirty = true; this.fit();
+    this.setStatus(`Added a ${ch.cols} × ${ch.rows} chunk to the ${EXPAND_NAME[d]} on every floor. The map is now ${r.cols} × ${r.rows}. Undo puts it back.`);
+  }
+  /** keep the '+' handles on the map's edges and corners (clamped on screen) */
+  placeHandles() {
+    const f = this.model.floor(), { W, H } = this.view(), z = this.cam.z;
+    const x0 = (0 - this.cam.x) * z + W / 2, y0 = (0 - this.cam.y) * z + H / 2, x1 = x0 + f.cols * C * z, y1 = y0 + f.rows * C * z, g = 20;
+    const cl = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+    for (const b of this.handles) {
+      const d = b.dataset.dir!; b.classList.toggle('hidden', !this.showHandles);
+      const x = d.includes('w') ? x0 - g : d.includes('e') ? x1 + g : (x0 + x1) / 2, y = d.includes('n') ? y0 - g : d.includes('s') ? y1 + g : (y0 + y1) / 2;
+      b.style.left = cl(x, 18, W - 18) + 'px'; b.style.top = cl(y, 18, H - 18) + 'px';
+    }
+  }
   syncPs() {
     const t = this.tool;
     this.ps = t === 'pan' ? 'pan' : t === 'select' ? 'select' : t === 'place' ? 'stamp' : this.paintKind;
@@ -684,6 +715,7 @@ export class EditorUI {
     x.putImageData(im, 0, 0); this.overlayDirty = false;
   }
   draw() {
+    this.placeHandles();
     const c = this.ctx, m = this.model, f = m.floor(), { W, H, dpr } = this.view(), z = this.cam.z;
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = '#15191a'; c.fillRect(0, 0, W, H);
     c.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - this.cam.x * z), dpr * (H / 2 - this.cam.y * z));
