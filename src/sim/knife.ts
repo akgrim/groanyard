@@ -27,3 +27,7 @@ export const HOWIE = {
   lungeRange: 62,
   lunge: 24
 };
+
+/** Artur's rule (Dec 3, 9 PM): the base knife kills a full-health zombie in exactly `round` hits
+ *  (round 1: one hit, round 5: five hits), so damage = health / round, rounded up. */
+export function knifeDamage(maxhp: number, round: number) { return Math.ceil(maxhp / Math.max(1, round)); }

@@ -24,7 +24,7 @@ import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
 import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale } from './nades';
 import { headChance, rollHeadshot } from './headshot';
-import { KNIFE, HOWIE } from './knife';
+import { KNIFE, HOWIE, knifeDamage } from './knife';
 import { bo1RoundCount, bo1SpawnDelay, bo1SpawnHealth, bo1BoardEarnMax, bo1BoardPays, bo1PenaltyLoss, PENALTY_DOWNED, PENALTY_NO_REVIVE, PENALTY_DIED, BLEEDOUT_SECONDS, RESPAWN_MIN_POINTS, RESPAWN_MIN_FROM_ROUND } from './bo1';
 import { buildZones, ZoneMap, activeZones } from './zones';
 
@@ -544,7 +544,7 @@ export class Sim {
       this.collide(p, p.r, p.f, this.pSolid);
       p.ang = Math.atan2(ny, nx);
     }
-    this.damageZombie(best, dmg, p.id, nx / L, ny / L, 'knife');
+    this.damageZombie(best, howie ? Math.max(dmg, knifeDamage(best.maxhp, w.round)) : knifeDamage(best.maxhp, w.round), p.id, nx / L, ny / L, 'knife');
     this.ev({ type: 'knife', x: best.x, y: best.y, f: p.f, p: p.id, s: howie ? 'howie' : 'knife' });
     return true;
   }
