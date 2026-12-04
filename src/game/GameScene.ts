@@ -1,5 +1,6 @@
 /* The Phaser scene: draws the simulation and feeds it input. It never changes game rules itself.
    Fixed-tick loop: the sim steps at 30 Hz; drawing interpolates between ticks for smooth motion. */
+import { hideLoading } from './loading';
 import { restoreSim } from '../sim/saveState';
 import { pickCrew, CREW_COLORS, CREW_CSS } from './portrait';
 import Phaser from 'phaser';
@@ -163,6 +164,7 @@ export class GameScene extends Phaser.Scene {
     document.getElementById('h-autoshoot')!.classList.toggle('on', this.input2.autoShoot);
     const p = this.sim.world.players[this.me]; this.camX = p.x; this.camY = p.y;
     this.scale.on('resize', this.onResize, this); this.onResize();
+    if (!this.menu) hideLoading(); // the game is built: drop the loading screen after its first painted frames
     this.events.once('shutdown', () => { this.scale.off('resize', this.onResize, this); this.input2.destroy(); this.hud.hide(); AU.setPowerHum(false); AU.setAmbience(null, 0); document.getElementById('touch')!.classList.remove('menu-mode'); document.getElementById('t-use')?.classList.remove('menu-off'); });
     (window as any).__gy = { perf: () => this.perfStats(), scene: this, me: () => this.me, sim: () => this.sim, hash: () => hashWorld(this.sim.world) };
   }

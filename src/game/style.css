@@ -443,3 +443,15 @@ button:hover, .filebtn:hover { background: #2e3f37; }
   .tv-menu .tvbtn small { display: none; }
   .tv-panel .who { margin: 2px 0; font-size: 11px; }
 }
+/* loading screen (new game / map) */
+#loading { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #1c1a14 0%, #070806 75%); color: #e8e0c8; font-family: inherit; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#loading.hidden { display: none; }
+#loading .ld-box { width: min(86vw, 420px); text-align: center; }
+#loading .ld-spin { width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 50%; border: 4px solid #3a3424; border-top-color: #ffd76a; animation: ldspin .8s linear infinite; }
+@keyframes ldspin { to { transform: rotate(360deg); } }
+#loading .ld-title { font-size: 26px; letter-spacing: 6px; font-weight: 800; color: #ffd76a; text-shadow: 0 2px 0 #000; }
+#loading .ld-map { margin-top: 6px; font-size: 15px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#loading .ld-bar { margin: 16px auto 0; height: 6px; border-radius: 3px; background: #2a261c; overflow: hidden; }
+#loading .ld-bar i { display: block; height: 100%; width: 10%; background: linear-gradient(90deg, #b88a2a, #ffd76a); transition: width .25s ease; }
+#loading .ld-tip { margin-top: 18px; font-size: 13px; opacity: .7; line-height: 1.4; }
+@media (max-height: 420px) { #loading .ld-spin { width: 34px; height: 34px; margin-bottom: 8px; } #loading .ld-title { font-size: 20px; } #loading .ld-tip { margin-top: 10px; } }

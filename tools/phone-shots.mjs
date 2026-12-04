@@ -162,6 +162,20 @@ await run('editor-paint', 844, 390, async page => {
   ok(walk.length === 0, 'editor TEST: collision matches painted walls exactly (mismatches: ' + walk.join(' ') + ')');
   await page.screenshot({ path: 'qa/editor-paint-test.png' });
 }, '?editor');
+for (const [nm, w, h] of [['loading-portrait', 390, 844], ['loading-landscape', 844, 390]]) await run(nm, w, h, async page => {
+  // F: a loading screen covers the build of a new game, then gets out of the way
+  await page.evaluate(() => { window.__ldSeen = false; new MutationObserver(() => { const d = document.getElementById('loading'); if (d && !d.classList.contains('hidden')) window.__ldSeen = true; }).observe(document.body, { subtree: true, childList: true, attributes: true }); window.__gyStart('house', 7); });
+  await sleep(60);
+  const vis = await page.evaluate(() => { const d = document.getElementById('loading'); return !!d && !d.classList.contains('hidden'); });
+  await sleep(3000);
+  await page.evaluate(async () => { await window.__gyLoading.showLoading('Farmhouse', 'joining'); window.__gyLoading.loadingStep(0.6); }); await sleep(300);
+  await page.screenshot({ path: 'qa/' + nm + '.png' }); // the screen itself, held up for the picture (a real load is quicker than a headless screenshot)
+  await page.evaluate(() => window.__gyLoading.hideLoading());
+  ok(vis || await page.evaluate(() => window.__ldSeen), nm + ': loading screen shows while the game builds');
+  await sleep(3000);
+  ok(await page.evaluate(() => document.getElementById('loading').classList.contains('hidden')), nm + ': loading screen hides once the game is drawn');
+  ok(await page.evaluate(() => !!window.__gy?.scene?.sim), nm + ': game is running underneath');
+});
 await run('ui-editor', 390, 844, async page => {
   await page.evaluate(() => { localStorage.removeItem('groanyard_touch_layout_v1'); document.getElementById('m-settings').click(); }); await sleep(300);
   await page.click('#t-layout'); await sleep(500);

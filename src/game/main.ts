@@ -21,6 +21,8 @@ import { applyLayout } from './touchLayout';
 import { putSave, getSave, clearSave, describeSave, SavedGame } from './suspend';
 import { snapshotWorld } from '../sim/saveState';
 import type { World } from '../sim/types';
+import { showLoading, loadingStep, hideLoading } from './loading';
+(window as any).__gyLoading = { showLoading, loadingStep, hideLoading };
 import { APP_VERSION, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY } from './legal';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -196,10 +198,13 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   if (!net && isOnline()) leaveOnline(); // a solo game's background room from before
   AU.initAudio(); AU.setMuted(save.muted);
   $('t-err').classList.add('hidden');
+  await showLoading(map.name || 'Map', resume ? 'resuming your save' : net ? (net.role === 'host' ? 'hosting' : 'joining') : fromEditor ? 'test' : '');
   let level;
   try { level = buildLevel(map); } catch (e) { return fail('That map could not be loaded: ' + (e as Error).message); }
+  loadingStep(0.4);
   const extra = level.floors.map((_, i) => (art.real.has(`floor:${mapId}/${i}`) ? `assets/${manifest.floorArt[`${mapId}/${i}`]}` : null));
   const floors = await makeFloorCanvases(level, extra);
+  loadingStep(0.8);
   lastStart = { map, mapId, fromEditor };
   for (const id of ['p-editor', 'o-editor', 'h-edit']) $(id).classList.toggle('hidden', !fromEditor);
   onlineGame = !!net; gameStartAt = Date.now(); gamePlayers = net ? net.n : 1;
@@ -213,6 +218,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   if (game.scene.isActive('game')) game.scene.stop('game');
   game.scene.start('game', init);
   const sc = game.scene.getScene('game') as GameScene;
+  setTimeout(hideLoading, 15000); // never leave it up if the scene failed
   // every built-in-map game is joinable from Quick Play (Settings can turn it off); saved online games always re-open
   if (!net && !fromEditor && BUILTIN_MAPS.some(m => m.id === mapId) && (save.autoOnline !== false || rehost)) {
     const tok = menuToken;
@@ -236,7 +242,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   };
   sc.onPause = () => show('scr-pause');
 }
-function fail(msg: string) { $('t-err').textContent = msg; $('t-err').classList.remove('hidden'); show('scr-title', 'play'); }
+function fail(msg: string) { hideLoading(); $('t-err').textContent = msg; $('t-err').classList.remove('hidden'); show('scr-title', 'play'); }
 
 // ---------- menu wiring ----------
 initMenu();
