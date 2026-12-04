@@ -76,7 +76,8 @@ describe('editor: round trip', () => {
     const a = EditorModel.fromJSON(FIXTURE), j1 = a.toJSON(), b = EditorModel.fromJSON(j1), j2 = b.toJSON();
     expect(j2).toBe(j1);
     const src = JSON.parse(FIXTURE), out = JSON.parse(j1);
-    for (const k of ['format', 'version', 'name', 'cellPx', 'legend']) expect(out[k]).toEqual(src[k]);
+    for (const k of ['format', 'version', 'name', 'cellPx']) expect(out[k]).toEqual(src[k]);
+    expect(out.legend).toMatchObject(src.legend); // old maps gain new legend keys (AA invis) with defaults
     out.floors.forEach((f: any, i: number) => {
       const s = src.floors[i];
       expect(f.cells).toBe(s.cells); expect(f.objects).toEqual(s.objects); expect(f.windows).toEqual(s.windows); expect(f.stairs).toEqual(s.stairs);
