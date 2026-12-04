@@ -58,3 +58,28 @@ describe('characters and colours', () => {
     expect(b.world.players.map((p: any) => p.crew)).toEqual([2, 0]);
   });
 });
+
+import { zoneFor, cleanRect, DEFAULT_ZONES } from '../src/game/touchLayout';
+import { TouchSticks } from '../src/game/touch';
+describe('touch layout zones', () => {
+  it('default zones are left half / right half', () => {
+    expect(zoneFor(DEFAULT_ZONES, 0.2, 0.5)).toBe('move'); expect(zoneFor(DEFAULT_ZONES, 0.8, 0.1)).toBe('aim');
+  });
+  it('custom zones: outside both starts no stick, overlap goes to the nearer centre', () => {
+    const z = { move: { x: 0, y: 0.5, w: 0.45, h: 0.5 }, aim: { x: 0.4, y: 0.3, w: 0.6, h: 0.7 } };
+    expect(zoneFor(z, 0.2, 0.2)).toBe(null);
+    expect(zoneFor(z, 0.1, 0.9)).toBe('move');
+    expect(zoneFor(z, 0.43, 0.75)).toBe('move');
+    expect(zoneFor(z, 0.9, 0.4)).toBe('aim');
+  });
+  it('TouchSticks honours the zones', () => {
+    const t = new TouchSticks(); t.width = 400; t.height = 800;
+    t.zones = { move: { x: 0, y: 0.5, w: 0.5, h: 0.5 }, aim: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } };
+    t.down(1, 100, 100, 0); expect(t.active()).toBe(0);
+    t.down(2, 100, 700, 0); expect(t.move?.id).toBe(2);
+    t.down(3, 300, 700, 0); expect(t.aim?.id).toBe(3);
+  });
+  it('rects are clamped on screen with a minimum size', () => {
+    expect(cleanRect({ x: 0.95, y: -1, w: 0.02, h: 3 })).toEqual({ x: 0.9, y: 0, w: 0.1, h: 1 });
+  });
+});

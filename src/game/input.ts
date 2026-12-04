@@ -6,6 +6,7 @@ import { shapeStick } from '../sim/move';
 import { Cmd, World, makeCmd, autoShoot as pickAuto, autoRadius, AUTO_R_STILL, LosFn } from '../sim';
 
 import { TouchSticks, STICK_R } from './touch';
+import { currentZones, DEFAULT_ZONES } from './touchLayout';
 
 export class Input {
   layoutBases() { /* floating sticks spawn under the finger; no fixed rings */ }
@@ -121,7 +122,8 @@ export class Input {
     this.usingTouch = true;
     if (!this.enabled) return;
     this.stats.downs++;
-    this.touch.width = innerWidth;
+    this.touch.width = innerWidth; this.touch.height = innerHeight;
+    const z = currentZones(); this.touch.zones = z === DEFAULT_ZONES ? null : z;
     this.touch.down(e.pointerId, e.clientX, e.clientY, e.timeStamp || performance.now());
     try { this.touchLayer.setPointerCapture(e.pointerId); } catch { /* window listeners still see it */ }
   }

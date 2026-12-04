@@ -138,4 +138,40 @@ await run('savequit', 390, 844, async page => {
   ok(after.round === saved.round && after.pts >= saved.pts && after.crew === saved.crew && after.tick >= saved.tick && after.tick < saved.tick + 60, 'resumed where it was saved (round, points, character, clock): ' + JSON.stringify({ saved, after }));
   ok(await page.evaluate(() => document.getElementById('m-continue').classList.contains('hidden') || !window.__gySave.getSave('solo')), 'save is used up after continuing');
 });
+await run('ui-editor', 390, 844, async page => {
+  await page.evaluate(() => { localStorage.removeItem('groanyard_touch_layout_v1'); document.getElementById('m-settings').click(); }); await sleep(300);
+  await page.click('#t-layout'); await sleep(500);
+  ok(await page.evaluate(() => !!document.getElementById('layout-editor')), 'editor opens from Settings');
+  const use0 = await page.evaluate(() => { const r = document.querySelector('.le-btn[data-id="t-use"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; });
+  // drag USE up-left by (-120, -200) with a touch-like pointer drag
+  await page.mouse.move(use0.x, use0.y); await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(use0.x - 12 * i, use0.y - 20 * i); await page.mouse.up();
+  await page.evaluate(() => { const s = document.getElementById('le-size'); s.value = '140'; s.dispatchEvent(new Event('input')); });
+  // shrink the aim zone from its top-left corner: drag the dot down 300 px
+  const h = await page.evaluate(() => { const r = document.querySelector('.le-aim .le-h.tl').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  await page.mouse.move(h.x, h.y); await page.mouse.down(); for (let i = 1; i <= 10; i++) await page.mouse.move(h.x, h.y + 30 * i); await page.mouse.up();
+  await sleep(200); await page.screenshot({ path: 'qa/ui-editor.png' });
+  const lay = await page.evaluate(() => JSON.parse(JSON.stringify(window.__gyLayout.lay)));
+  ok(Math.abs(lay.buttons['t-use'].s - 1.4) < 0.01, 'resize slider sets size 140%');
+  ok(lay.aim.y > 0.3, 'aim zone top moved down (y ' + lay.aim.y.toFixed(2) + ')');
+  await page.click('#le-save'); await sleep(300);
+  const st = await page.evaluate(() => JSON.parse(localStorage.getItem('groanyard_touch_layout_v1')));
+  ok(!!st.portrait && !st.landscape, 'saved for this device, portrait only');
+  await startGame(page);
+  const b = await page.evaluate(() => { const r = document.getElementById('t-use').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; });
+  ok(Math.abs(b.x - (use0.x - 120)) < 6 && Math.abs(b.y - (use0.y - 200)) < 6, 'game uses the moved USE button (' + b.x.toFixed(0) + ',' + b.y.toFixed(0) + ')');
+  ok(b.w > use0.w * 1.3, 'game uses the bigger USE button (' + b.w.toFixed(0) + ' px)');
+  await page.screenshot({ path: 'qa/ui-editor-ingame.png' });
+  // a touch at the top right (now outside the aim zone) must not start an aim stick
+  const cdp = await page.context().newCDPSession(page);
+  const tp = async (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+  await tp('touchStart', 330, 200); await sleep(80);
+  const aim1 = await page.evaluate(() => !!window.__gy.scene.input2.touch.aim); await tp('touchEnd'); await sleep(80);
+  await tp('touchStart', 330, 700); await sleep(80);
+  const aim2 = await page.evaluate(() => !!window.__gy.scene.input2.touch.aim); await tp('touchEnd');
+  ok(!aim1 && aim2, 'aim stick only starts inside the edited zone (outside: ' + aim1 + ', inside: ' + aim2 + ')');
+  // reset
+  await page.evaluate(() => window.__gy.scene.setPaused(true)); await sleep(200);
+  await page.click('#p-layout'); await sleep(300); await page.click('#le-reset'); await sleep(300); await page.click('#le-cancel'); await sleep(300);
+  ok(await page.evaluate(() => !JSON.parse(localStorage.getItem('groanyard_touch_layout_v1') || '{}').portrait && !document.getElementById('touch-actions').classList.contains('custom')), 'Reset goes back to the stock layout');
+});
 await browser.close(); console.log(fails.length ? 'PHONE SHOTS: FAIL' : 'PHONE SHOTS: ALL PASS'); process.exit(fails.length ? 1 : 0);

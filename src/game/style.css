@@ -406,3 +406,27 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 #h-bar .hb-who #h-portrait { box-shadow: 0 0 0 2px var(--crew, #556); border-radius: 4px; }
 
 #m-continue small { display: block; font-size: 11px; letter-spacing: 0; text-transform: none; opacity: 0.75; margin-top: 2px; }
+
+/* ---------- custom touch layout (Settings > Edit touch controls) ---------- */
+#touch-actions.custom { position: absolute; inset: 0; left: 0; bottom: 0; transform: none !important; display: block; }
+#touch-actions.custom .t-tri, #touch-actions.custom .t-arc { display: contents; }
+#touch-actions.custom .tbtn { position: absolute !important; margin: 0 !important; right: auto !important; bottom: auto !important; }
+#layout-editor { position: fixed; inset: 0; z-index: 99980; background: rgba(6, 9, 8, 0.82); touch-action: none; user-select: none; -webkit-user-select: none; font-family: system-ui, sans-serif; }
+#layout-editor .le-zone { position: absolute; box-sizing: border-box; border: 2px dashed; display: flex; align-items: flex-start; justify-content: center; padding-top: 30%; cursor: move; }
+#layout-editor .le-zone span { font: 700 12px system-ui, sans-serif; letter-spacing: .1em; opacity: .9; pointer-events: none; }
+#layout-editor .le-move { border-color: #4aa8ff; background: rgba(74, 168, 255, 0.13); color: #9cd0ff; }
+#layout-editor .le-aim { border-color: #ff6a4a; background: rgba(255, 106, 74, 0.12); color: #ffb3a0; }
+#layout-editor .le-h { position: absolute; width: 26px; height: 26px; border-radius: 50%; background: currentColor; border: 3px solid #0a0d0b; box-sizing: border-box; cursor: nwse-resize; }
+#layout-editor .le-h.tl { left: -13px; top: -13px; } #layout-editor .le-h.br { right: -13px; bottom: -13px; }
+#layout-editor .le-btn { position: absolute; transform: translate(-50%, -50%); box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 17px;
+  border: 2px solid #c9a44a; background: rgba(40, 30, 14, 0.85); color: #f2e2a4; font-weight: 800; letter-spacing: .05em; cursor: grab; z-index: 2; }
+#layout-editor .le-btn.round { border-radius: 50%; }
+#layout-editor .le-btn.sel { border-color: #9be26a; box-shadow: 0 0 0 3px rgba(155, 226, 106, 0.5); }
+#layout-editor .le-bar { position: absolute; left: 50%; top: max(8px, env(safe-area-inset-top)); transform: translateX(-50%); width: min(94vw, 560px); z-index: 3;
+  background: rgba(12, 16, 13, 0.95); border: 1px solid rgba(140, 255, 170, 0.4); border-radius: 12px; padding: 8px 10px; color: #dfe; font-size: 12px; text-align: center; }
+#layout-editor .le-title { font-weight: 800; font-size: 14px; color: #c8f5c8; } #layout-editor .le-title small { font-weight: 400; opacity: .7; font-size: 11px; }
+#layout-editor .le-hint { opacity: .75; margin: 3px 0 5px; font-size: 11px; }
+#layout-editor .le-size { display: flex; gap: 8px; align-items: center; justify-content: center; } #layout-editor .le-size input { width: 46%; } #layout-editor .le-size b { min-width: 90px; text-align: left; }
+#layout-editor .le-btns { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
+#layout-editor .le-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid #5a7; background: #142018; color: #dfe; font-weight: 700; }
+@media (orientation: landscape) and (max-height: 500px) { #layout-editor .le-hint { display: none; } #layout-editor .le-bar { padding: 5px 8px; } }

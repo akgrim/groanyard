@@ -17,10 +17,14 @@ export const DEAD_AIM = 10;
 export type Slot = 'move' | 'aim';
 export interface Stick { id: number; ox: number; oy: number; x: number; y: number; t0: number }
 
+import { zoneFor, Rect } from './touchLayout';
+
 export class TouchSticks {
   move: Stick | null = null;
   aim: Stick | null = null;
-  width = 1;
+  width = 1; height = 1;
+  /** custom joystick detection zones (viewport fractions); null = left half / right half */
+  zones: { move: Rect; aim: Rect } | null = null;
   knife: number | null = null;      // latched knife angle until consumed
   private quickTapAt = -1e9;
   private swipe: null | { id: number; ox: number; oy: number; t: number } = null;
@@ -33,7 +37,8 @@ export class TouchSticks {
 
   down(id: number, x: number, y: number, t: number) {
     this.release(id); // a repeated id means we missed its end; start clean
-    const slot: Slot = x < this.width / 2 ? 'move' : 'aim';
+    const slot: Slot | null = this.zones ? zoneFor(this.zones, x / this.width, y / Math.max(1, this.height)) : x < this.width / 2 ? 'move' : 'aim';
+    if (!slot) return;
     this[slot] = { id, ox: x, oy: y, x, y, t0: t };
     if (slot === 'aim') {
       if (t - this.quickTapAt < SWIPE_WINDOW_MS && this.canKnife()) this.swipe = { id, ox: x, oy: y, t };
