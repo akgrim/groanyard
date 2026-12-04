@@ -197,11 +197,27 @@ export function renderPropArt(kind: string, face: Face, w: number, h: number, se
     for (let k = 1; k <= 3; k++) o.drawImage(sc, sh * res * k / 3 * 0.7, sh * res * k / 3);
     o.restore();
   }
+  // AQ polish: tight contact shadow (grounds it) + a thin dark rim so props read against any floor
+  {
+    const sil = document.createElement('canvas'); sil.width = cw; sil.height = ch; const s3 = sil.getContext('2d')!;
+    s3.drawImage(body, 0, 0); s3.globalCompositeOperation = 'source-in'; s3.fillStyle = '#0c0805'; s3.fillRect(0, 0, cw, ch);
+    if (ht > 0) { o.save(); o.globalAlpha = 0.5; o.filter = `blur(${res}px)`; o.drawImage(sil, res * 0.8, res * 1.4); o.restore(); }
+    o.save(); o.globalAlpha = FLAT.has(kind) ? 0.25 : 0.55; const k = res * 0.7;
+    for (const [dx, dy] of [[k, 0], [-k, 0], [0, k], [0, -k]]) o.drawImage(sil, dx, dy);
+    o.restore();
+  }
   o.drawImage(body, 0, 0);
+  // AQ polish: fine seeded grain (wear) on the surface, so flat fills look less like vector shapes
+  {
+    o.save(); o.globalCompositeOperation = 'source-atop'; let q = (seed * 9301 + 49297) % 233280 || 1;
+    const rnd = () => (q = (q * 9301 + 49297) % 233280) / 233280, n = Math.min(900, Math.round(fw * fh / 14));
+    for (let i = 0; i < n; i++) { const v = rnd(); o.fillStyle = v < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,245,225,0.06)'; o.fillRect(rnd() * cw, rnd() * ch, res, res); }
+    o.restore();
+  }
   if (!FLAT.has(kind)) {
     o.save(); o.globalCompositeOperation = 'source-atop';
     const gr = o.createLinearGradient(pad * res, pad * res, (pad + fw) * res, (pad + fh) * res);
-    gr.addColorStop(0, 'rgba(255,240,210,0.16)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.18)');
+    gr.addColorStop(0, 'rgba(255,240,210,0.2)'); gr.addColorStop(0.45, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.24)');
     o.fillStyle = gr; o.fillRect(0, 0, cw, ch); o.restore();
   }
   return { canvas: out, ox: pad, oy: pad, fw, fh };
