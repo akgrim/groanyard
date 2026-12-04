@@ -835,7 +835,7 @@ export class GameScene extends Phaser.Scene {
       sp.setVisible(pl.f === pf && !pl.out).setPosition(q.x, q.y).setRotation(pl.ang).setScale(spriteScale('player'));
       const tag = this.nameTags[i], crew = (pl.crew ?? i) % 4;
       if (tag) tag.setVisible(pl.id !== this.me && pl.f === pf && !pl.out).setPosition(q.x, q.y - 20).setText((isTalking(pl.name) ? '🔊 ' : '') + (pl.downed ? `${pl.name} · DOWN` : pl.name)).setColor(pl.downed ? '#ff8080' : CREW_CSS[crew]);
-      if (!this.menu && pl.f === pf && !pl.out) { g.lineStyle(2.5, CREW_COLORS[crew], pl.downed ? 0.5 : 0.85).strokeEllipse(q.x, q.y + 3, 30, 22); }
+      if (!this.menu && this.net && pl.f === pf && !pl.out) { g.lineStyle(2.5, CREW_COLORS[crew], pl.downed ? 0.5 : 0.85).strokeEllipse(q.x, q.y + 3, 30, 22); }
       sp.setAlpha(pl.downed ? 0.45 : pl.inv > 0 && Math.floor(w.time * 10) % 2 === 0 ? 0.5 : 1);
       this.animate(sp, 'player', pl.downed ? 'down' : pl.firedT > 0 ? 'shoot' : pl.reloadT > 0 ? 'reload' : pl.moving ? 'walk' : 'idle', null);
       const held = this.heldGuns[i], ws = pl.weapons[pl.cur], id = ws && ws.id;
