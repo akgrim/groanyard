@@ -28,6 +28,7 @@ import type { Seat } from '../net/session';
 import { remotePos } from '../net/session';
 import { EMPTY_CMD } from '../sim/types';
 import { lobbyNet } from './online';
+import { CHIMP } from '../sim/nades';
 import { CRATE_W, CRATE_H } from '../sim/level';
 import { lobbySpot, MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
@@ -723,7 +724,7 @@ export class GameScene extends Phaser.Scene {
       const glow = nearId === s.id;
       if (st.power && !w.power) s.obj.setAlpha(0.55); else s.obj.setAlpha(glow ? 1 : 0.95);
       if (glow) s.obj.setTint(0xffe9a0); else s.obj.clearTint();
-      if (s.kind === 'crate' && w.crate.state !== 'idle') s.label.setText(w.crate.state === 'spin' ? '? ? ?' : (w.crate.weapon === 'teddy' ? 'The box is moving!' : (this.sim.level.guns[w.crate.weapon] || WEAPONS[w.crate.weapon] || { name: '?' }).name + ' - take it!'));
+      if (s.kind === 'crate' && w.crate.state !== 'idle') s.label.setText(w.crate.state === 'spin' ? '? ? ?' : (w.crate.weapon === 'teddy' ? 'The box is moving!' : (w.crate.weapon === CHIMP.id ? { name: CHIMP.name + ' x' + CHIMP.per } : this.sim.level.guns[w.crate.weapon] || WEAPONS[w.crate.weapon] || { name: '?' }).name + ' - take it!'));
       else if (s.kind === 'crate') s.label.setText(this.stationLabel(s.id));
     }
     // boards and window state
@@ -907,7 +908,17 @@ export class GameScene extends Phaser.Scene {
       }
       this.bulletOrigin = keep;
     }
-    for (const n of w.nades) if (n.f === pf) {
+    for (const n of w.nades) if (n.f === pf && n.kind === 'chimp') {
+      // AO: Clangin' Chimp (original art, drawn in code): a little brown monkey, gold cymbals clapping while it lures
+      const clap = n.lure ? Math.abs(Math.sin(w.time * 14)) : 0.6, sx = 4 + clap * 5;
+      fx.fillStyle(0x6b4423, 1).fillCircle(n.x, n.y + 2, 6).fillCircle(n.x, n.y - 6, 4.5);
+      fx.fillStyle(0xe8c49a, 1).fillCircle(n.x, n.y - 5, 2.6);
+      fx.fillStyle(0xffd84a, 1).fillEllipse(n.x - sx, n.y - 1, 3, 8).fillEllipse(n.x + sx, n.y - 1, 3, 8);
+      fx.fillStyle(0xc0392b, 1).fillRect(n.x - 3, n.y - 11, 6, 2.5);
+      if (n.lure) fx.lineStyle(1.5, 0xffe27a, 0.5 * clap).strokeCircle(n.x, n.y, 12 + clap * 10);
+      continue;
+    }
+    for (const n of w.nades) if (n.f === pf && n.kind !== 'chimp') {
       const col = 0xff6a3d;
       fx.fillStyle(col, 1).fillCircle(n.x, n.y, 5);
       fx.lineStyle(1, 0x222222, 0.8).strokeCircle(n.x, n.y, 5);

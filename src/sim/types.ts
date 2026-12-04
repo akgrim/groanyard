@@ -28,7 +28,7 @@ export interface Player {
   downed: boolean; downT: number; selfRevive: boolean; bleedT: number; reviveBy: number; reviveT: number; out: boolean;
   weapons: WeaponSlot[]; cur: number; reloadT: number; fireCd: number; prevFire: number; burstLeft: number; perks: Record<string, number>;
   points: number; score: number; kills: number; prevUse: number; repT: number; repairPts: number; moving: boolean; firedT: number;
-  nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind?: 'sticky';
+  nades: number; nadeArmed: boolean; cookT: number; prevAiming: number; nadeKind?: 'sticky' | 'chimp'; /** AO: Clangin' Chimps held */ chimps?: number;
   claymores: number; clayOwned: boolean;
   howie: boolean;
   /** character variant 0-3 (look + colour); unique within an online game */
@@ -53,7 +53,7 @@ export interface Zombie {
 export interface Nade {
   id: number; owner: number; x: number; y: number; z: number; f: number;
   vx: number; vy: number; vz: number; fuse: number; rest: boolean;
-  kind: 'sticky'; stuck: number;
+  kind: 'sticky' | 'chimp'; stuck: number; /** AO: a landed chimp clanging (zombies go to it) */ lure?: boolean;
 }
 export interface Mine {
   id: number; owner: number; x: number; y: number; f: number; ang: number; t: number; beep: boolean;

@@ -22,7 +22,7 @@ import { TRAP_COST, TRAP_PLAYER_DPS, TRAP_SHOCK_T, TRAP_SHOCK_SLOW, inTrap, fres
 import { PAP_ROOM_SECONDS, TELE_COOLDOWN, TELE_DELAY, TELE_COST, TELE_NUKE_RANGE, EEROOM_CHANCE, EEROOM_SECONDS, EEROOM_DROP_CHANCE, TELE_LINK_HOLD, TELE_RADIUS, freshTele, nearSpot, teleCooldown } from './tele';
 import { rollSpeedTier, lastZombieSprintRound } from './speed';
 import { explosiveCrawlerRef, CRAWL_RADIUS } from './gib';
-import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale } from './nades';
+import { NADE, STICKY, CLAY, awardGrenades, nadeExtraDamage, splashScale , CHIMP } from './nades';
 import { headChance, rollHeadshot } from './headshot';
 import { KNIFE, HOWIE, knifeDamage } from './knife';
 import { bo1RoundCount, bo1SpawnDelay, bo1SpawnHealth, bo1BoardEarnMax, bo1BoardPays, bo1PenaltyLoss, PENALTY_DOWNED, PENALTY_NO_REVIVE, PENALTY_DIED, BLEEDOUT_SECONDS, RESPAWN_MIN_POINTS, RESPAWN_MIN_FROM_ROUND } from './bo1';
@@ -178,7 +178,9 @@ export class Sim {
   private navFloor(fi: number, which: number) {
     const w = this.world, lv = this.level, F = lv.floors[fi];
     const alive = w.players.filter(p => !p.out && !p.downed);
-    const targets = alive.length ? alive : w.players.filter(p => !p.out);
+    // AO: a clanging chimp pulls every zombie to it (BO1 monkey); otherwise the players
+    const lures = w.nades.filter(n => n.lure).map(n => ({ x: n.x, y: n.y, f: n.f, ang: 0 } as unknown as Player));
+    const targets = lures.length ? lures : alive.length ? alive : w.players.filter(p => !p.out);
     const nWalk = (F: Floor) => (i: number) => !!F.navWalk[i] || (F.navDoorOf && F.navDoorOf[i] >= 0 && !!w.doorsOpen[F.navDoorOf[i]]);
     const G = navGrid(F), nf = this.nav[fi], walk = nWalk(F);
     // near-wall costs only change when a door opens
@@ -805,7 +807,7 @@ export class Sim {
       }
       else if (c.state === 'spin') { pr.text = BOX_NAME + ' is spinning...'; pr.can = false; }
       else if (c.owner !== p.id) { pr.text = 'Not your ' + BOX_NAME + ' pick'; pr.can = false; }
-      else pr.text = c.weapon === 'teddy' ? 'The teddy bear ran off with the box!' : 'Take the ' + (this.guns()[c.weapon]?.name || c.weapon);
+      else pr.text = c.weapon === 'teddy' ? 'The teddy bear ran off with the box!' : 'Take the ' + (c.weapon === CHIMP.id ? CHIMP.name + 's' : this.guns()[c.weapon]?.name || c.weapon);
     } else if (s.kind === 'bench') {
       const ws = p.weapons[p.cur];
       if (needPower) { pr.text = 'The ' + PAP_NAME + ' needs the power on'; pr.can = false; }
@@ -856,7 +858,7 @@ export class Sim {
     } else if (pr.kind === 'crate') {
       const c = w.crate;
       if (c.state === 'idle') { if (!this.pay(p, pr.cost)) return; if (w.fx.firesale > 0) c.station = pr.ref; c.state = 'spin'; c.t = CRATE_SPIN; c.tick = 0; c.owner = p.id; c.uses++; this.ev({ type: 'crate', s: 'spin' }); }
-      else if (c.state === 'ready' && c.owner === p.id) { this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
+      else if (c.state === 'ready' && c.owner === p.id) { if (c.weapon === CHIMP.id) p.chimps = CHIMP.per; else this.giveWeapon(p, c.weapon); c.state = 'idle'; c.owner = -1; this.ev({ type: 'crate', s: 'take' }); }
     } else if (pr.kind === 'bench') {
       const ws = p.weapons[p.cur]; if (!this.pay(p, pr.cost)) return;
       ws.upT = UPGRADE_SECONDS; p.reloadT = 0; { const bs = lv.stations[pr.ref]; this.ev({ type: 'bench', s: ws.id, p: p.id, x: bs?.x, y: bs?.y, f: bs?.f }); }
@@ -984,6 +986,7 @@ export class Sim {
       .filter(id => guns[id] && !walls.has(id) && id !== START_WEAPON && id !== WAFFE_ID);
     const held = new Set(owner ? owner.weapons.map(x => x.id) : []);
     const any = new Set<string>(); for (const p of this.world.players) for (const ws of p.weapons) any.add(ws.id);
+    if (!(owner && (owner.chimps || 0) > 0)) pool.push(CHIMP.id); // AO: the chimp is in the box pool
     return boxEntries({ round: this.world.round, held, heldByAnyone: any, waffe: !!this.world.waffe && !!guns[WAFFE_ID], pool });
   }
   crateRoll(): string {
@@ -1047,7 +1050,10 @@ export class Sim {
       let dx = 0, dy = 0;
       const sameFloor = p && p.f === z.f;
       const pd = p ? Math.hypot(p.x - z.x, p.y - z.y) : 1e9;
-      if (sameFloor && p && pd < C * 1.6) { dx = p.x - z.x; dy = p.y - z.y; }
+      const lure = w.nades.find(n => n.lure && n.f === z.f);
+      if (lure && Math.hypot(lure.x - z.x, lure.y - z.y) < C * 1.6) { dx = lure.x - z.x; dy = lure.y - z.y; }
+      else if (lure) { const ni = ci >= 0 ? bestStep(G, nf.direct, ci, walk) : -1; if (ni >= 0) { dx = (ni % G.cols + 0.5) * G.cell - z.x; dy = (Math.floor(ni / G.cols) + 0.5) * G.cell - z.y; } else { dx = lure.x - z.x; dy = lure.y - z.y; } }
+      else if (sameFloor && p && pd < C * 1.6) { dx = p.x - z.x; dy = p.y - z.y; }
       else if (cellI >= 0 && F.stairOf[cellI] >= 0 && p && p.f !== z.f) {
         // on stairs that lead toward the player's floor: keep walking across them
         const s = lv.stairs[F.stairOf[cellI]], v = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[s.dir]!;
@@ -1074,7 +1080,7 @@ export class Sim {
       dl = Math.hypot(dx, dy);
       const reach = p ? z.r + p.r + 4 : 0;
       let speed = z.speed;
-      if (sameFloor && p && pd < reach - 2 && !p.downed) speed = 0;
+      if (!lure && sameFloor && p && pd < reach - 2 && !p.downed) speed = 0;
       // smooth turning
       const tvx = dl > 1e-6 ? dx / dl * speed : 0, tvy = dl > 1e-6 ? dy / dl * speed : 0;
       z.vx += (tvx - z.vx) * 0.35; z.vy += (tvy - z.vy) * 0.35;
@@ -1534,8 +1540,8 @@ export class Sim {
    *  2 s fuse only starts when it sticks, so holding aim never burns it. NADE again while ready and not aiming cancels. */
   updatePlayerNade(p: Player, cmd: Cmd) {
     if (cmd.clay && p.clayOwned && p.claymores > 0) this.placeClaymore(p);
-    if (cmd.nade && !p.nadeArmed && p.nades > 0) {
-      p.nadeArmed = true; p.nadeKind = 'sticky'; p.cookT = 0; (p as any).armTick = this.world.tick;
+    if (cmd.nade && !p.nadeArmed && (p.nades > 0 || (p.chimps || 0) > 0)) {
+      p.nadeArmed = true; p.nadeKind = (p.chimps || 0) > 0 ? 'chimp' : 'sticky'; p.cookT = 0; (p as any).armTick = this.world.tick;
       this.ev({ type: 'nade', s: 'pin', x: p.x, y: p.y, f: p.f, p: p.id });
     } else if (cmd.nade && p.nadeArmed && p.cookT <= 0 && !cmd.aiming && this.world.tick - ((p as any).armTick ?? -99) <= QUICK_NADE_TICKS) {
       // AL: a fast double-tap = quick throw where you're facing (default power); a single / slow tap stays the aimed throw
@@ -1555,8 +1561,8 @@ export class Sim {
     p.prevAiming = cmd.aiming;
   }
   throwNade(p: Player, cmd: Cmd) {
-    const w = this.world;
-    p.nades = Math.max(0, p.nades - 1);
+    const w = this.world, chimp = p.nadeKind === 'chimp' && (p.chimps || 0) > 0;
+    if (chimp) p.chimps = (p.chimps || 0) - 1; else p.nades = Math.max(0, p.nades - 1);
     p.nadeArmed = false; p.cookT = 0;
     const power = (cmd.power || 70) / 100;
     const ang = p.ang;
@@ -1564,8 +1570,9 @@ export class Sim {
     const n: Nade = {
       id: w.nextId++, owner: p.id, x: p.x + Math.cos(ang) * 16, y: p.y + Math.sin(ang) * 16, z: 18, f: p.f,
       vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, vz: NADE.tossVz * (0.7 + 0.4 * power), fuse: NADE_FLIGHT_FUSE, rest: false,
-      kind: 'sticky', stuck: -1
+      kind: chimp ? 'chimp' : 'sticky', stuck: -1
     };
+    if (chimp) n.fuse = 99; // armed when it lands
     w.nades.push(n);
     this.ev({ type: 'nade', s: 'throw', x: n.x, y: n.y, f: n.f, p: p.id, a: STICKY.fuse });
   }
@@ -1624,13 +1631,16 @@ export class Sim {
         }
         if (n.stuck < 0) { const nfl = this.stairCross(n.x, n.y, n.f); if (nfl !== n.f) n.f = nfl; }
       }
+      if (n.kind === 'chimp' && n.rest && !n.lure) { n.lure = true; n.fuse = CHIMP.fuse; w.navDirty = true; this.ev({ type: 'nade', s: 'chimp', x: n.x, y: n.y, f: n.f, p: n.owner }); }
       if (n.fuse <= 0) {
+        if (n.lure) w.navDirty = true;
         this.detonateNade(n.x, n.y, n.f, n.owner, n.kind);
         w.nades.splice(i, 1);
       }
     }
   }
-  detonateNade(x: number, y: number, f: number, owner: number, kind: 'frag' | 'sticky' = 'frag') {
+  detonateNade(x: number, y: number, f: number, owner: number, kind: 'frag' | 'sticky' | 'chimp' = 'frag') {
+    if (kind === 'chimp') { this.ev({ type: 'nade', s: 'explode', x, y, f, p: owner, a: 2 } as any); this.explodeAt(f, x, y, CHIMP.splash, CHIMP.damage, owner, true, true); return; }
     const extra = nadeExtraDamage(this.world.round, n => randInt(this.world, n));
     const splash = kind === 'sticky' ? STICKY.splash : NADE.splash;
     const dmg = (kind === 'sticky' ? STICKY.damage : NADE.damage) + extra;

@@ -47,7 +47,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
     f['B' + b.id] = [o[0], o[1], b.f, Math.round(b.vx), Math.round(b.vy), b.up ? 1 : 0, o[2]];
   }
   for (const id of cache.bul.keys()) if (!live.has(id)) cache.bul.delete(id);
-  for (const n of w.nades) f['N' + n.id] = [q1(n.x), q1(n.y), q1(n.z), n.f, q1(n.fuse), n.owner];
+  for (const n of w.nades) f['N' + n.id] = [q1(n.x), q1(n.y), q1(n.z), n.f, q1(n.fuse), n.owner, n.kind === 'chimp' ? (n.lure ? 2 : 1) : 0];
   for (const m of w.mines) f['M' + m.id] = [q1(m.x), q1(m.y), m.f, q2(m.ang), m.owner];
   for (const d of w.drops) f['D' + d.id] = [d.type, q1(d.x), q1(d.y), d.f, q1(d.t)];
   return f;
@@ -133,7 +133,7 @@ export function writeWorld(w: World, f: Flat, mkPlayer?: (id: number) => Player)
   for (const k in f) {
     const a = f[k], id = +k.slice(1);
     if (k[0] === 'B') { const age = Math.max(0, w.tick - a[6]) / 30; w.bullets.push({ id, owner: -1, x: a[0] + a[3] * age, y: a[1] + a[4] * age, f: a[2], vx: a[3], vy: a[4], up: !!a[5], dmg: 0, pierce: 0, splash: 0, life: 1, hits: [] } as Bullet); }
-    else if (k[0] === 'N') w.nades.push({ id, x: a[0], y: a[1], z: a[2], f: a[3], fuse: a[4], kind: 'sticky', owner: a[5], vx: 0, vy: 0, vz: 0, rest: true, stuck: -1 } as Nade);
+    else if (k[0] === 'N') w.nades.push({ id, x: a[0], y: a[1], z: a[2], f: a[3], fuse: a[4], kind: a[6] ? 'chimp' : 'sticky', lure: a[6] === 2, owner: a[5], vx: 0, vy: 0, vz: 0, rest: true, stuck: -1 } as Nade);
     else if (k[0] === 'M') w.mines.push({ id, x: a[0], y: a[1], f: a[2], ang: a[3], owner: a[4], t: 0, beep: false } as Mine);
     else if (k[0] === 'D') w.drops.push({ id, type: a[0], x: a[1], y: a[2], f: a[3], t: a[4] } as Drop);
   }

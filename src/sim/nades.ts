@@ -67,3 +67,8 @@ export const CLAY = {
   damage: 500,
   splash: 110
 };
+
+/** AO (Artur, Dec 4): "Clangin' Chimp", our parody of BO1's tactical monkey bomb. From the box you get 3. Thrown with
+ *  NADE (it takes priority over grenades while you hold any). It lands, clangs its cymbals for `fuse` s while every
+ *  zombie on its floor walks to it instead of the players, then blows up big. */
+export const CHIMP = { id: 'chimp', name: "Clangin' Chimp", per: 3, fuse: 8, splash: 170, damage: 1e7 };
