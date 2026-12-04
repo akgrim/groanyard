@@ -27,7 +27,7 @@ function measure(smooth: boolean, seconds = 40) {
   const toHost: Link = { id: 'h', sendRel: m => { const s = JSON.stringify(m); send(() => host.handle(toClient, JSON.parse(s)), false); }, sendFast: m => { const s = JSON.stringify(m); send(() => host.handle(toClient, JSON.parse(s)), true); }, close: () => {} };
   client = new NetClient(toHost, 'P2'); client.smooth = smooth;
   const level = buildLevel(kenoMap());
-  let mirror: Sim | null = null;
+  let mirror = null as Sim | null;
   client.onStart = s => { mirror = Sim.create(level, s.seed, s.n); };
   const flush = () => { q.sort((a, b) => a.at - b.at); while (q.length && q[0].at <= now) q.shift()!.fn(); };
   client.hello(); for (let i = 0; i < 40; i++) { now += 10; flush(); }
@@ -46,7 +46,7 @@ function measure(smooth: boolean, seconds = 40) {
       const hostCmd = makeCmd(Math.cos(a) * 0.7, Math.sin(a) * 0.7, a, false, false, false, false);
       const cc = makeCmd(Math.cos(-a) * 0.7, Math.sin(-a) * 0.7, -a, false, false, false, false);
       client.sendInput(cc);
-      if (mirror) mirror.predictMove(mirror.world.players[client.me], cc);
+      if (mirror) (mirror as Sim).predictMove((mirror as Sim).world.players[client.me], cc);
       sim.step(host.cmds(hostCmd, 2)); host.afterStep(sim.world);
       const pos = new Map<string, [number, number]>();
       for (const z of sim.world.zombies) pos.set('Z' + z.id, [z.x, z.y]);
