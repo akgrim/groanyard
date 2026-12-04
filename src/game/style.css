@@ -504,3 +504,7 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 .chat-dock #chat-dock-status:empty { display: none; }
 /* AG: keep the dock below the title room and clear of the USE cluster (bottom-right) */
 .chat-dock { height: 21vh; bottom: 34px; right: 150px; }
+
+/* AM: tappable prompt */
+#h-prompt { pointer-events: auto; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+#h-prompt:active { background: rgba(60,50,10,0.8); }

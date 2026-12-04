@@ -118,6 +118,8 @@ export class Input {
     touchLayer.addEventListener('lostpointercapture', e => { if (this.touch.slotOf(e.pointerId)) { this.stats.lost++; this.touch.cancel(e.pointerId); } }, sig);
 
     this.hold('t-use', () => { this.touchUse = true; this.latch.use = true; this.useTap(); }, () => { this.touchUse = false; });
+    // AM: the buy / use prompt itself is a button (tap = USE, hold = hold USE, e.g. boarding a window)
+    this.hold('h-prompt', () => { this.touchUse = true; this.latch.use = true; this.useTap(); }, () => { this.touchUse = false; });
     this.hold('t-reload', () => { this.latch.reload = true; this.dbl(this.dtR); });
     this.hold('t-swap', () => { this.latch.swap = true; });
     this.hold('t-nade', () => { this.latch.nade = true; });
