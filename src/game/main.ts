@@ -8,7 +8,7 @@ import { fetchManifest, queueArt, finishArt, Manifest, art } from './assets';
 import { makeFloorCanvases } from './floorArt';
 import { initMenu, showPanel } from './menu';
 import { initAccountUI, currentName, submitScore } from './accountUI';
-import { initOnline, leave as leaveOnline, gameOver as onlineOver } from './online';
+import { initOnline, leave as leaveOnline, gameOver as onlineOver, autoOnline, isOnline, roomCode } from './online';
 import type { NetInit } from './GameScene';
 import * as AU from './audio';
 import { initShared } from './sharedSounds';
@@ -24,7 +24,7 @@ import type { World } from '../sim/types';
 import { APP_VERSION, CREDIT, COPYRIGHT, DISCLAIMER, CONTENT_NOTE, PRIVACY } from './legal';
 
 const $ = (id: string) => document.getElementById(id)!;
-interface Save { voiceMute?: boolean; bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
+interface Save { voiceMute?: boolean; /** every game is joinable from Quick Play (default on) */ autoOnline?: boolean; bestRound: number; bestScore: number; games: number; muted: boolean; quality: 'high' | 'low'; assist: boolean; autoShoot: boolean; gore: boolean; zoom: 'in' | 'normal' | 'out' }
 const save: Save = { bestRound: 0, bestScore: 0, games: 0, muted: false, quality: 'high', assist: true, autoShoot: true, gore: true, zoom: 'in', ...safeJSON(localStorage.getItem('groanyard_web_save')) };
 if (save.gore == null) save.gore = true;
 if (save.zoom !== 'in' && save.zoom !== 'normal' && save.zoom !== 'out') save.zoom = 'in';
@@ -68,6 +68,9 @@ function syncContinue() {
   const s = getSave('solo');
   b.classList.toggle('hidden', !s);
   if (s) b.innerHTML = `Continue<small>${describeSave(s, mapNameOf(s))}</small>`;
+  const h = document.getElementById('m-continue-host'), hs = getSave('host');
+  if (h) { h.classList.toggle('hidden', !hs); if (hs) h.innerHTML = `Host saved online game<small>${describeSave(hs, mapNameOf(hs))} · ${hs.roster?.length || 1} players</small>`; }
+  const ao = document.getElementById('t-autoonline'); if (ao) ao.textContent = 'Open my games to Quick Play: ' + (save.autoOnline !== false ? 'on' : 'off');
 }
 function saveAndQuit() {
   const sc = game.scene.getScene('game') as GameScene | null;
@@ -76,7 +79,7 @@ function saveAndQuit() {
   const w = snapshotWorld(sc.sim);
   const builtin = BUILTIN_MAPS.some(m => m.id === lastStart!.mapId);
   const ok = putSave({ format: 1, kind: 'solo', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, map: builtin ? undefined : lastStart.map, seed: w.seed, round: w.round, world: w });
-  AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title');
+  dropOnline(); AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title');
   if (!ok) { $('t-err').textContent = 'Could not save on this device (storage full or private mode).'; }
 }
 function continueSolo() {
@@ -86,7 +89,27 @@ function continueSolo() {
   clearSave('solo'); // a save is used up when you continue it
   start(m, s.mapId, s.seed, false, undefined, s.world);
 }
-let hostSaveAndQuit = () => {};
+function hostSaveAndQuit() {
+  const sc = game.scene.getScene('game') as GameScene | null;
+  if (!sc || sc.menu || sc.over || !lastStart || sc.net?.role !== 'host') return;
+  const w = snapshotWorld(sc.sim);
+  const ok = putSave({ format: 1, kind: 'host', app: APP_VERSION, savedAt: Date.now(), mapId: lastStart.mapId, seed: w.seed, round: w.round, world: w,
+    roster: w.players.map(p => ({ name: p.name, crew: p.crew ?? 0 })) });
+  try { sc.net.host?.endAll('The host saved the game. They can host it again later from Continue.'); } catch { /* */ }
+  setTimeout(() => leaveOnline(), 300); onlineGame = false;
+  AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title');
+  if (!ok) { $('t-err').textContent = 'Could not save on this device (storage full or private mode).'; }
+}
+function continueHost() {
+  const s = getSave('host'); if (!s) return;
+  const m = BUILTIN_MAPS.find(x => x.id === s.mapId)?.make();
+  if (!m) { clearSave('host'); syncContinue(); return fail('That saved map is no longer in the game.'); }
+  clearSave('host');
+  // everyone but the host is absent until someone drops in and takes them over (or joins fresh)
+  s.world.players.forEach((p, i) => { if (i > 0) { p.gone = true; p.out = true; p.downed = false; } });
+  start(m, s.mapId, s.seed, false, undefined, s.world, true);
+}
+function dropOnline() { if (isOnline()) leaveOnline(); onlineGame = false; }
 function updateTitle() {
   syncContinue();
   $('t-best').textContent = save.bestRound ? `Best: round ${save.bestRound} · ${save.bestScore.toLocaleString()} pts` : 'Survive as many rounds as you can.';
@@ -168,8 +191,9 @@ function ready() {
   (window as any).__gyStart = (id: string, seed?: number) => { const m = BUILTIN_MAPS.find(x => x.id === id) || BUILTIN_MAPS[0]; return start(m.make(), m.id, seed); };
 }
 
-async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit, resume?: World) {
+async function start(map: GMap, mapId: string, seed?: number, fromEditor = false, net?: NetInit, resume?: World, rehost = false) {
   menuToken++; // a pending title room must not replace this game
+  if (!net && isOnline()) leaveOnline(); // a solo game's background room from before
   AU.initAudio(); AU.setMuted(save.muted);
   $('t-err').classList.add('hidden');
   let level;
@@ -181,6 +205,7 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   onlineGame = !!net; gameStartAt = Date.now(); gamePlayers = net ? net.n : 1;
   $('o-again').classList.toggle('hidden', onlineGame);
   $('p-savequit').classList.toggle('hidden', fromEditor || (!!net && net.role !== 'host'));
+  $('p-savequit').textContent = net?.role === 'host' ? 'Save and Quit (ends the online game)' : 'Save and Quit';
   const pr = $('p-room'); pr.classList.toggle('hidden', !net); pr.textContent = net ? `ROOM ${net.code} · online games keep running while paused` : '';
   const init: GameInit = { net, resume, level, floors, seed: seed ?? ((Math.random() * 0x7fffffff) | 0), mapId, settings: { quality: save.quality, assist: save.assist, autoShoot: save.autoShoot, gore: save.gore !== false, zoom: save.zoom } };
   AU.stopEggSong();
@@ -188,8 +213,13 @@ async function start(map: GMap, mapId: string, seed?: number, fromEditor = false
   if (game.scene.isActive('game')) game.scene.stop('game');
   game.scene.start('game', init);
   const sc = game.scene.getScene('game') as GameScene;
+  // every built-in-map game is joinable from Quick Play (Settings can turn it off); saved online games always re-open
+  if (!net && !fromEditor && BUILTIN_MAPS.some(m => m.id === mapId) && (save.autoOnline !== false || rehost)) {
+    const tok = menuToken;
+    autoOnline({ mapId, seed: init.seed }).then(ok => { if (ok && tok !== menuToken) leaveOnline(); });
+  }
   sc.onGameOver = r => {
-    if (onlineGame) { onlineOver(); setTimeout(() => leaveOnline(), 4000); }
+    if (onlineGame) { onlineOver(); setTimeout(() => leaveOnline(), 4000); } else if (isOnline()) leaveOnline();
     save.games++; const best = r.round > save.bestRound; if (best) save.bestRound = r.round; if (r.score > save.bestScore) save.bestScore = r.score; persist();
     $('o-round').textContent = String(r.round); $('o-rword').textContent = r.round === 1 ? 'round' : 'rounds';
     $('o-score').textContent = r.score.toLocaleString(); $('o-kills').textContent = String(r.kills);
@@ -237,15 +267,17 @@ $('p-layout').onclick = () => openLayoutEditor();
 applyLayout(); addEventListener('resize', () => applyLayout()); addEventListener('orientationchange', () => setTimeout(applyLayout, 200));
 (window as any).__gyOpenLayout = openLayoutEditor;
 $('m-continue').onclick = continueSolo;
-(window as any).__gySave = { saveAndQuit, continueSolo, getSave, clearSave };
-$('p-quit').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('m-continue-host').onclick = continueHost;
+$('t-autoonline').onclick = () => { save.autoOnline = save.autoOnline === false; persist(); updateTitle(); };
+(window as any).__gySave = { saveAndQuit, continueSolo, continueHost, getSave, clearSave, roomCode };
+$('p-quit').onclick = () => { dropOnline(); AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 $('o-again').onclick = () => { if (lastStart) start(lastStart.map, lastStart.mapId, undefined, lastStart.fromEditor); };
-$('o-title').onclick = () => { if (onlineGame) { leaveOnline(); onlineGame = false; } AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
+$('o-title').onclick = () => { dropOnline(); AU.stopEggSong(); game.scene.stop('game'); updateTitle(); show('scr-title'); };
 document.addEventListener('visibilitychange', () => { const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null; if (document.hidden && sc && !sc.menu && !sc.over && !sc.paused) sc.setPaused(true); });
 
 // ---------- error net: log everything, and if the game is wrecked, get back to a working menu ----------
 installErrorNet(() => {
-  try { if (onlineGame) { leaveOnline(); onlineGame = false; } } catch { /* already gone */ }
+  try { dropOnline(); } catch { /* already gone */ }
   try { AU.stopEggSong(); } catch { /* audio is optional */ }
   try { if (game.scene.isActive('game')) game.scene.stop('game'); } catch { /* half-built scene */ }
   updateTitle(); show('scr-title');
@@ -266,10 +298,17 @@ initOnline({
   peerLeft: (seat, name) => {
     const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null;
     if (!sc || !sc.net || sc.net.role !== 'host') return;
-    const pi = sc.net.host!.order().indexOf(seat);
-    const pl = pi >= 0 ? sc.sim.world.players[pi] : null;
-    if (pl) { pl.out = true; pl.downed = false; }
+    const pi = sc.net.host!.seats[seat]?.pi ?? -1;
+    if (pi > 0) sc.sim.setGone(pi); // their player waits, out of the game, for anyone who drops in to take it over
     sc.hud.banner(`${name} left`, 'The game goes on', '#ffd76a');
+  },
+  promote: net => {
+    const sc = game.scene.isActive('game') ? (game.scene.getScene('game') as GameScene) : null;
+    if (!sc || sc.menu || sc.over) return;
+    sc.becomeHost(net);
+    onlineGame = true; gamePlayers = Math.max(gamePlayers, 2);
+    $('o-again').classList.add('hidden');
+    const pr = $('p-room'); pr.classList.remove('hidden'); pr.textContent = `ROOM ${net.code} · online games keep running while paused`;
   }
 });
 

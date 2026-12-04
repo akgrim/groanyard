@@ -24,3 +24,28 @@ Free to run: no server of ours, no paid relay.
 ## Voice (walkie)
 
 Push-to-talk audio rides separate PeerJS **media calls**, not the data connections: each call is its own RTCPeerConnection, so game packets, snapshots and the 30 Hz tick never share a channel with voice. Topology is a star: every client calls the host once (with its gated mic), the host calls every client with its own mic and re-sends each client's stream to the other clients (`relay: true` calls). 4 players = at most 3 calls per client and 3 + 6 on the host. Audio is Opus mono capped at about 20 kbps (SDP `maxaveragebitrate=20000`, `stereo=0`, `useinbandfec=1`, `usedtx=1`, `b=AS:24`, sender `maxBitrate`), so a talking player costs roughly 20 kbps up and the host about 60 kbps while all three clients talk. The mic opens on the first button press only; between presses the WebAudio gate sends silence (DTX makes that nearly free). Talking detection is a level meter on the incoming stream, so the 🔊 icon works the same for every receiver without any game message. `?net=local` signals real RTCPeerConnections over a BroadcastChannel for tests; `&voicewire=bus` hands streams between same-origin windows for browsers that block WebRTC UDP.
+
+## Quick Play, always-online games and drop-in (Dec 3, 2026)
+
+**Approach ($0).** The free public PeerJS broker only introduces browsers; it has no room list (`listAllPeers` is
+switched off on the public server). So Quick Play uses a fixed set of well-known peer ids as the "room list":
+`groanyard-v1-QUICK1` … `QUICK12`.
+
+- Every solo game on a built-in map quietly claims a free QUICK id in the background (Settings: "Open my games to
+  Quick Play", on by default). Nothing changes until someone joins; then the running game turns into the host
+  (`GameScene.becomeHost`) and the world keeps running while paused, like any online game.
+- Quick match opens one broker connection and dials all 12 ids at once. The first that answers and has a free seat
+  wins (lobby or game in progress). If none does within ~8 s, it hosts a new QUICK lobby.
+- Joining mid-game: the host adds a player to the sim (`Sim.addPlayer`) next to a living teammate and sends the joiner
+  a `start` (with `mid: true`); full-state snapshots bring the newcomer's mirror up to date at once.
+  From round 6 on a fresh joiner gets the Commando on top of the pistol, and at least 1500 points (BO1's respawn floor).
+- Players who leave are parked (`gone`): out of the game, not respawned, not counted for zombie numbers or perk prices.
+  The next joiner is offered their loadout and points, or a fresh start.
+- Online Save and Quit (host only): saves the whole world plus who sat where, ends the room for everyone. "Host saved
+  online game" on the title re-hosts it on a QUICK id with everyone except the host parked; the host can play on alone,
+  and joiners choose to take over a parked player (loadout + points) or join fresh.
+
+**Limits.** At most 12 public Quick Play games at a time worldwide (a 13th solo game just stays offline); a search can
+take up to ~8 s; the public broker is a free community service with no uptime promise; there is no TURN relay, so some
+strict networks (school, office, some mobile data) can't connect; private rooms (Host a room + code) are not listed in
+Quick Play but are still joinable by code at any time; online saves live only on the host's device.

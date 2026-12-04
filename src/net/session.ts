@@ -23,7 +23,10 @@ export interface Link {
   sendFast(msg: any): void;
   close(): void;
 }
-export interface Seat { seat: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean }
+export interface Seat { seat: number; /** player index in the sim, -1 until placed */ pi: number; name: string; link: Link | null; queue: { s: number; c: Cmd }[]; last: Cmd; lastSeq: number; acked: number; hist: Map<number, Flat>; sent: number; left: boolean }
+/** A saved player nobody controls right now (online Save and Quit): a joiner can take it over. */
+export interface OfferSlot { k: number; name: string; points: number; weapons: string[]; round: number }
+export interface MidStart { mapId: string; seed: number; n: number; names: string[]; crews: number[] }
 export interface LobbyInfo { code: string; mapId: string; players: { seat: number; name: string }[]; started: boolean }
 
 const ONE_SHOT: (keyof Cmd)[] = ['reload', 'swap', 'nade', 'clay', 'knife'];
@@ -34,11 +37,15 @@ export class NetHost {
   bytesOut = 0; bytesStart = Date.now();
   onLobby: (l: LobbyInfo) => void = () => {};
   onPeerLeft: (seat: number, name: string) => void = () => {};
+  /** Drop-in: someone said hello while the game runs. Without a handler late joiners are turned away. */
+  onJoinMid: ((s: Seat) => void) | null = null;
+  /** Drop-in: the joiner picked a saved slot (k >= 0) or a fresh start (-1). */
+  onPick: (s: Seat, k: number) => void = () => {};
   constructor(public code: string, public hostName: string, public mapId = 'keno') {
     this.seats[0] = this.newSeat(0, hostName, null);
   }
   private newSeat(seat: number, name: string, link: Link | null): Seat {
-    return { seat, name, link, queue: [], last: { ...EMPTY_CMD }, lastSeq: 0, acked: -1, hist: new Map(), sent: 0, left: false };
+    return { seat, pi: seat === 0 ? 0 : -1, name, link, queue: [], last: { ...EMPTY_CMD }, lastSeq: 0, acked: -1, hist: new Map(), sent: 0, left: false };
   }
   lobby(): LobbyInfo { return { code: this.code, mapId: this.mapId, started: this.started, players: this.seats.filter(Boolean).map(s => ({ seat: s!.seat, name: s!.name })) }; }
   private broadcastLobby() { const l = this.lobby(); for (const s of this.seats) s?.link?.sendRel({ t: 'lobby', l }); this.onLobby(l); }
@@ -49,16 +56,20 @@ export class NetHost {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'hello') {
       if (msg.v !== NET_VERSION) { link.sendRel({ t: 'reject', why: 'Different game version. Reload the page.' }); return; }
-      if (this.started) { link.sendRel({ t: 'reject', why: 'That game already started.' }); return; }
-      const free = this.seats.findIndex(s => !s);
-      if (free < 0) { link.sendRel({ t: 'reject', why: 'That room is full (4 players).' }); return; }
+      if (this.started && !this.onJoinMid) { link.sendRel({ t: 'reject', why: 'That game already started.' }); return; }
+      // a seat whose player left mid-game can be reused by a new joiner
+      let free = this.seats.findIndex(s => !s);
+      if (free < 0 && this.started) free = this.seats.findIndex((s, i) => i > 0 && !!s && s.left);
+      const live = this.seats.filter(s => s && !s.left).length;
+      if (free < 0 || live >= MAX_PLAYERS) { link.sendRel({ t: 'reject', why: 'That room is full (4 players).' }); return; }
       const name = cleanName(msg.name) || 'Player ' + (free + 1);
-      this.seats[free] = this.newSeat(free, name, link);
-      link.sendRel({ t: 'welcome', seat: free, code: this.code });
-      this.broadcastLobby();
+      const seat = this.seats[free] = this.newSeat(free, name, link);
+      link.sendRel({ t: 'welcome', seat: free, code: this.code, mid: this.started });
+      if (this.started) this.onJoinMid!(seat); else this.broadcastLobby();
       return;
     }
     const seat = this.seats.find(s => s?.link === link); if (!seat) return;
+    if (msg.t === 'pick') { if (seat.pi < 0) this.onPick(seat, typeof msg.k === 'number' ? msg.k : -1); return; }
     if (msg.t === 'in') {
       if (typeof msg.a === 'number' && msg.a > seat.acked && seat.hist.has(msg.a)) seat.acked = msg.a;
       for (const [s, packed] of msg.c as [number, number[]][]) if (s > seat.lastSeq && !seat.queue.some(q => q.s === s)) seat.queue.push({ s, c: unpackCmd(packed) });
@@ -72,30 +83,46 @@ export class NetHost {
     if (this.started) { s.left = true; s.link = null; this.onPeerLeft(i, s.name); }
     else { this.seats[i] = null; this.broadcastLobby(); }
   }
-  /** Seat -> player index mapping used for this game (players are packed 0..n-1). */
-  order(): number[] { return this.seats.map((s, i) => (s ? i : -1)).filter(i => i >= 0); }
+  /** Seats in player-index order (only seats that have a player in the sim). */
+  order(): number[] {
+    return this.seats.map((s, i) => (s && s.pi >= 0 ? i : -1)).filter(i => i >= 0).sort((a, b) => this.seats[a]!.pi - this.seats[b]!.pi);
+  }
+  /** Drop-in: offer the joiner the saved players nobody controls. */
+  offer(s: Seat, slots: OfferSlot[]) { s.link?.sendRel({ t: 'offer', slots }); }
+  /** Drop-in: the joiner now controls player `pi`; send them the game. */
+  admit(s: Seat, pi: number, g: MidStart) {
+    s.pi = pi; s.acked = -1; s.hist.clear(); s.queue = []; s.lastSeq = 0; s.last = { ...EMPTY_CMD };
+    s.link?.sendRel({ t: 'start', mapId: g.mapId, seed: g.seed, n: g.n, me: pi, names: g.names, crews: g.crews, mid: true });
+  }
+  /** Keep the room's player list in step with the sim (names / characters can change on drop-in). */
+  refuse(s: Seat, why: string) { s.link?.sendRel({ t: 'reject', why }); this.seats[s.seat] = null; }
   /** Character per player index: distinct, random (Dec 3, Artur). */
   crews: number[] = [];
   start(seed: number, rand: () => number = Math.random) {
     this.started = true;
-    const order = this.order();
+    const order = this.seats.map((s, i) => (s ? i : -1)).filter(i => i >= 0); // lobby: players packed in seat order
+    order.forEach((seatIdx, pi) => { this.seats[seatIdx]!.pi = pi; });
     const pool = [0, 1, 2, 3];
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     this.crews = order.map((_, pi) => pool[pi % 4]);
+    order.forEach((seatIdx, pi) => { this.seats[seatIdx]!.pi = pi; });
     const names = order.map(i => this.seats[i]!.name);
     order.forEach((seatIdx, pi) => this.seats[seatIdx]?.link?.sendRel({ t: 'start', mapId: this.mapId, seed, n: order.length, me: pi, names, crews: this.crews }));
     return { order, names, crews: this.crews };
   }
   /** Commands for one tick, in player order. Player 0 is the host's own input. */
-  cmds(hostCmd: Cmd): Cmd[] {
-    return this.order().map((seatIdx, pi) => {
-      if (pi === 0) return hostCmd;
-      const s = this.seats[seatIdx]!;
-      if (s.left) return EMPTY_CMD;
+  cmds(hostCmd: Cmd, n?: number): Cmd[] {
+    const count = n ?? Math.max(1, ...this.seats.map(s => (s && s.pi >= 0 ? s.pi + 1 : 0)));
+    const out: Cmd[] = Array.from({ length: count }, () => EMPTY_CMD);
+    out[0] = hostCmd;
+    for (const s of this.seats) {
+      if (!s || s.pi <= 0 || s.pi >= count) continue;
+      if (s.left) continue;
       const next = s.queue.shift();
-      if (next) { s.lastSeq = next.s; s.last = next.c; return next.c; }
-      const held = { ...s.last }; for (const k of ONE_SHOT) (held as any)[k] = 0; return held;
-    });
+      if (next) { s.lastSeq = next.s; s.last = next.c; out[s.pi] = next.c; continue; }
+      const held = { ...s.last }; for (const k of ONE_SHOT) (held as any)[k] = 0; out[s.pi] = held;
+    }
+    return out;
   }
   /** Call after every sim step. */
   afterStep(w: World) {
@@ -103,11 +130,12 @@ export class NetHost {
     if (w.tick % SNAP_EVERY !== 0 && w.mode === 'play') return;
     const flat = flatten(w, this.cache);
     const order = this.order();
-    flat.ack = order.map(i => this.seats[i]!.lastSeq);
+    flat.ack = [];
+    for (const i of order) flat.ack[this.seats[i]!.pi] = this.seats[i]!.lastSeq;
     const seq = ++this.snapSeq;
     const evs = this.evBuf.length ? this.evBuf.splice(0) : null;
     for (const seatIdx of order) {
-      const s = this.seats[seatIdx]!; if (!s.link || s.left) continue;
+      const s = this.seats[seatIdx]!; if (!s.link || s.left || s.pi <= 0) continue;
       const base = s.acked >= 0 ? s.hist.get(s.acked) || null : null;
       const d = diff(base, flat, seq, base ? s.acked : -1);
       s.hist.set(seq, flat);
@@ -135,8 +163,12 @@ export class NetClient {
   bytesIn = 0; t0 = Date.now();
   onWelcome: (seat: number, code: string) => void = () => {};
   onLobby: (l: LobbyInfo) => void = () => {};
-  onStart: (s: { mapId: string; seed: number; n: number; me: number; names: string[]; crews?: number[] }) => void = () => {};
+  onStart: (s: { mapId: string; seed: number; n: number; me: number; names: string[]; crews?: number[]; mid?: boolean }) => void = () => {};
   onReject: (why: string) => void = () => {};
+  /** Drop-in into a saved online game: pick a saved player (k) or -1 for a fresh start. */
+  onOffer: (slots: OfferSlot[]) => void = () => {};
+  mid = false;
+  pick(k: number) { this.link.sendRel({ t: 'pick', k }); }
   onEnd: (why: string) => void = () => {};
   constructor(public link: Link, public name: string) {}
   hello() { this.link.sendRel({ t: 'hello', v: NET_VERSION, name: this.name }); }
@@ -144,7 +176,8 @@ export class NetClient {
     if (!msg) return;
     this.bytesIn += bytes(msg);
     switch (msg.t) {
-      case 'welcome': this.seat = msg.seat; this.code = msg.code; this.onWelcome(msg.seat, msg.code); break;
+      case 'welcome': this.seat = msg.seat; this.code = msg.code; this.mid = !!msg.mid; this.onWelcome(msg.seat, msg.code); break;
+      case 'offer': this.onOffer(Array.isArray(msg.slots) ? msg.slots : []); break;
       case 'reject': this.onReject(msg.why); break;
       case 'lobby': this.onLobby(msg.l); break;
       case 'start': this.me = msg.me; this.hist.clear(); this.lastSnap = -1; this.buf = []; this.onStart(msg); break;

@@ -33,6 +33,8 @@ export interface Player {
   howie: boolean;
   /** character variant 0-3 (look + colour); unique within an online game */
   crew?: number;
+  /** online: nobody controls this player right now (left, or absent from a saved game); stays out until taken over */
+  gone?: boolean;
   /** seconds of electric-trap shock left (slows movement) */
   shockT?: number;
 }

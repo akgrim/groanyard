@@ -3,7 +3,7 @@
 import { restoreSim } from '../sim/saveState';
 import { pickCrew, CREW_COLORS, CREW_CSS } from './portrait';
 import Phaser from 'phaser';
-import { CELL as C, DT, Sim, Level, Zombie, Player, World, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS } from '../sim';
+import { CELL as C, DT, Sim, Level, Zombie, Player, World, SimEvent, WEAPONS, PERKS, POWERS, POWER_IDS, aimAssist, hashWorld, upgradedDef, losFromPolys, trapCells, trapCenter, TELE_RADIUS, NADE, KENO_ROOMS, newPlayer } from '../sim';
 import { art, spriteScale } from './assets';
 import { Input } from './input';
 import { Lighting, Light } from './lighting';
@@ -23,6 +23,7 @@ import * as Egg from '../sim/egg';
 import { registerPlayerSheet, PLAYER_ANIMS } from './playerArt';
 import type { NetHost, NetClient } from '../net/session';
 import { writeWorld } from '../net/snapshot';
+import type { Seat } from '../net/session';
 import { EMPTY_CMD } from '../sim/types';
 import { MENU_CHAIR, MENU_ROOM, MENU_LAMP, ARM_NEED, MenuState, newMenuState, menuTick, menuUsable } from '../sim/menuRoom';
 
@@ -129,6 +130,7 @@ export class GameScene extends Phaser.Scene {
       if (s.kind === 'gun' && s.wall) { const dx = s.wall === 'w' ? 1 : s.wall === 'e' ? -1 : 0, dy = s.wall === 'n' ? 1 : s.wall === 's' ? -1 : 0; label.setPosition(s.x + dx * 30, s.y + dy * 30 + (dy ? 0 : -14)).setOrigin(0.5, dy > 0 ? 0 : 1); }
       return { obj, label, f: s.f, id: s.id, kind: s.kind };
     });
+    if (this.net?.role === 'host' && !this.menu) this.wireDropIn();
     installPowerIcons(this, POWER_IDS); (window as any).__gyAU = AU;
     this.ensurePropTex(); ensureHoldTextures(this, this.sim.level.guns).then(() => this.applyGunArt());
     this.spawnProps();
@@ -277,7 +279,7 @@ export class GameScene extends Phaser.Scene {
           c.sendInput(cmd); this.sim.predictMove(p0, cmd);
         } else if (this.net?.role === 'host') {
           const h = this.net.host!;
-          this.sim.step(h.cmds(cmd)); h.afterStep(this.sim.world);
+          this.sim.step(h.cmds(cmd, this.sim.world.players.length)); h.afterStep(this.sim.world);
           this.handleEvents(this.sim.world.events);
         } else {
           this.sim.step([cmd]);
@@ -299,7 +301,8 @@ export class GameScene extends Phaser.Scene {
     const c = this.net!.client!, w = this.sim.world, me = w.players[this.me];
     if (c.fresh) {
       const px = me.x, py = me.y, pf = me.f;
-      writeWorld(w, c.fresh);
+      writeWorld(w, c.fresh, id => newPlayer(id, this.level, id));
+      this.ensurePlayerSprites();
       for (const u of c.unacked(c.fresh)) this.sim.predictMove(me, u.c);
       // The sim position stays exact (authoritative + replayed inputs). The difference to where we were showing the player is
       // added to a visual offset that decays in ~70 ms, so a correction glides in instead of snapping back.
@@ -357,6 +360,48 @@ export class GameScene extends Phaser.Scene {
     if (this.menuNoteT > 0) this.menuNoteT -= 1 / 30;
     const usable = menuUsable(S, p.x, p.y);
     const ub = document.getElementById('t-use'); if (ub) ub.classList.toggle('menu-off', !usable);
+  }
+  /** Drop-in: sprites / held guns / name tags for players that joined after the scene was built. */
+  ensurePlayerSprites() {
+    const ps = this.sim.world.players;
+    while (this.pSprites.length < ps.length) this.pSprites.push(this.add.sprite(0, 0, 'player').setDepth(4.5));
+    while (this.heldGuns.length < ps.length) this.heldGuns.push(this.add.image(0, 0, 'station_gun').setDepth(4.6).setVisible(false).setDisplaySize(20, 20));
+    if (this.net) while (this.nameTags.length < ps.length) this.nameTags.push(this.add.text(0, 0, '', { fontFamily: 'monospace', fontSize: '11px', color: '#bff5c8', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5, 1).setDepth(7).setVisible(false));
+  }
+  /** Every game is joinable (Dec 3, Artur): a solo game turns into the host the moment someone drops in. */
+  becomeHost(net: NetInit) {
+    if (this.menu || this.over) return;
+    if (!this.net) {
+      this.net = net;
+      const p0 = this.sim.world.players[0]; if (p0 && net.names[0]) p0.name = net.names[0];
+      document.getElementById('t-walkie')!.classList.toggle('hidden', false);
+      this.ensurePlayerSprites();
+    }
+    this.wireDropIn();
+  }
+  /** Host: someone said hello while the game runs. Offer absent players' saved loadouts, else start them fresh. */
+  wireDropIn() {
+    const h = this.net?.host; if (!h || this.net!.role !== 'host') return;
+    const g = () => ({ mapId: this.init0.mapId, seed: this.init0.seed, n: this.sim.world.players.length, names: this.sim.world.players.map(p => p.name), crews: this.sim.world.players.map(p => p.crew ?? 0) });
+    const place = (seat: Seat, k: number) => {
+      const w = this.sim.world, used = w.players.filter(p => !p.gone).map(p => p.crew ?? 0);
+      const crew = pickCrew(used);
+      let pi = -1;
+      if (k >= 0 && w.players[k]?.gone) { if (this.sim.takeOver(k, seat.name, crew, true)) pi = k; }
+      if (pi < 0) { pi = this.sim.addPlayer(seat.name, crew); }
+      if (pi < 0) { const j = w.players.findIndex(p => p.gone); if (j >= 0 && this.sim.takeOver(j, seat.name, crew, false)) pi = j; }
+      if (pi < 0) { h.refuse(seat, 'That game is full (4 players).'); return; }
+      this.ensurePlayerSprites();
+      h.admit(seat, pi, g());
+      this.hud.banner(`${seat.name} joined`, w.round >= Sim.LATE_FROM_ROUND && k < 0 ? 'Dropped in with the ' + ((this.sim.level.guns as any)[Sim.LATE_GUN]?.name || 'Commando') : k >= 0 ? 'Took over a saved player' : '', CREW_CSS[crew]);
+    };
+    h.onJoinMid = seat => {
+      const w = this.sim.world;
+      const slots = w.players.map((p, k) => ({ p, k })).filter(x => x.p.gone && x.k > 0)
+        .map(({ p, k }) => ({ k, name: p.name, points: p.points, round: w.round, weapons: p.weapons.map(s => ((this.sim.level.guns as any)[s.id]?.name || s.id) + (s.up ? ' (PaP)' : '')) }));
+      if (slots.length) h.offer(seat, slots); else place(seat, -1);
+    };
+    h.onPick = (seat, k) => place(seat, k);
   }
   setPaused(v: boolean) { this.paused = v; this.input2.reset(); if (v) this.onPause(); }
 

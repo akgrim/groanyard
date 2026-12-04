@@ -35,7 +35,7 @@ export function flatten(w: World, cache: FlatCache = newCache()): Flat {
   f.gases = w.gases.map(g => [q1(g.x), q1(g.y), g.f, q1(g.t), g.r]);
   for (const p of w.players) {
     f['p' + p.id] = [q1(p.x), q1(p.y), p.f, q2(p.ang), Math.round(p.hp), p.downed ? 1 : 0, p.out ? 1 : 0, q1(p.inv), q1(p.reloadT), q1(p.firedT),
-      p.moving ? 1 : 0, p.cur, p.points, p.score, p.kills, p.nadeArmed ? 1 : 0, q1(p.cookT), q1(p.bleedT), q1(p.reviveT), p.selfRevive ? 1 : 0, p.nades, p.claymores, q1(p.repT), q1(p.downT), q1(p.vx), q1(p.vy), q2(p.shockT || 0)];
+      p.moving ? 1 : 0, p.cur, p.points, p.score, p.kills, p.nadeArmed ? 1 : 0, q1(p.cookT), q1(p.bleedT), q1(p.reviveT), p.selfRevive ? 1 : 0, p.nades, p.claymores, q1(p.repT), q1(p.downT), q1(p.vx), q1(p.vy), q2(p.shockT || 0), p.gone ? 1 : 0];
     f['pw' + p.id] = [p.name, p.maxhp, p.weapons.map(s => [s.id, s.up ? 1 : 0, s.mag, s.res, q1(s.upT)]), Object.keys(p.perks).join(','), p.clayOwned ? 1 : 0, p.howie ? 1 : 0, p.nadeKind, p.crew ?? -1];
   }
   for (const z of w.zombies) f['Z' + z.id] = [ZT.indexOf(z.type), Math.round(z.x), Math.round(z.y), z.f, Math.round(z.ang * 20) / 20 + 0, Math.round(z.hp), z.maxhp, ZS.indexOf(z.state),
@@ -91,8 +91,10 @@ export function applyDelta(base: Flat | null, d: Delta): Flat {
 }
 
 /** Write a flat snapshot into a client's mirror world (render state only; the host owns the rules). */
-export function writeWorld(w: World, f: Flat) {
+export function writeWorld(w: World, f: Flat, mkPlayer?: (id: number) => Player) {
   const g = f.g; if (!g) return;
+  // drop-in: the host added players since this mirror was built
+  if (mkPlayer) while (f['p' + w.players.length] && w.players.length < 4) w.players.push(mkPlayer(w.players.length));
   w.tick = g[0]; w.time = g[0] / 30; w.round = g[1]; w.roundState = g[2] ? 'active' : 'break'; w.breakT = g[3]; w.power = !!g[4];
   w.mode = g[5] ? 'over' : 'play'; w.special = !!g[6]; w.toSpawn = g[7]; w.spawned = g[8]; w.feelDone = !!g[9]; w.eggDone = !!g[10]; w.inPap = !!g[11]; w.boxMoved = !!g[12];
   [w.fx.twice, w.fx.onetap, w.fx.firesale] = f.fx;
@@ -110,7 +112,7 @@ export function writeWorld(w: World, f: Flat) {
     const a = f['p' + p.id], b = f['pw' + p.id]; if (!a) continue;
     [p.x, p.y, p.f, p.ang] = a; p.hp = a[4]; p.downed = !!a[5]; p.out = !!a[6]; p.inv = a[7]; p.reloadT = a[8]; p.firedT = a[9]; p.moving = !!a[10]; p.cur = a[11];
     p.points = a[12]; p.score = a[13]; p.kills = a[14]; p.nadeArmed = !!a[15]; p.cookT = a[16]; p.bleedT = a[17]; p.reviveT = a[18]; p.selfRevive = !!a[19];
-    p.nades = a[20]; p.claymores = a[21]; p.repT = a[22]; p.downT = a[23]; p.vx = a[24] || 0; p.vy = a[25] || 0; p.shockT = a[26] || 0;
+    p.nades = a[20]; p.claymores = a[21]; p.repT = a[22]; p.downT = a[23]; p.vx = a[24] || 0; p.vy = a[25] || 0; p.shockT = a[26] || 0; p.gone = !!a[27];
     if (b) {
       p.name = b[0]; p.maxhp = b[1]; p.weapons = b[2].map((s: any[]) => ({ id: s[0], up: !!s[1], mag: s[2], res: s[3], upT: s[4] }));
       p.perks = {}; for (const k of (b[3] as string).split(',')) if (k) p.perks[k] = 1;

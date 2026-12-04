@@ -263,7 +263,7 @@ export class Sim {
     w.round = r;
     if (!w.nextDogRound) w.nextDogRound = randInt(w, (s.dogFirstMax || 8) - (s.dogFirstMin || 5) + 1) + (s.dogFirstMin || 5);
     w.special = r === w.nextDogRound;
-    const n = Math.max(1, w.players.length);
+    const n = this.activeCount();
     if (w.special) {
       w.dogRounds++;
       w.nextDogRound = r + randInt(w, (s.dogEveryMax || 6) - (s.dogEveryMin || 4) + 1) + (s.dogEveryMin || 4);
@@ -620,12 +620,58 @@ export class Sim {
   }
   /** spectators_respawn(): out players come back near a teammate with the starting pistol, no perks; after round 6
       anyone below 1500 points is raised to 1500. */
+  /** Players someone is actually controlling (online drop-in / saved games can hold absent ones). */
+  activeCount() { return Math.max(1, this.world.players.filter(p => !p.gone).length); }
+  /** Late joiners after round 5 get the Commando on top of the starting pistol (Dec 3, Artur). */
+  static LATE_GUN = 'commando';
+  static LATE_FROM_ROUND = 6;
+  private freshLoadout(p: Player) {
+    const w = this.world, lv = this.level, d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
+    p.weapons = [{ id: START_WEAPON, up: false, mag: d.mag, res: (d as any).startReserve ?? d.reserve, upT: 0 }]; p.cur = 0;
+    const late = lv.guns[Sim.LATE_GUN];
+    if (w.round >= Sim.LATE_FROM_ROUND && late) { p.weapons.push({ id: Sim.LATE_GUN, up: false, mag: late.mag, res: late.reserve, upT: 0 }); p.cur = 1; }
+    p.perks = {}; p.hp = p.maxhp = D.player.hp; p.nades = 0; p.claymores = 0; p.clayOwned = false; p.howie = false; p.nadeKind = undefined;
+    p.points = Math.max(D.player.startPoints, w.round >= RESPAWN_MIN_FROM_ROUND ? RESPAWN_MIN_POINTS : 0); p.score = 0; p.kills = 0;
+  }
+  private placeNearMate(p: Player) {
+    const w = this.world, lv = this.level, mate = w.players.find(q => q !== p && !q.out && !q.downed) || w.players.find(q => q !== p && !q.out);
+    if (mate) { p.x = mate.x; p.y = mate.y; p.f = mate.f; } else { p.x = lv.pspawn.x; p.y = lv.pspawn.y; p.f = lv.pspawn.f; }
+    p.vx = 0; p.vy = 0; p.out = false; p.downed = false; p.selfRevive = false; p.bleedT = 0; p.reviveBy = -1; p.reviveT = 0; p.reloadT = 0;
+    p.inv = D.player.reviveInvuln; p.lastHurt = w.time; p.gone = false;
+  }
+  /** Drop-in: a new player joins a running game (fresh loadout; Commando after round 5). Returns the index, or -1 when full. */
+  addPlayer(name: string, crew: number): number {
+    const w = this.world, id = w.players.length; if (id >= 4) return -1;
+    const p = newPlayer(id, this.level, id); p.name = name; p.crew = crew;
+    w.players.push(p);
+    this.freshLoadout(p); this.placeNearMate(p);
+    this.ev({ type: 'revive', p: p.id, x: p.x, y: p.y, f: p.f });
+    this.updateReach();
+    return id;
+  }
+  /** Drop-in: someone takes over an absent player. keep = their saved loadout and points; otherwise a fresh start. */
+  takeOver(i: number, name: string, crew: number, keep: boolean): boolean {
+    const p = this.world.players[i]; if (!p || !p.gone) return false;
+    p.name = name; p.crew = crew;
+    if (!keep) this.freshLoadout(p);
+    else { p.hp = p.maxhp; for (const ws of p.weapons) { const d = this.level.guns[ws.id]; if (d && ws.mag <= 0 && ws.res <= 0) ws.res = d.mag; } }
+    this.placeNearMate(p);
+    this.ev({ type: 'revive', p: p.id, x: p.x, y: p.y, f: p.f });
+    this.updateReach();
+    return true;
+  }
+  /** Online: this player's person left (or was absent when the game was saved). */
+  setGone(i: number) {
+    const p = this.world.players[i]; if (!p) return;
+    p.gone = true; p.out = true; p.downed = false; p.reviveBy = -1; p.reviveT = 0;
+    this.updateReach();
+  }
   respawnSpectators() {
     const w = this.world, lv = this.level;
     if (w.players.length < 2) return;
     const mate = w.players.find(q => !q.out && !q.downed) || w.players.find(q => !q.out);
     for (const p of w.players) {
-      if (!p.out) continue;
+      if (!p.out || p.gone) continue;
       const d = lv.guns[START_WEAPON] || Object.values(lv.guns)[0];
       p.out = false; p.downed = false; p.selfRevive = false; p.bleedT = 0; p.reviveBy = -1; p.reviveT = 0;
       p.perks = {}; p.hp = p.maxhp = D.player.hp; p.inv = D.player.reviveInvuln; p.lastHurt = w.time;
@@ -710,7 +756,7 @@ export class Sim {
       const P = PERKS[s.ref];
       if (p.perks[s.ref]) { pr.text = 'You have ' + P.name; pr.can = false; }
       else if (needPower) { pr.text = P.name + ' needs the power on'; pr.can = false; }
-      else { pr.cost = perkCost(s.ref, w.players.length); pr.text = 'Drink ' + P.name + ' (' + P.desc + ')'; }
+      else { pr.cost = perkCost(s.ref, this.activeCount()); pr.text = 'Drink ' + P.name + ' (' + P.desc + ')'; }
     } else if (s.kind === 'power') {
       if (w.power) { pr.text = 'The power is on'; pr.can = false; } else { pr.cost = s.cost; pr.text = 'Turn the power on'; }
     } else if (s.kind === 'crate') {

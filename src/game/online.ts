@@ -2,7 +2,7 @@
 import { BUILTIN_MAPS } from '../sim';
 import type { NetInit } from './GameScene';
 import type { HostHandle, ClientHandle } from '../net/peer';
-import type { LobbyInfo } from '../net/session';
+import type { LobbyInfo, OfferSlot } from '../net/session';
 import { Voice, peerWire, localWire, busWire, opusSdp, VOICE_KBPS } from '../net/voice';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -14,6 +14,8 @@ export interface OnlineHooks {
   /** The session ended while a game was running (host left, connection lost). */
   ended(why: string): void;
   peerLeft(seat: number, name: string): void;
+  /** A solo game's background room got its first joiner: turn the running game into the host. */
+  promote(net: NetInit): void;
 }
 
 let cur: Handle | null = null, busy = false, inGame = false;
@@ -71,10 +73,54 @@ function attach(hd: Handle) {
     c.onLobby = l => renderLobby(l, c.seat, false);
     c.onStart = s => { inGame = true; hooks.startGame(s.mapId, s.seed, { role: 'client', client: c, n: s.n, me: s.me, names: s.names, code: c.code, crews: s.crews }); };
     c.onEnd = why => { const was = inGame; leave(); if (was) hooks.ended(why); else status(why, true); };
+    c.onOffer = slots => renderOffer(c, slots);
     renderLobby({ code: c.code, mapId: 'keno', players: [], started: false }, c.seat, false);
-    status('Joined. Waiting for the player list…');
+    status(c.mid ? 'Joining a game in progress…' : 'Joined. Waiting for the player list…');
   }
 }
+
+/** Joining a saved online game: take over an absent player's loadout and points, or start fresh. */
+function renderOffer(c: { pick(k: number): void }, slots: OfferSlot[]) {
+  const s = $('on-status'); s.classList.remove('err'); s.textContent = '';
+  const h = document.createElement('div'); h.className = 'offer';
+  const t = document.createElement('p'); t.textContent = `This is a saved game (round ${slots[0]?.round ?? '?'}). Take over a player who isn't here, or join fresh:`; h.appendChild(t);
+  for (const o of slots) {
+    const b = document.createElement('button'); b.className = 'tvbtn offer-take';
+    b.innerHTML = ''; b.textContent = `Take over ${o.name}`;
+    const sm = document.createElement('small'); sm.textContent = `${o.points.toLocaleString()} pts · ${o.weapons.join(', ')}`; b.appendChild(sm);
+    b.onclick = () => { c.pick(o.k); s.textContent = 'Joining…'; };
+    h.appendChild(b);
+  }
+  const f = document.createElement('button'); f.className = 'tvbtn offer-fresh'; f.textContent = 'Join fresh';
+  f.onclick = () => { c.pick(-1); s.textContent = 'Joining…'; };
+  h.appendChild(f); s.appendChild(h);
+  (window as any).__gyOffer = slots;
+}
+
+/** Every game is online (Dec 3, Artur): a solo game quietly claims a Quick Play id. Nothing changes until someone joins. */
+export async function autoOnline(game: { mapId: string; seed: number }): Promise<boolean> {
+  if (busy || cur) return false;
+  busy = true;
+  try {
+    const n = await net();
+    const h = await n.hostQuick(hooks.name());
+    if (cur) { h.close(); return false; }
+    const host = h.host; host.started = true; host.mapId = game.mapId;
+    cur = { kind: 'host', h };
+    host.onPeerLeft = (seat, name) => hooks.peerLeft(seat, name);
+    const first = (seat: import('../net/session').Seat) => {
+      if (!voice) startVoice(cur!);
+      inGame = true;
+      hooks.promote({ role: 'host', host, n: 1, me: 0, names: [hooks.name()], code: host.code, crews: [] });
+      if (host.onJoinMid && host.onJoinMid !== first) host.onJoinMid(seat); // the game installed its own handler
+      else host.refuse(seat, 'That game just ended.');
+    };
+    host.onJoinMid = first;
+    return true;
+  } catch (e) { console.info('[net] auto-online off:', (e as Error).message); return false; }
+  finally { busy = false; }
+}
+export function roomCode() { return cur ? (cur.kind === 'host' ? cur.h.host.code : cur.c.client.code) : ''; }
 
 async function go(fn: () => Promise<Handle>) {
   if (busy || cur) return;

@@ -430,3 +430,5 @@ button:hover, .filebtn:hover { background: #2e3f37; }
 #layout-editor .le-btns { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
 #layout-editor .le-btns button { padding: 6px 12px; border-radius: 8px; border: 1px solid #5a7; background: #142018; color: #dfe; font-weight: 700; }
 @media (orientation: landscape) and (max-height: 500px) { #layout-editor .le-hint { display: none; } #layout-editor .le-bar { padding: 5px 8px; } }
+#m-continue-host small { display: block; font-size: 11px; letter-spacing: 0; text-transform: none; opacity: 0.75; margin-top: 2px; }
+#on-status .offer p { margin: 4px 0; } #on-status .offer button { display: block; width: 100%; margin: 4px 0; } #on-status .offer small { display: block; font-size: 10px; text-transform: none; letter-spacing: 0; opacity: .75; }
