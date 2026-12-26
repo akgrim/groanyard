@@ -108,3 +108,8 @@ client-side convenience, not real security. Signed in as Admin, Settings shows *
 Wall-buy prices follow BO1 Kino der Toten: Olympia 500, M14 500, MP5K / PM63 / MPL 1000, AK-74u / M16 1200, Stakeout 1500;
 ammo half price, Pack-a-Lunch ammo 4500. Every wall buy hangs on a wall facing into the room. Traps need power:
 electric doorways (1000, 30 s cooldown), the alley fire trap (1000, 45 s cooldown), two auto-turrets (1500).
+
+## Windows launcher artwork
+
+The Windows icon is `branding/app.ico`. Keep the same artwork in launcher and installer builds.
+In the Projects workspace, run `debug\build-launcher.cmd` to rebuild `Groanyard.exe` and `debug\health-check.cmd` to check icon resources and the project. The builder tests the launch target before replacing the EXE.
